@@ -318,11 +318,12 @@ class Races(Board):
 
     def test_forced_wip_push_denied_as_non_fast_forward_is_refused(self):
         sh(self.tmp, "git", "--git-dir=remote.git", "config", "receive.denyNonFastForwards", "true")
-        other = sh(self.w, "git", "commit-tree", "HEAD^{tree}", "-m", "unrelated").stdout.strip()
-        sh(self.w, "git", "push", "-q", "origin", f"{other}:refs/heads/wip/a")
         (self.w / "work.txt").write_text("work\n")
         sh(self.w, "git", "add", "-A")
         sh(self.w, "git", "commit", "-qm", "work")
+        sh(self.w, "git", "push", "-q", "origin", "HEAD:refs/heads/wip/a")  # an earlier backup
+        # the same change as a new commit (as after a rebase): replacing the backup is a forced push
+        sh(self.w, "git", "commit", "-q", "--amend", "-m", "work, reworded")
         p = self.tp("release", "a", "--note", "x", who=self.who, check=False)
         self.assert_refused(p)
         self.assertIn("denying non-fast-forward", p.stdout + p.stderr)

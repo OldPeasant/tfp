@@ -477,7 +477,8 @@ def cmd_run(a):
         ahead = sh("git", "rev-list", "--count", "@{u}..HEAD", cwd=clone).stdout.strip()
         if ahead not in ("0", "") and not tasks.merge_state():  # mid-rebase HEAD is half-done: keep the old backup
             for tid in held:
-                sh("git", "push", "-q", "-f", "origin", f"HEAD:refs/heads/{tasks.wip_branch(tid)}", cwd=clone)
+                if tasks.push_wip(tid) == "behind":  # another agent saved work there: never overwrite it
+                    log(f"backup of {tid} skipped: wip/{tid} has commits this clone doesn't have (merge them)")
         return lost
 
     status = dict(owner=a.owner, state="starting", task=None, doing=None, doing_at=None, updated=0)
@@ -589,10 +590,11 @@ def cmd_run(a):
         err = None
         if p.returncode and not pf and tid in owned_ids():
             ahead = sh("git", "rev-list", "--count", "@{u}..HEAD", cwd=clone).stdout.strip()
-            w = None if ahead in ("0", "") else sh("git", "push", "-q", "-f", "origin",
-                                                   f"HEAD:refs/heads/{tasks.wip_branch(tid)}", cwd=clone)
-            if w and w.returncode:
-                err = (w.stderr or w.stdout).strip() or "push to wip failed"
+            w = None if ahead in ("0", "") else tasks.push_wip(tid)
+            if w == "behind":
+                err = f"wip/{tid} has commits this clone doesn't have; not overwritten (merge them first)"
+            elif w == "failed":
+                err = tasks.push_error[0] or "push to wip failed"
             else:
                 sh("git", "fetch", "-q", cwd=clone)
                 sh("git", "reset", "-q", "--hard", "@{u}", cwd=clone)

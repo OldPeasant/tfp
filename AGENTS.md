@@ -6,7 +6,8 @@ Work is tracked in `tasks/*.md`, one file per task. Git is the only source of tr
 1. `python tasks.py next` - ready tasks, most-blocking first. Prefer the top one.
 2. `python tasks.py claim <id>` - atomic. If it prints `LOST RACE`, go back to step 1.
    Do not start work before you see `CLAIMED`. If it says earlier unfinished work exists on
-   `origin/wip/<id>` (its previous owner died or released it), merge that first and continue from it.
+   `origin/wip/<id>` (its previous owner died or released it), merge that first and continue from it
+   (`release`/`hold` refuse to save over commits on it that your clone doesn't have).
    If it prints `Heads-up: <other> ... touches the same files`, another agent is changing the same code
    right now: read its task, don't redo what it does, keep your changes there small, and pull often.
 3. Implement only what the task's acceptance criteria say. Commit code often (the agent runner backs up

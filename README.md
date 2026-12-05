@@ -15,7 +15,7 @@ Needs only Python 3 and git.
 | `templates/claude-agents/` | test-writer, code-reviewer and fixer sub-agents (copy into `.claude/agents/`) |
 | `templates/quality/QUALITY.md` | opt-in review-evidence gate for `done`: copy to `docs/QUALITY.md` to switch it on (SETUP.md A.8) |
 | `tests/test_publish.sh` | scenario tests: status changes never push unfinished code to main (`bash tests/test_publish.sh`) |
-| `tests/test_*.py` | tests for evidence, check limits, `touches`, assumptions, over-budget tasks, the review gate, push races, catching up with main after a merge (`python3 tests/test_done_gate.py`, ...) |
+| `tests/test_*.py` | tests for evidence, check limits, `touches`, assumptions, over-budget tasks, the review gate, push races, catching up with main after a merge, backups on `wip/<task>` (`python3 tests/test_done_gate.py`, ...) |
 
 ## Contest quick start
 The setup below is for work that spans several existing repos (e.g. frontend + backend on GitLab, maybe
@@ -144,7 +144,11 @@ and the runner backs up the agent's commits to `origin/wip/<task>`. If a laptop 
 `stale` when the lease runs out and the next free agent takes them over, starting from `wip/<task>`.
 If the dead laptop comes back, its runner notices the task was taken over, stops the session and parks
 the local work on a `lost/<time>` branch in its clone instead of pushing it. `release` likewise moves the
-releaser's unpushed commits to `wip/<task>` and pushes only the status change to main. `done`/`release` refuse
+releaser's unpushed commits to `wip/<task>` and pushes only the status change to main. `wip/<task>` is never
+overwritten with work that lacks its commits: a clone replaces it only if it pushed it there itself or already
+has every commit on it (rebased ones count), checked atomically with `--force-with-lease`. So a laptop that wakes
+up after a takeover can't overwrite the new owner's saved work, and a new owner must merge `wip/<task>` before
+saving over it; `done` keeps a `wip/<task>` that has commits the task didn't use. `done`/`release` refuse
 tasks you don't own (`--force` overrides). Human claims (no `TASK_LEASE`) never expire; free a dead
 human's task with `python tasks.py release --force <id>`. Allow force-pushes to `wip/*`, `status/*` and `sync-status` but not to `main`.
 

@@ -595,6 +595,74 @@ def wip_branch(tid):
     return f"wip/{tid}"
 
 
+# wip/<id> holds a task's unfinished work. It is force-pushed (rebased work replaces the older backup),
+# but only as a compare-and-swap: a clone overwrites or deletes it only if the branch is what this clone
+# pushed there last, or if every commit on it is already in what we push. Otherwise another agent saved
+# work there that we don't have: a late backup from a machine whose task was taken over (it slept past
+# its lease), or an owner that didn't merge wip/<id> after claiming. A blind `push -f` lost that work
+# (found by model checking, paper/tla); this refuses instead, and the push itself is atomic
+# (--force-with-lease against the value we just read).
+def wip_record(tid):
+    """File in the git dir: the commit this clone last pushed to wip/<tid>."""
+    return ROOT / git("rev-parse", "--git-path", f"tfp-wip/{tid}").stdout.strip()
+
+
+def forget_wip(tid):
+    wip_record(tid).unlink(missing_ok=True)
+
+
+def remote_wip(tid):
+    """The commit on <remote>/wip/<tid>: '' if there is none, None if the remote can't be read."""
+    p = git("ls-remote", "--heads", remote(), f"refs/heads/{wip_branch(tid)}", check=False)
+    if p.returncode:
+        push_error[0] = " | ".join(l.strip() for l in p.stderr.splitlines() if l.strip()) or "ls-remote failed"
+        return None
+    return p.stdout.split()[0] if p.stdout.split() else ""
+
+
+def wip_safe(tid, now, src):
+    """True if `src` may replace wip/<tid> at commit `now`: we pushed `now` ourselves, or every commit of
+    `now` is in `src` (as the same change: rebased commits count, `git cherry`)."""
+    rec = wip_record(tid)
+    if not now or (rec.exists() and rec.read_text().strip() == now):
+        return True
+    if git("cat-file", "-e", f"{now}^{{commit}}", check=False).returncode:
+        git("fetch", "-q", remote(), f"refs/heads/{wip_branch(tid)}", check=False)
+    p = git("cherry", src, now, check=False)
+    return p.returncode == 0 and not any(l.startswith("+") for l in p.stdout.splitlines())
+
+
+def push_wip(tid, src="HEAD"):
+    """Back up `src` to wip/<tid> as a compare-and-swap. Returns "ok", "behind" (wip/<tid> has commits
+    `src` lacks: merge it first) or "failed" (push_error says why: a lost race or a refusal)."""
+    now = remote_wip(tid)
+    if now is None:
+        return "failed"
+    if not wip_safe(tid, now, src):
+        return "behind"
+    sha = git("rev-parse", src).stdout.strip()
+    if not pushed("-q", f"--force-with-lease=refs/heads/{wip_branch(tid)}:{now}", remote(),
+                  f"{sha}:refs/heads/{wip_branch(tid)}"):
+        return "failed"
+    rec = wip_record(tid)
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    rec.write_text(sha + "\n")
+    return "ok"
+
+
+def delete_wip(tid, src="HEAD"):
+    """Delete wip/<tid> once its work is in `src` (done: on main; redo: in the saved attempt). Commits on
+    it that `src` lacks were saved by another agent: keep the branch and say so."""
+    now = remote_wip(tid)
+    if now and wip_safe(tid, now, src):
+        git("push", "-q", f"--force-with-lease=refs/heads/{wip_branch(tid)}:{now}", remote(), "--delete",
+            wip_branch(tid), check=False)
+    elif now:
+        print(f"note: kept {remote()}/{wip_branch(tid)}: it has commits that are not in this task's result "
+              "(another agent saved work there); a human should look at them", file=sys.stderr)
+    forget_wip(tid)
+
+
 def attempts(tid):
     """Saved earlier attempts of a task (by `redo`), oldest first."""
     r = remote()
@@ -679,6 +747,7 @@ def cmd_claim(a):
                     guard, status="in_progress", owner=who, lease_until=new_lease(lease) if lease else "")
     if err:
         sys.exit(err)
+    forget_wip(tid)  # a backup this clone pushed in an earlier ownership no longer counts as ours
     print(f"CLAIMED {tid} as {who}" + (f" (took over from {prev['owner']}, whose lease expired)" if prev["owner"] else ""))
     r = remote()
     if r and git("ls-remote", "--exit-code", "--heads", r, wip_branch(tid), check=False).returncode == 0:
@@ -938,7 +1007,7 @@ def cmd_done(a):
     if err:
         sys.exit(f"REFUSED: {err}. The task is no longer yours: stop working on it.")
     if remote():  # the backup is on main now; abandoned attempts (wip/<id>-attemptN) are kept as history
-        git("push", "-q", remote(), "--delete", wip_branch(a.id), check=False)
+        delete_wip(a.id)
     print(f"DONE {a.id}")
 
 
@@ -969,7 +1038,7 @@ def cmd_redo(a):
     git("branch", "-f", b, "HEAD")
     if remote():
         git("push", "-q", "-f", remote(), f"{b}:refs/heads/{b}")
-        git("push", "-q", remote(), "--delete", wip_branch(a.id), check=False)  # the conflicting backup
+        delete_wip(a.id, b)  # the conflicting backup: its work is in the attempt now
     git("reset", "-q", "--hard", base)
     update(a.id, f"redo: {a.id} attempt {n + 1} by {me()}", owned_by_me, attempts=n + 1)  # for the board
     ref = f"{remote()}/{b}" if remote() else b
@@ -1001,8 +1070,13 @@ def save_work(tid):
                  "push or move them first, or they would land on main with the release.")
     if dirty():
         sys.exit(f"REFUSED: commit your changes first; they will be saved to {wip_branch(tid)}, not main.")
-    for _ in range(5):  # a force push races only with our own runner's backup of the same branch
-        ok = pushed("-q", "-f", remote(), f"HEAD:refs/heads/{wip_branch(tid)}")
+    for _ in range(5):  # races with our own runner's backup, or another agent saving to the same branch
+        res = push_wip(tid)
+        if res == "behind":
+            sys.exit(f"REFUSED: {remote()}/{wip_branch(tid)} has commits your clone doesn't have (another agent "
+                     f"saved work there). Merge them first, then try again:\n  git fetch {remote()} && "
+                     f"git merge {remote()}/{wip_branch(tid)}")
+        ok = res == "ok"
         if ok or refused():
             break
         time.sleep(1)
