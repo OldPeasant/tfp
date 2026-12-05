@@ -78,3 +78,13 @@ Decisions can be revised by a later entry; old entries stay.
   Postgres on Kubernetes (k3d locally, a managed cluster in the cloud), hosted on GitLab; (b) a
   project without Kubernetes (docker compose host or serverless + static frontend), hosted on
   GitHub. Each in its own repo, built with TFP itself. *Still open:* cloud account and budget (Q23).
+- **D23** (2026-12-05, Q21): **DEV lease defaults:** maximum hold time 30 min; on release DEV is
+  reset to the latest main artifact and its database to the synthetic baseline; number of DEV slots
+  configurable per project, default 1.
+- **D24** (2026-12-05, Q24): **One project settings file, `tfp/project.yaml`**, written by the
+  project setup and listed as a control file, so every later change needs a human (D17). It holds
+  audit retention (D15), "big" thresholds (D17), preview environments on/off (D20), DEV slots and
+  lease hold time (D23), sensitive paths. An agent can never shorten the audit retention.
+- **D25** (2026-12-05, Q25): **Laptop agents' budgets are not enforced.** They use personal
+  subscriptions and bypass the model gateway (D18); the laptop runner still reports token usage to
+  the board so the dashboard shows the whole picture, but only the gateway enforces limits.

@@ -9,7 +9,7 @@ satisfied, and no risk rule asks for a human. Normally no human is involved.
 can't declare its change "low risk"). First, simple version (like the rollback thresholds, D9):
 | Rule | Why |
 |---|---|
-| The change touches **control files**: environment policies, gate/risk rules, CI definitions, `.claude/` settings, AGENTS.md, CODEOWNERS, `tasks.py`/TFP itself | otherwise an agent could switch off the gates that govern it. **Always human, no exception.** |
+| The change touches **control files**: environment policies, gate/risk rules, `tfp/project.yaml` (D24), CI definitions, `.claude/` settings, AGENTS.md, CODEOWNERS, `tasks.py`/TFP itself | otherwise an agent could switch off the gates that govern it. **Always human, no exception.** |
 | The change touches **sensitive paths** the project lists: auth, payments, migrations, infra | high impact |
 | The change is **big**: more than N changed lines or M files (project-set, default 800 / 30, D17) | "really big changes" |
 | The work item is `kind: proposal` or marked `risk: high` by a human | explicit |
@@ -88,13 +88,13 @@ other, DEV (or each DEV slot) is taken with a **lease**, the same mechanism as t
   the lease, so it is enforced, not just polite.
 - The lease names the task and is renewed by the runner's heartbeat. It ends with
   `tasks.py env release dev`, or automatically when the task is done/released/held, when the lease
-  expires (agent died), or after a maximum hold time (e.g. 30 min) so nobody hogs DEV.
+  expires (agent died), or after a maximum hold time (default 30 min, D23) so nobody hogs DEV.
 - Others can `env wait dev` (queue, first come first served; incidents and fixes for a broken main
   jump the queue). The dashboard shows holder, task, deployed branch, time left, queue.
 - **On release DEV is reset to main** (latest main artifact) and its database to the synthetic
   baseline, because a feature branch may have migrated the schema or written test data. Then the next
   agent starts from a known state.
-- **Slots:** a project can configure several (`dev-1..dev-n`) to reduce waiting; `claim dev` takes any
+- **Slots:** default 1; a project can configure several (`dev-1..dev-n`, D23) to reduce waiting; `claim dev` takes any
   free one. Preview environments per task are the extreme case: optional, switched on at project
   setup where the infrastructure allows it (D20).
 - Evidence from a feature-branch deploy counts for the task's criteria, not for promotion: only main

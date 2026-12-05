@@ -10,6 +10,7 @@ Rule: **if losing it in a platform move would hurt, it lives in the repo.**
 |---|---|---|
 | Board, work items, assumptions | repo, branch `board` (D12) | already in the repo today |
 | Environments, desired versions, gate policies, SLOs | repo (`environments/`) | the core of delivery; must survive a move |
+| Project settings (retention, risk thresholds, previews, DEV slots, sensitive paths) | repo, `tfp/project.yaml`, a control file (D24) | set at project setup, changed only with a human |
 | Evidence records (which digest passed what where) | repo or audit store, signed | gates read them; must survive a move |
 | Audit log | repo, protected append-only branch `audit` (D15) | compliance retention, set per project |
 | CI pipeline definitions | platform-specific files, **generated or thin** | they only call TFP's portable commands |
@@ -64,7 +65,8 @@ the rest is shared. Two contrasting test projects (D10) keep the contracts hones
    a gateway in the control plane, so the sandbox holds only a short-lived, revocable token, and the
    gateway enforces budgets and logs usage. Decided (D18): unattended agents (servers, cloud) use the
    gateway with API or enterprise billing; laptop agents keep using personal subscriptions, so
-   budgets are enforced only for gateway agents (Q25).
+   budgets are enforced only for gateway agents (D25); laptop runners still report their token usage
+   to the board, so the dashboard shows all usage.
 
 These are *identities with narrow rights*, not project secrets: losing one lets an attacker do what
 the agent may do, nothing more.

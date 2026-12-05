@@ -92,7 +92,7 @@ Every control-plane action (MCP call, deploy, approval, rollback) appends a reco
 human), what, which environment, which artifact, which evidence, result. Decided (D15): **a git audit
 branch** (e.g. `audit`), written only by the control plane, protected and append-only (no force push;
 agents' tokens can't push to it). Retention is set at project setup and can be changed later; the
-setting is a control file (Q24), so lowering it needs a human. Pruning past the retention period
+setting lives in `tfp/project.yaml`, a control file (D24), so lowering it needs a human. Pruning past the retention period
 is done by the control plane (e.g. archive and start a new branch per period), never by rewriting
 history in place.
 
