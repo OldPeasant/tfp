@@ -22,9 +22,11 @@ moves to `decisions.md` and is folded into the topic file. When the open questio
 roadmap are answered, that phase becomes a task board like any other TFP project.
 
 ## Where we stopped (2026-12-05)
-- Two rounds of discussion done: decisions D1-D11 in [decisions.md](decisions.md).
-- Next: the open questions in [questions.md](questions.md). Most urgent: Q9 (board on its own branch,
-  forced by D11), Q20 (merge risk rules), Q19 (test bed shape, cloud account/budget), Q10 (triage),
-  Q15 (human roles).
+- Three rounds of discussion done: decisions D1-D22 in [decisions.md](decisions.md).
+- Open in [questions.md](questions.md): Q15 (identities), Q21 (DEV lease defaults), Q23 (cloud
+  account/budget for the test bed), and two new ones from this round: Q24 (one project settings file
+  as a control file) and Q25 (no enforced budget for laptop agents).
+- None of them blocks phases 0b-2. Next step after these: turn phase 0b (test bed) and phase 1
+  (continuous board) into task boards.
 - To resume in a new session: "Continue the next-level discussion in docs/next-level/: read README.md,
   decisions.md and questions.md, then go on with the open questions."

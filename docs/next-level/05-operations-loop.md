@@ -6,14 +6,17 @@ improvements, in the code, in the environments and in the architecture.
 ## Loop
 ```
 observe  --->  analyze  --->  finding  --->  triage  --->  work item / proposal  --->  build & deliver
-(control       (ops agent,    (with           (human or     (normal board)               |
- plane reads)   scheduled or   evidence:       rules)                                     |
-                on alert)      queries,                                                   v
+(control       (ops agent,    (with           (triage agent,(normal board)               |
+ plane reads)   scheduled or   evidence:       human confirms,                            |
+                on alert)      queries,        D13)                                       v
                                numbers)                                         observe the effect
 ```
 Closing the loop matters: a work item created from a finding should say what metric it expects to
 improve, and after the release the loop checks whether it did ("p95 of /search down from 900 to
 <400 ms"). That turns "agents suggest improvements" into something measurable.
+
+Signals for the test bed and the first adapters (D21): OpenTelemetry for instrumentation,
+Prometheus for metrics, Loki for logs.
 
 ## Triggers
 - **Scheduled reviews** (daily/weekly): an ops agent reads a fixed set of dashboards/queries over the

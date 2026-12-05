@@ -89,5 +89,20 @@ boundary must be enforced by machinery and not by instructions.
 
 ## The audit log
 Every control-plane action (MCP call, deploy, approval, rollback) appends a record: who (agent/host,
-human), what, which environment, which artifact, which evidence, result. Where: git (a log branch, like
-`status/*` today) or the control plane's own store. Q8.
+human), what, which environment, which artifact, which evidence, result. Decided (D15): **a git audit
+branch** (e.g. `audit`), written only by the control plane, protected and append-only (no force push;
+agents' tokens can't push to it). Retention is set at project setup and can be changed later; the
+setting is a control file (Q24), so lowering it needs a human. Pruning past the retention period
+is done by the control plane (e.g. archive and start a new branch per period), never by rewriting
+history in place.
+
+## Human roles (D16)
+| Role | May |
+|---|---|
+| `owner` | set priorities, confirm triage (D13), accept/reject proposals and assumptions |
+| `approver` (per environment) | approve PROD deploys, policy changes, merge requests a risk rule flagged (D17) |
+| `operator` | on-call: freeze/hold, rollback, incident handling |
+| `developer` | work on the board like an agent |
+
+Separation of duties: whoever (human or agent) requests a PROD change can't approve it. Where
+identities come from (forge users, company IdP) is still open (Q15).

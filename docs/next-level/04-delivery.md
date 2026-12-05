@@ -11,12 +11,12 @@ can't declare its change "low risk"). First, simple version (like the rollback t
 |---|---|
 | The change touches **control files**: environment policies, gate/risk rules, CI definitions, `.claude/` settings, AGENTS.md, CODEOWNERS, `tasks.py`/TFP itself | otherwise an agent could switch off the gates that govern it. **Always human, no exception.** |
 | The change touches **sensitive paths** the project lists: auth, payments, migrations, infra | high impact |
-| The change is **big**: more than N changed lines or M files (project-set, e.g. 800 / 30) | "really big changes" |
+| The change is **big**: more than N changed lines or M files (project-set, default 800 / 30, D17) | "really big changes" |
 | The work item is `kind: proposal` or marked `risk: high` by a human | explicit |
 | An independent review agent (run by the merge bot, not by the author's session) flags a severe finding | catches what paths don't |
 
-A human approval request names the rule that fired. The merge request also records what landed and
-why, which the audit log (Q8) references.
+These rules are decided (D17). A human approval request names the rule that fired. The merge request also records what landed and
+why, which the audit log (D15) references.
 
 ## Flow (proposal)
 1. A work item is `done` -> its merge request is landed on main by the merge bot (D11).
@@ -54,7 +54,7 @@ Who evaluates it: a portable TFP **gatekeeper** command (`tfp gate check prod`) 
 on whichever platform the project uses, reading the policy and the evidence records from the repo.
 The platform's own features (protected branches, required checks, approval rules) are used to make
 the gatekeeper's verdict binding, but the logic doesn't live there, so a move from GitHub to GitLab
-keeps it (D2). `approval: human` is a policy line, so moving to autonomous PROD deploys later is a
+keeps it (D2, D14). `approval: human` is a policy line, so moving to autonomous PROD deploys later is a
 policy change per environment and per kind of change, not a code change (D6).
 
 ## Rollback (D6: agents roll back autonomously)
@@ -95,7 +95,8 @@ other, DEV (or each DEV slot) is taken with a **lease**, the same mechanism as t
   baseline, because a feature branch may have migrated the schema or written test data. Then the next
   agent starts from a known state.
 - **Slots:** a project can configure several (`dev-1..dev-n`) to reduce waiting; `claim dev` takes any
-  free one. Preview environments per task (Q12) are the extreme case.
+  free one. Preview environments per task are the extreme case: optional, switched on at project
+  setup where the infrastructure allows it (D20).
 - Evidence from a feature-branch deploy counts for the task's criteria, not for promotion: only main
   artifacts are promoted to QA/PROD.
 
@@ -112,9 +113,10 @@ other, DEV (or each DEV slot) is taken with a **lease**, the same mechanism as t
   code is easy, of schema isn't. With autonomous rollback (D6) this is no longer optional:
   expand/contract migrations as a project rule, checked in review and ideally by a test that runs the
   previous version against the new schema; a rollback never rolls back the schema.
-- **Feature flags** decouple deploy from release and make many promotions low-risk. Worth making a
-  first-class concept (flags as state in git, flipped by promotion like versions)? Q11.
+- **Feature flags** decouple deploy from release and make many promotions low-risk. Decided (D19):
+  left to the project; TFP doesn't model them.
 - **Preview environments per branch/task**: the scalable version of DEV leases (one environment per
-  task, no waiting), but costs infrastructure. Q12; DEV leases (below) work without them.
+  task, no waiting), but costs infrastructure. Decided (D20): optional, a project setup setting that
+  can be changed later; DEV leases work without them.
 - **Several deployables** (backend, frontend, workers, mobile app) with independent versions and
   compatibility between them.

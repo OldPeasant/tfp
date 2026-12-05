@@ -48,3 +48,33 @@ Decisions can be revised by a later entry; old entries stay.
   lands** after check + quality gate. Normally no human approval; deterministic risk rules in the repo
   require one for high-risk or very big changes, and always for changes to control files (policies,
   gate/risk rules, CI, agent settings, TFP itself) ([04-delivery.md](04-delivery.md)).
+- **D12** (2026-12-05, Q9): **The board lives on its own branch (`board`) in the same repo.**
+  Agents may push to it (never force); `tasks.py` reads and writes it without checking it out. One
+  clone, one token, and the code history on main stays free of status churn.
+- **D13** (2026-12-05, Q10): **Triage is done by a triage agent whose output a human confirms**, like
+  assumptions today. New items wait in `inbox` (not claimable); the triage agent proposes accept
+  (with kind, priority, deps), merge into an existing item, or close with reason; a human with the
+  `owner` role confirms or rejects.
+- **D14** (2026-12-05, Q7): **Gate logic lives in a portable TFP gatekeeper**; the platform only makes
+  its verdict binding (protected branches, required checks). No objections.
+- **D15** (2026-12-05, Q8): **The audit log is a git audit branch.** Retention is set at project
+  setup and can be changed later. The branch is written only by the control plane (agents can't
+  push to it) and is append-only (no force push, protected).
+- **D16** (2026-12-05, Q15): **Human roles: `owner`, `approver` (per environment), `operator`,
+  `developer`**, with separation of duties (whoever requests a PROD change can't approve it).
+  *Still open:* where identities come from (Q15 remains open for that part).
+- **D17** (2026-12-05, Q20): **The merge risk rules in 04-delivery.md are accepted**, including
+  "control files always need a human" and the starting values for "big": 800 changed lines or 30
+  files (project-settable).
+- **D18** (2026-12-05, Q16): **Unattended agents (servers, cloud) reach the model through a model
+  gateway in the control plane** (budgets, usage logs, short-lived tokens, no long-lived key in the
+  sandbox). **Laptop agents keep using personal subscriptions.**
+- **D19** (2026-12-05, Q11): **Feature flags are left to the project**; TFP doesn't model them.
+- **D20** (2026-12-05, Q12): **Preview environments per task are optional**, switched on or off at
+  project setup and changeable later; DEV leases (D7) work without them.
+- **D21** (2026-12-05, Q13): **Signals for the test bed and first adapters: OpenTelemetry for
+  instrumentation, Prometheus for metrics, Loki for logs.**
+- **D22** (2026-12-05, Q19): **Test bed shape as suggested:** (a) containerised web service +
+  Postgres on Kubernetes (k3d locally, a managed cluster in the cloud), hosted on GitLab; (b) a
+  project without Kubernetes (docker compose host or serverless + static frontend), hosted on
+  GitHub. Each in its own repo, built with TFP itself. *Still open:* cloud account and budget (Q23).
