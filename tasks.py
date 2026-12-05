@@ -1017,6 +1017,11 @@ def cmd_redo(a):
     ts = load()
     if a.id not in ts:
         sys.exit(f"no such task: {a.id}")
+    if upstream():  # judge ownership on the board as it is now, not on this clone's possibly stale copy
+        git("fetch", "-q", check=False)  # (no sync: redo is what you run when catching up with main fails)
+        p = git("show", f"@{{u}}:tasks/{a.id}.md", check=False)
+        if p.returncode == 0:
+            ts[a.id] = {**ts[a.id], **parse_text(p.stdout, a.id)}
     if owned_by_me(ts[a.id]):
         sys.exit(f"REFUSED: {owned_by_me(ts[a.id])}")
     op = merge_state()
@@ -1034,14 +1039,15 @@ def cmd_redo(a):
     n = 1 + max([int(b.rsplit("attempt", 1)[1]) for b in attempts(a.id)], default=0)
     if n + 1 >= MAX_ATTEMPTS:
         print(f"{a.id} has had {n} attempts: putting it on hold for a human instead of attempt {n + 1}")
+    n = save_attempt(a.id, n)
     b = f"{wip_branch(a.id)}-attempt{n}"
-    git("branch", "-f", b, "HEAD")
     if remote():
-        git("push", "-q", "-f", remote(), f"{b}:refs/heads/{b}")
         delete_wip(a.id, b)  # the conflicting backup: its work is in the attempt now
     git("reset", "-q", "--hard", base)
-    update(a.id, f"redo: {a.id} attempt {n + 1} by {me()}", owned_by_me, attempts=n + 1)  # for the board
+    _, err = update(a.id, f"redo: {a.id} attempt {n + 1} by {me()}", owned_by_me, attempts=n + 1)  # for the board
     ref = f"{remote()}/{b}" if remote() else b
+    if err:
+        sys.exit(f"REFUSED: {err}. Your attempt is saved as {ref}; the task is no longer yours: stop working on it.")
     if n + 1 >= MAX_ATTEMPTS:
         give_back(a.id, "hold", f"{n} attempts saved ({wip_branch(a.id)}-attempt1..{n}), none mergeable",
                   count=False, hold=f"{n} failed attempts: needs a human decision")
@@ -1054,6 +1060,28 @@ def cmd_redo(a):
 
 
 MAX_RELEASES, MAX_ATTEMPTS = 3, 4  # beyond this a task goes on hold for a human instead of bouncing on
+
+
+def save_attempt(tid, n):
+    """Save HEAD as wip/<tid>-attempt<n>, or the next free number: an attempt branch is only ever created,
+    never overwritten (another agent may have saved its attempt under the same number a moment ago).
+    Returns the number used."""
+    for _ in range(20):
+        b = f"{wip_branch(tid)}-attempt{n}"
+        if not remote():
+            if git("rev-parse", "--verify", "-q", f"refs/heads/{b}", check=False).returncode:
+                git("branch", b, "HEAD")
+                return n
+        else:
+            git("branch", "-f", b, "HEAD")
+            if pushed("-q", f"--force-with-lease=refs/heads/{b}:", remote(), f"{b}:refs/heads/{b}"):
+                return n
+            if refused():
+                push_failed(tid, f"Could not save your attempt as {remote()}/{b}: the remote refuses it. Your "
+                            f"commits are still here. Only a human can fix it: stop working on {tid}.")
+            git("branch", "-D", b, check=False)
+        n += 1
+    sys.exit(f"could not save the attempt of {tid}: no free wip/{tid}-attemptN after 20 tries")
 
 
 def save_work(tid):

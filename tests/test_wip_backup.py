@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests for wip/<id>, the backup branch of a task's unfinished work: it is replaced only by a clone that
 pushed it there last or already has all its commits, so another agent's saved work is never overwritten.
-The first test is the behaviour the TLA+ model found (paper/tla): a machine sleeps after a heartbeat, past
+Also: `redo` saves an attempt only for the task's current owner and never overwrites another attempt
+branch. The first test is the behaviour the TLA+ model found (paper/tla): a machine sleeps after a heartbeat, past
 its lease; another agent takes the task over and releases it; the woken runner's backup used to
 force-push over that agent's saved work. Runs tasks.py against a local bare remote with two agent clones.
 Run: python3 tests/test_wip_backup.py"""
@@ -145,6 +146,38 @@ class WipBackup(unittest.TestCase):
         self.assertIn("DONE a", p.stdout)
         self.assertIn("kept origin/wip/a", p.stderr)
         self.assertIn("a2.txt", self.wip_files())  # A's late work is not deleted with the branch
+
+    def test_redo_by_an_agent_whose_task_was_taken_over_is_refused(self):
+        take = self.takeover()
+        take()                                   # A's clone still believes it owns `a`
+        p = self.tp(self.A, "A", "redo", "a", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED", p.stderr)
+        self.assertTrue((self.A / "a1.txt").exists())  # A's clone is not reset: its work is still there
+        branches = sh(self.tmp, "git", "--git-dir=remote.git", "branch", "--list", "wip/*").stdout
+        self.assertNotIn("attempt", branches)
+
+    def test_an_attempt_branch_is_never_overwritten(self):
+        self.tp(self.B, "B", "claim", "a")
+        self.commit(self.B, "b1.txt")
+        sh(self.B, "git", "push", "-q", "origin", "HEAD:refs/heads/wip/a-attempt1")  # another agent's attempt
+        theirs = sh(self.tmp, "git", "--git-dir=remote.git", "rev-parse", "wip/a-attempt1").stdout
+        self.commit(self.A, "a1.txt")
+        n = sh(self.A, sys.executable, "-c", "import tasks; print(tasks.save_attempt('a', 1))",
+               env=self.env(self.A, "A")).stdout.strip()  # as if A had listed the attempts a moment earlier
+        self.assertEqual(n, "2")
+        self.assertEqual(sh(self.tmp, "git", "--git-dir=remote.git", "rev-parse", "wip/a-attempt1").stdout, theirs)
+        files = sh(self.tmp, "git", "--git-dir=remote.git", "ls-tree", "--name-only", "wip/a-attempt2").stdout
+        self.assertIn("a1.txt", files)
+
+    def test_redo_saves_the_attempt_and_keeps_the_task(self):
+        self.tp(self.A, "A", "claim", "a")
+        self.commit(self.A, "a1.txt")
+        out = self.tp(self.A, "A", "redo", "a").stdout
+        self.assertIn("REDO a", out)
+        files = sh(self.tmp, "git", "--git-dir=remote.git", "ls-tree", "--name-only", "wip/a-attempt1").stdout
+        self.assertIn("a1.txt", files)
+        self.assertIn("owner: A", sh(self.tmp, "git", "--git-dir=remote.git", "show", "main:tasks/a.md").stdout)
 
 
 if __name__ == "__main__":
