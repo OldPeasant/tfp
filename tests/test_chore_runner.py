@@ -155,6 +155,30 @@ class PaceReserveEdges(unittest.TestCase):
         self.assertEqual(agents.limits_line({}, now=NOW), "")
         self.assertEqual(agents.limits_line({"at": NOW}, now=NOW), "")
 
+    def test_parse_ignores_non_finite_numbers_per_window(self):  # CR-3/TW-2
+        good = '"seven_day": {"utilization": 0.2, "resetsAt": %d}' % (NOW + 600)
+        for bad in ('{"utilization": 0.5, "resetsAt": 1e400}', '{"utilization": 0.5, "resetsAt": Infinity}',
+                    '{"utilization": NaN, "resetsAt": %d}' % (NOW + 60), '{"utilization": "n/a", "resetsAt": 1}',
+                    '{"utilization": 0.5, "resetsAt": [1]}', '"x"', '[0.5, 1]'):
+            line = '{"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": %s, %s}}}' % (bad, good)
+            self.assertEqual(agents.rate_limits(line), {"seven_day": {"utilization": 0.2, "resetsAt": NOW + 600}}, bad)
+        self.assertIsNone(agents.rate_limits(window_event("five_hour", 0.5, float("inf"))))
+
+    def test_clean_limits_keeps_only_well_formed_windows(self):  # CR-4/TW-1: what status.json may hold
+        ok = {"utilization": 0.3, "resetsAt": NOW + 60}
+        for bad in (None, "x", [1, 2], 7, {}, {"at": NOW}, {"five_hour": {"utilization": 0.9}},
+                    {"five_hour": "x", "seven_day": [1]}, {"five_hour": {"utilization": float("nan"), "resetsAt": NOW}}):
+            self.assertIsNone(agents.clean_limits(bad), bad)
+            self.assertEqual(agents.limits_line(bad, now=NOW), "")
+            self.assertIsNone(agents.chore_budget(agents.clean_limits(bad), True, now=NOW))
+        self.assertEqual(agents.clean_limits({"five_hour": {"resetsAt": 1}, "seven_day": ok, "at": NOW}), {"seven_day": ok})
+
+    def test_limits_line_expired_window_shows_reset(self):  # CR-5: not the old usage
+        lim = {"five_hour": {"utilization": 0.97, "resetsAt": NOW - 60},
+               "seven_day": {"utilization": 0.13, "resetsAt": NOW + 3 * 86400 + 12 * 3600}}
+        self.assertEqual(agents.limits_line(lim, now=NOW), "5h reset, 7d 13% (reset in 3d12h)")
+        self.assertNotIn("97%", agents.limits_line(lim, now=NOW))
+
 
 FAKE_AGENT = r'''
 import json, os, subprocess, sys
@@ -511,6 +535,39 @@ class BlockedRequiredWhileChoreRuns(ChoreRunner):
         self.assertEqual(self.status_json()["state"], "blocked")
 
 
+class OnlySkippedChoreLeft(ChoreRunner):
+    """CR-1: all required done; the only ready chore touches a path this machine skips (TASK_SKIP_TOUCHES):
+    it can never be taken here, so the runner exits instead of waiting for it."""
+    env_extra = {"TASK_SKIP_TOUCHES": "android"}
+
+    def prepare(self, w):
+        super().prepare(w)
+        f = w / "tasks" / "c.md"
+        f.write_text(f.read_text().replace("deps: []\n", "deps: []\ntouches: [android]\n", 1))
+
+    def test_exits_as_all_done(self):
+        self.wait_exit()
+        log = self.log.read_text()
+        self.assertIn("all tasks done, exiting", log)
+        self.assertNotIn("waiting for the ones in progress", log)
+        self.assertEqual(self.seen(), [])
+        self.assertEqual(self.state("c")["status"], "todo")
+
+
+class CorruptSeededLimits(ChoreRunner):
+    """CR-4/TW-1: malformed limits in logs/<agent>.status.json count as no numbers: the chore is taken."""
+    mode = "finish"
+    limits = {"five_hour": {"utilization": 0.99}, "seven_day": "x"}
+
+    def test_takes_the_chore_and_exits(self):
+        self.wait_exit()
+        log = self.log.read_text()
+        self.assertIn("all tasks done, exiting", log)
+        self.assertNotIn("Traceback", log)
+        self.assertEqual(self.seen(), [["c", ""]])
+        self.assertEqual(self.state("c")["status"], "done")
+
+
 class StatusShowsLimits(Board):
     def test_status_prints_windows_and_time_to_reset(self):
         base = self.tmp / "w-agents"
@@ -527,7 +584,8 @@ class StatusShowsLimits(Board):
         (base / "agents.json").write_text(json.dumps({"agent-1": {"pid": 2 ** 22 + 12345, "clone": str(base / "agent-1"),
                                                                     "owner": OWNER}}))
         sf = base / "logs" / "agent-1.status.json"
-        for content in ("{not json", json.dumps({"state": "waiting", "limits": None})):
+        for content in ("{not json", json.dumps({"state": "waiting", "limits": None}), "[1, 2]",
+                        json.dumps({"limits": [1]}), json.dumps({"limits": {"five_hour": {"utilization": 0.5}}})):
             sf.write_text(content)
             out = sh(self.w, sys.executable, str(SRC / "agents.py"), "status").stdout  # exit 0 checked by sh
             self.assertIn("agent-1: stopped", out)

@@ -56,7 +56,7 @@ Agent command (default: Claude Code headless). Override with --cmd or AGENT_CMD;
 appended as the last argument. --yolo adds --dangerously-skip-permissions: agents can then run
 ANY command on this machine unattended, so use a VM/container.
 """
-import argparse, json, os, re, shlex, shutil, signal, socket, subprocess, sys, time
+import argparse, json, math, os, re, shlex, shutil, signal, socket, subprocess, sys, time
 sys.dont_write_bytecode = True  # importing tasks.py must not litter clones with __pycache__
 from pathlib import Path
 
@@ -193,14 +193,27 @@ def rate_limits(line):
         if not isinstance(ev, dict) or ev.get("type") != "rate_limit_event":
             return None
         wins = (ev.get("rate_limit_info") or {}).get("unifiedWindows") or {}
-        out = {}
-        for k in LIMIT_WINDOWS:
-            w = wins.get(k)
-            if isinstance(w, dict) and w.get("utilization") is not None and w.get("resetsAt") is not None:
-                out[k] = {"utilization": float(w["utilization"]), "resetsAt": int(w["resetsAt"])}
-        return out or None
+        return clean_limits(wins)
     except (ValueError, TypeError, AttributeError):
         return None
+
+
+def limit_window(w):
+    """{utilization, resetsAt} of one usage window if it has finite numbers for both, else None."""
+    try:
+        u, r = float(w["utilization"]), float(w["resetsAt"])
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return None
+    return {"utilization": u, "resetsAt": int(r)} if math.isfinite(u) and math.isfinite(r) else None
+
+
+def clean_limits(limits):
+    """The well-formed LIMIT_WINDOWS of limits (an event's windows, or what logs/<agent>.status.json holds:
+    any shape), else None. A bad window is dropped, the others are kept."""
+    if not isinstance(limits, dict):
+        return None
+    out = {k: limit_window(limits.get(k)) for k in LIMIT_WINDOWS}
+    return {k: w for k, w in out.items() if w} or None
 
 
 def chore_budget(limits, required_open, now=None):
@@ -232,10 +245,12 @@ def time_left(ts, now=None):
 
 
 def limits_line(limits, now=None):
-    """'5h 42% (reset in 2h10m), 7d 13% (reset in 4d03h)' for `status`; '' without numbers."""
-    names = {"five_hour": "5h", "seven_day": "7d"}
-    return ", ".join(f"{names[k]} {limits[k]['utilization']:.0%} (reset in {time_left(limits[k]['resetsAt'], now)})"
-                     for k in LIMIT_WINDOWS if isinstance((limits or {}).get(k), dict))
+    """'5h 42% (reset in 2h10m), 7d 13% (reset in 4d03h)' for `status`; '' without numbers. A window whose
+    reset has passed shows as '5h reset': its new numbers are unknown until the next rate_limit_event."""
+    names, now = {"five_hour": "5h", "seven_day": "7d"}, time.time() if now is None else now
+    return ", ".join(f"{names[k]} reset" if w["resetsAt"] <= now else
+                     f"{names[k]} {w['utilization']:.0%} (reset in {time_left(w['resetsAt'], now)})"
+                     for k, w in (clean_limits(limits) or {}).items())
 
 
 def describe(line, clone):
@@ -416,6 +431,7 @@ def cmd_status(a):
             sj = json.loads(sf.read_text()) if sf.exists() else {}
         except ValueError:
             sj = {}
+        sj = sj if isinstance(sj, dict) else {}
         doing = sj.get("doing") if alive(s["pid"]) else None
         finishing = alive(s["pid"]) and finish_flag(base_dir(root), name).exists()
         print(f"{name}: {'ALIVE' if alive(s['pid']) else 'stopped':7}{' (finishing, then stops)' if finishing else ''} working on {mine or '-'}  finished {done}  | "
@@ -556,7 +572,7 @@ def cmd_run(a):
     pushed = [0.0, None]
     status_file = clone.parent / "logs" / f"{a.name}.status.json"
     try:  # the account's usage windows from our last run: still valid until they reset (chore_budget)
-        status["limits"] = json.loads(status_file.read_text()).get("limits") or None
+        status["limits"] = clean_limits(json.loads(status_file.read_text()).get("limits"))
     except (OSError, ValueError, AttributeError):
         pass
 
@@ -735,7 +751,8 @@ def cmd_run(a):
         ts = tasks.analyze(tasks.load())
         required = [t for t in ts.values() if not tasks.is_chore(t)]
         required_open = any(t["status"] not in tasks.CLOSED for t in required)
-        chores_left = any(tasks.is_chore(t) and (t["ready"] or t["status"] == "in_progress") for t in ts.values())
+        chores_left = any(tasks.is_chore(t) and ((t["ready"] and not tasks.skipped(t)) or t["status"] == "in_progress")
+                          for t in ts.values())  # a chore this machine skips (TASK_SKIP_TOUCHES) is never ours
         if not required_open and not chores_left:  # chores never keep a runner alive on their own...
             publish(force=True, state="finished", task=None, doing=None)
             return log("all tasks done, exiting")

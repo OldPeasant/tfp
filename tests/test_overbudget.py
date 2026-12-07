@@ -138,6 +138,7 @@ class Runner(Board):
     mode = ""
     budget, avoid = 1, 300
     fake_agent, extra_args = FAKE_AGENT, ()
+    env_extra = {}  # added to the runner's environment (after the TASK* variables of ours are removed)
 
     def setUp(self):
         super().setUp()
@@ -149,7 +150,7 @@ class Runner(Board):
         fake = self.tmp / "fake_agent.py"
         fake.write_text(textwrap.dedent(self.fake_agent))
         env = {k: v for k, v in os.environ.items() if not k.startswith("TASK")}
-        env.update(FAKE_MODE=self.mode, AGENT_HOST="box")
+        env.update(FAKE_MODE=self.mode, AGENT_HOST="box", **self.env_extra)
         cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(fake))}"
         self.before_start()
         out = open(self.log, "w")
