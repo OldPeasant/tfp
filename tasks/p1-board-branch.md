@@ -1,11 +1,11 @@
 ---
 title: Board on its own branch
-status: in_progress
+status: done
 owner: dell26/agent-3
 deps: []
 touches: [tasks.py,agents.py,board.py,dashboard,tests/test_board_branch.py]
 prio: 2
-lease_until: 2026-12-07T21:15:11Z
+lease_until: 
 extended: 
 releases: 1
 ---
@@ -43,3 +43,4 @@ The board lives on branch `board` (D12). `tasks.py` reads and writes it without 
 - extended by dell26/agent-2: Implementation and 3 review rounds done (round-3 review of 7c1d620: 0 P0-P2, 1 P3). origin/main merged in 3085a96 (only conflicts: tasks.py import line, .taskcheck test list - both unioned; not yet tested after merge). Left: (1) run tests/test_board_branch.py and .taskcheck on the merged code, fix anything main's 53 commits broke; (2) re-run test-writer (tests.md is stale; its latest test additions are in eb0a4f3) and code-reviewer if code changes; (3) verify criteria 1-5; (4) write reviews/p1-board-branch/quality.json; (5) done.
 - release by dell26/agent-2: over budget after 2 sessions (~60 min) and a review that decided nothing; still resumable: continue from wip/p1-board-branch (see git log)
 - ASSUMPTION (2026-12-07 21:52+0100 by dell26/agent-3): Review CR-1 (P3: BOARD_EDIT hint references dashboard/taskedit.py, absent in projects set up per README) deferred to task p1-board-docs, which owns board-branch docs/hints; no fixer run since review had 0 P0-P2.
+- done by dell26/agent-3: `for f in tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 239s on f76203cf0; criteria verified 5/5
