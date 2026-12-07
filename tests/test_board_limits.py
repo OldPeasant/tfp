@@ -48,6 +48,39 @@ class LimitRows(unittest.TestCase):
         self.assertIn("width:100%", h)
         self.assertIn("b-bad", h)
 
+    def test_bar_level_thresholds(self):
+        def lvl(u):
+            h = board.limits_html({"five_hour": {"utilization": u, "resetsAt": self.NOW + 60}}, self.NOW)
+            return re.search(r'class="b-(\w+)"', h).group(1)
+        self.assertEqual(lvl(0.0), "done")
+        self.assertEqual(lvl(0.74), "done")
+        self.assertEqual(lvl(0.75), "warn")
+        self.assertEqual(lvl(0.89), "warn")
+        self.assertEqual(lvl(0.9), "bad")
+
+    def test_negative_utilization_clamped_and_unknown_keys_ignored(self):
+        rows = board.limit_rows({"five_hour": {"utilization": -0.2, "resetsAt": self.NOW + 60},
+                                 "opus_weekly": {"utilization": 0.5, "resetsAt": self.NOW + 60}, "at": self.NOW},
+                                self.NOW)
+        self.assertEqual(rows, [("5h", 0.0, "resets in 1 min")])  # only the known windows are shown
+
+    def test_numeric_strings_are_accepted(self):
+        rows = board.limit_rows({"seven_day": {"utilization": "0.25", "resetsAt": str(self.NOW + 3600)}}, self.NOW)
+        self.assertEqual([(r[0], r[1]) for r in rows], [("7d", 0.25)])
+
+    def test_reset_exactly_now_is_unknown_and_renders_dash(self):
+        limits = {"five_hour": {"utilization": 0.5, "resetsAt": self.NOW}}
+        self.assertEqual(board.limit_rows(limits, self.NOW), [("5h", None, "reset, new numbers unknown")])
+        h = board.limits_html(limits, self.NOW)
+        self.assertIn('<span class="num">-</span>', h)
+        self.assertIn('class="b-none" style="width:0%"', h)
+
+    def test_is_chore(self):
+        self.assertTrue(board.is_chore({"kind": "chore"}))
+        self.assertFalse(board.is_chore({}))
+        self.assertFalse(board.is_chore({"kind": ""}))
+        self.assertFalse(board.is_chore({"kind": "Chore"}))
+
 
 class BoardHtml(unittest.TestCase):
     def setUp(self):
@@ -118,6 +151,52 @@ class BoardHtml(unittest.TestCase):
         self.assertIn("<b>c1</b>", chores_part.partition("<h2>Activity")[0])
         self.assertIn("<b>c2</b>", chores_part.partition("<h2>Activity")[0])
         self.assertIn("width:50.00%", page)  # the progress bar: 1 of 2 required done
+
+    def test_todo_and_ready_counts_exclude_chores(self):
+        page = self.html()
+        # required: base (todo, ready), req (todo, waits for base); the ready chores c1, c2 don't count
+        self.assertIn("<b>2</b> todo (1 ready)", page)
+        self.assertIn("<b>0/2</b> done", page)
+        self.assertIn("chores: 0/2 done", page)
+
+    def test_chore_in_progress_not_counted_as_in_progress(self):
+        self.tp("claim", "c1", "--force", who="x/agent-3")
+        page = self.html()
+        self.assertIn("<b>0</b> in progress", page)
+        self.tp("claim", "base", "--force", who="x/agent-4")
+        page = self.html()
+        self.assertIn("<b>1</b> in progress", page)  # only the required task
+        self.assertIn("<b>1</b> todo (0 ready)", page)
+
+    def test_owner_without_status_has_no_limits(self):
+        self.tp("claim", "base", "--force", who="human")
+        page = self.html()
+        card = self.card(page, "human")
+        self.assertIn("no live status", card)
+        self.assertNotIn('class="limits"', card)
+
+    def test_dropped_tasks_left_out_of_both_counts(self):
+        self.tp("drop", "c1", "--note", "not wanted", who="human")
+        self.tp("drop", "req", "--note", "not wanted", who="human")
+        page = self.html()
+        self.assertIn("chores: 0/1 done", page)  # c2 only
+        self.assertIn("<b>0/1</b> done", page)  # base only
+        self.assertIn("1 dropped", page)  # the dropped required task; the dropped chore is not counted there
+
+    def test_only_dropped_chores_hide_chore_count(self):
+        self.tp("drop", "c1", "--note", "x", who="human")
+        self.tp("drop", "c2", "--note", "x", who="human")
+        page = self.html()
+        self.assertNotIn("chores:", page)
+        self.assertNotIn(" dropped</span>", page)  # dropped chores are not required work
+
+    def test_chore_title_is_escaped(self):
+        self.tp("new", "c3", "<img src=x onerror=alert(1)> & co", "--chore")
+        page = self.html()
+        chores_part = page.partition("<h2>Chores")[2].partition("<h2>Activity")[0]
+        self.assertIn("<b>c3</b>", chores_part)
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt; &amp; co", chores_part)
+        self.assertNotIn("<img src=x", page)
 
     def test_without_chores_no_chore_section(self):
         for c in ("c1", "c2"):
