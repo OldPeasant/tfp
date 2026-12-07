@@ -83,6 +83,9 @@ type Theme = 'system' | 'light' | 'dark';
             <span><b>{{ counts().waiting }}</b> waiting</span>
             @if (counts().stale) { <span class="warn"><b>{{ counts().stale }}</b> stale</span> }
             @if (counts().human) { <span class="warn"><b>{{ counts().human }}</b> {{ counts().human === 1 ? 'needs' : 'need' }} a human</span> }
+            @if (counts().chores) {
+              <span title="Optional extras (more tests, small refactors), not counted in the progress above">chores: <b>{{ counts().choresDone }}</b>/{{ counts().chores }} done</span>
+            }
             <span title="The longest chain of unfinished tasks that depend on each other: at least this many rounds to go">longest chain to go: <b>{{ board()!.critical_path }}</b></span>
           </p>
         }
