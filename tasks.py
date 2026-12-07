@@ -1428,8 +1428,11 @@ def publish_chore_board(tid, up):
     hand-edited task). Those are board changes: publish them to main (like every status change) before
     extras is built, so they are on main's board and reach extras only through "merge main into extras"
     (never as the chore's own change, which would conflict with later board edits on main). Returns False
-    if the push failed (lost race or refused: the caller re-syncs and retries)."""
-    files = git("diff", "--name-only", "--no-renames", up, "HEAD", "--", DIR.relative_to(ROOT).as_posix())
+    if the push failed (lost race or refused: the caller re-syncs and retries). Nothing to do on a migrated
+    board: main has no tasks/ there (`new` writes to the board branch, stray_tasks() refuses code adding it)."""
+    if board_loc():
+        return True
+    files = git("diff", "--name-only", "--no-renames", up, "HEAD", "--", "tasks")
     files = [f for f in files.stdout.splitlines() if f.strip()]
     if not files:
         return True

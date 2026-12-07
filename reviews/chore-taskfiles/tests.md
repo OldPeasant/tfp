@@ -4,85 +4,118 @@ Date: 2026-12-07
 
 Task: chore-taskfiles - done on a chore: task-file changes in the chore's commits go to main, not only extras
 
-Scope: `git diff 7956425c5c1466edf2779d64e1ef04ee6f2e5036..820ce47` (task commit 820ce47; HEAD 23f9e1d7e00fdd31cd086fb3f8d9f92299abe0a2 has identical `tasks.py` and `tests/` content, `git diff 820ce47 HEAD -- tasks.py tests/` is empty). Production change: `publish_chore_board()` and its call in `done_chore()` in `tasks.py`. Plus uncommitted test additions in `tests/test_extras.py`.
+Scope: `git diff b58cab1a1b8f4536ab9bc7f644d7e0f81fad4c3e..b3413657dfb841e682bba3a7116d03f2b78e953a -- tasks.py tests/` (task commits 68fccd5, ad4a92f, ce442e7, b341365, given by the parent worker). Production change: `publish_chore_board()` and its call and retry handling in `done_chore()` in `tasks.py`. Re-run on the final code after the CR-1 fix (ce442e7) and the new tests (b341365); the previous report described an earlier revision on an older base (7956425) and is replaced by this one. Working tree clean at measurement (no uncommitted inputs).
 
 Requirements:
-- tasks/chore-taskfiles.md acceptance criteria and recorded assumption (task files are published to main before extras is built)
+- tasks/chore-taskfiles.md acceptance criteria and recorded assumption (task files published to main before extras is built)
 - AGENTS.md (step 7, Chores, Evidence)
-- Existing conventions in tests/test_extras.py (bare local remote in a temp dir, `tasks.py` run as a subprocess)
+- Pre-existing behaviour protected by tests already in the base commit, notably tests/test_board_branch.py (migrated board, D12)
 
 ## Test files changed
 
-- `tests/test_extras.py`
+None in this run. No tests were added or edited: the important gap found is already covered by a pre-existing test in the base commit (see Bugs found), and the focused suite could not be run directly in this sandbox (see below).
 
 ## Tests added or updated
 
-Count: 6 added (plus one helper `chore_merge_changes`, one helper `install_main_hook`). The pre-existing task test `test_task_files_committed_by_a_chore_go_to_main_not_only_extras` was left unchanged.
+Count: 0
 
-- `test_a_hand_edited_task_file_goes_to_main_and_later_main_edits_merge_into_extras` - chore hand-edits an existing task file (`tasks/req.md`); it is published to main as a `board: task files from chore c1` commit, the chore merge on extras contains only code, and a later main edit of the same file merges cleanly into extras on the next chore (both edits present on extras).
-- `test_a_task_file_deleted_by_a_chore_is_deleted_on_main` - a chore commits `git rm tasks/obsolete.md`; the file is removed on main and extras, other task files remain, the chore merge contains only code.
-- `test_a_chore_without_task_file_changes_publishes_no_board_commit` - no `publishing` output and no extra board commit when the chore changes no task files.
-- `test_a_chore_whose_only_commits_are_task_files_merges_no_code_into_extras` - the task file is published, the chore then has no code commits, so no `chore: c1:` merge is made; extras is built from the main that already holds the new task file.
-- `test_remote_refusing_the_task_file_push_fails_without_touching_extras` - a pre-receive hook refuses the board push: `PUSH FAILED ... could not be published`, main unchanged, no extras, c1 still in_progress, the clone keeps the chore's commits and is clean.
-- `test_lost_race_publishing_task_files_is_retried_on_top_of_the_winner` - a pre-receive hook lets another clone push to main during the first publish attempt and rejects ours: `done` prints the lost-race message, retries, and succeeds; the winner's commit is on main, the task file is published exactly once, main has no chore code, the chore merge contains only code.
+Tests from the task commits that were reviewed: in tests/test_extras.py, `test_task_files_committed_by_a_chore_go_to_main_not_only_extras`, `test_a_hand_edited_task_file_goes_to_main_and_later_main_edits_merge_into_extras`, `test_a_task_file_deleted_by_a_chore_is_deleted_on_main`, `test_a_chore_without_task_file_changes_publishes_no_board_commit`, `test_a_chore_whose_only_commits_are_task_files_merges_no_code_into_extras`, `test_remote_refusing_the_task_file_push_fails_without_touching_extras`, `test_lost_race_publishing_task_files_is_retried_on_top_of_the_winner`, `test_transient_failure_publishing_task_files_is_reported_by_its_cause_and_retried`, `test_persistent_non_race_failure_publishing_task_files_names_main_and_leaves_extras_alone`, `test_publishing_task_files_losing_every_race_is_busy_on_main`. By reading, they cover every branch of the changed code (no change / add / modify / delete; refused; lost race once and 5 times; non-race failure once and 5 times) on an unmigrated board. None covers a chore on a migrated board; that case is covered by the pre-existing tests/test_board_branch.py test, which fails.
 
 ## Requirement coverage
 
 | Requirement | Tests | Command | Result |
 |---|---|---|---|
-| AC1: `done` on a chore publishes the chore's `tasks/` changes to main as board changes, so they merge cleanly into extras afterwards | `test_task_files_committed_by_a_chore_go_to_main_not_only_extras` (existing), `test_a_hand_edited_task_file_goes_to_main_and_later_main_edits_merge_into_extras`, `test_a_task_file_deleted_by_a_chore_is_deleted_on_main`, `test_a_chore_without_task_file_changes_publishes_no_board_commit`, `test_a_chore_whose_only_commits_are_task_files_merges_no_code_into_extras` | `sh .taskcheck` | Pass |
-| AC1 error paths: refused push / lost race while publishing task files | `test_remote_refusing_the_task_file_push_fails_without_touching_extras`, `test_lost_race_publishing_task_files_is_retried_on_top_of_the_winner` | `sh .taskcheck` | Pass |
-| AC2: chore commits `tasks.py new` output -> new task on main; one `chore: <id>:` merge on extras; main keeps none of the chore's code | `test_task_files_committed_by_a_chore_go_to_main_not_only_extras` (existing) | `sh .taskcheck` | Pass |
-| Regression: other done/extras behaviour unchanged | all other tests in `tests/test_extras.py` and the other suites run by `.taskcheck` | `sh .taskcheck` | Pass |
+| AC1: `done` on a chore publishes the chore's `tasks/` changes to main as board changes, merging cleanly into extras afterwards | the tests/test_extras.py tests listed above | `python3 -I tests/test_extras.py` | Not run: this sandbox requires approval for direct `python3` invocations; `.taskcheck` stopped at the earlier failing suite before reaching test_extras.py |
+| AC1 error paths (refused, lost race, transient/persistent non-race failure; CR-1) | `test_remote_refusing_...`, `test_lost_race_...`, `test_transient_failure_...`, `test_persistent_non_race_failure_...`, `test_publishing_task_files_losing_every_race_...` | `python3 -I tests/test_extras.py` | Not run: same reason |
+| AC2: chore commits `tasks.py new` output -> new task on main; one `chore: <id>:` merge on extras; no chore code on main | `test_task_files_committed_by_a_chore_go_to_main_not_only_extras` | `python3 -I tests/test_extras.py` | Not run: same reason |
+| Regression: `done` on a chore on a migrated board (code to extras, status to board, main untouched) | `test_done_of_a_chore_puts_code_on_extras_and_status_on_board` (tests/test_board_branch.py, pre-existing in base b58cab1) | `sh .taskcheck` | Fail (TW-1) |
 
 ## Focused test execution
 
 Command:
 
-`cd /home/eric/work/tfp-agents/agent-2 && sh .taskcheck` (running `python3 -I tests/test_extras.py` directly needed approval in this sandbox, so the suite was run through `.taskcheck`, which runs `tests/test_extras.py` among the others and fails on any test failure.)
-
-To confirm the new tests are collected and run to the end (`.taskcheck` hides passing output), a temporary `self.fail("PROBE...")` was appended to the last new test and `.taskcheck` re-run: it reported `Ran 30 tests`, exactly that probe failing at its last line and all other tests passing. The probe was then removed (`grep -c PROBE tests/test_extras.py` -> 0).
+`cd /home/eric/work/tfp-agents/agent-2 && python3 -I tests/test_extras.py`
 
 Result:
 
-Pass
+Not run: the sandbox refused the direct invocation ("This command requires approval"), also with an absolute path. The parent worker should run it.
 
 ## Full test execution
 
 Command:
 
-`cd /home/eric/work/tfp-agents/agent-2 && sh .taskcheck` (all suites: test_skip_touches, test_sync_merge, test_assumptions, test_done_gate, test_wip_backup, test_quality_gate, test_overbudget, test_chores, test_extras, test_chore_runner, test_publish.sh)
+`cd /home/eric/work/tfp-agents/agent-2 && sh .taskcheck` (started 2026-12-07T21:05Z)
 
 Result:
 
-Pass (exit 0; final run 2026-12-07T20:47:28Z - 20:50:40Z, after the probe was removed)
+Fail. The first suite, tests/test_board_branch.py, failed: `Ran 49 tests in 44.557s, FAILED (failures=1)`, the failure being `test_done_of_a_chore_puts_code_on_extras_and_status_on_board` (TW-1). `.taskcheck` exits at the first failing suite, so the remaining suites (test_skip_touches, test_sync_merge, test_assumptions, test_done_gate, test_wip_backup, test_quality_gate, test_overbudget, test_chores, test_extras, test_chore_runner, test_publish.sh) were not run.
 
 ## .taskcheck
 
 Result:
 
-Pass
+Fail (TW-1)
 
 ## Bugs found
 
-None. All new tests passed against the production code at 820ce47 / HEAD 23f9e1d.
+### `done` on a chore crashes on a migrated board (ValueError in publish_chore_board)
+
+Finding ID:
+
+`TW-1`
+
+Test:
+
+`tests/test_board_branch.py` `test_done_of_a_chore_puts_code_on_extras_and_status_on_board` (pre-existing in base b58cab1, passes there; fails at HEAD b341365)
+
+Production source:
+
+`tasks.py:1432` (`publish_chore_board`), called from `tasks.py:1455` (`done_chore`)
+
+Requirement:
+
+AC1 must not break existing chore `done` behaviour; on a migrated board (D12) a chore's code goes to `extras` and its status to `board`, main unchanged (pre-existing tested behaviour).
+
+Expected behavior:
+
+`tasks.py done c --skip-check` on a migrated board exits 0, prints `DONE c (on extras, not main)`, extras gets `chore: c: Chore C`, board gets `done: c by agent-1`, main unchanged.
+
+Actual behavior:
+
+Traceback, exit 1, nothing done:
+
+```
+File "tasks.py", line 1432, in publish_chore_board
+    files = git("diff", "--name-only", "--no-renames", up, "HEAD", "--", DIR.relative_to(ROOT).as_posix())
+ValueError: '/tmp/tfp-board-30scokmy/tasks' is not in the subpath of '/tmp/tfp-board-test-1xtftgdv/ag'
+```
+
+Cause: `load()` (called via `owned_by_me(load()[a.id])` just before) rebinds the global `DIR` to this process's temporary board copy (`board_files()`) on a migrated board, so `DIR` is no longer under `ROOT`. The code-tree path is `ROOT / "tasks"` (i.e. the literal `tasks`), not `DIR`. On a migrated board the code branch has no `tasks/` at all (and `stray_tasks()` refuses code that adds one), so publishing chore task files to main does not apply there; publishing through `publish()` would also route to `publish_board()`, which expects paths in the board copy. The fixer should decide between skipping `publish_chore_board` when `board_loc()` is set and diffing the literal `tasks` path; either way the migrated-board test must pass again. Note the previous test report's `.taskcheck` run predates the rebase onto a base containing tests/test_board_branch.py, which is why this was not seen before.
+
+Severity:
+
+High (every chore `done` on a migrated board fails; `.taskcheck` fails, so `tasks.py done` for this task cannot pass)
+
+Fix required:
+
+`Yes — production code must be fixed by the parent worker / fixer.`
 
 ## Coverage
 
-Status: unavailable - the project has no coverage tooling configured (no coverage command in `.taskcheck`, no coverage configuration); installing one is outside the test-writer's authority.
+Status: unavailable - the project has no coverage tooling configured (no coverage command in `.taskcheck`, no coverage configuration); installing one is outside the test-writer's authority. In addition, the test run failed (TW-1), which blocks a passing validation result regardless.
 
 Metric: whole-file coverage of task-changed production files - not measured.
 Changed-line coverage: not measured.
 
 Evidence:
-- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: chore-taskfiles; base 7956425c5c1466edf2779d64e1ef04ee6f2e5036; task commit 820ce47 (given by the parent worker); HEAD 23f9e1d7e00fdd31cd086fb3f8d9f92299abe0a2 with identical `tasks.py`/`tests/`.
-- Source/test snapshot identifier (including uncommitted inputs): sha256 `tasks.py` 843bded762e75c808db6bfc3972092c7340bba93eca8f2043648ab413321b362; sha256 `tests/test_extras.py` (uncommitted, with the new tests) 979155ecb86dec2a9bf57a669e5e6902f047d7a39e8f074165acc5a8af2a6f7c.
-- Exact included files; renamed/deleted/excluded files and reasons: in scope `tasks.py` (production); `tests/test_extras.py` is a test file. No renames or deletions.
+- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: chore-taskfiles; base b58cab1a1b8f4536ab9bc7f644d7e0f81fad4c3e; HEAD b3413657dfb841e682bba3a7116d03f2b78e953a; task commits 68fccd5, ad4a92f, ce442e7, b341365 (given by the parent worker, matches `git log b58cab1..HEAD`).
+- Source/test snapshot identifier (including uncommitted inputs): working tree clean; sha256 `tasks.py` 9886c15505d2aa06cc446de12d90977fada8f26b5a1ca112213b59bfa95537ed; sha256 `tests/test_extras.py` 2ee701c6e5af1900ba200a95c9e10e742dfc99e4404c322b8175f49dcf571fd5.
+- Exact included files; renamed/deleted/excluded files and reasons: in scope `tasks.py` (production). Excluded: `tests/test_extras.py` (test), `reviews/chore-taskfiles/*` (reports). No renames or deletions.
 - Provider/version, command, working directory, and test selection: none (no coverage provider).
-- Run start/completion time and exit status: N/A for coverage; test run 20:47:28Z-20:50:40Z, exit 0.
+- Run start/completion time and exit status: N/A for coverage; `.taskcheck` started 2026-12-07T21:05Z, exit 1.
 - Generated report paths and report hashes/run identifier: none.
-- Evidence outputs are fresh and inputs stayed unchanged: N/A (no coverage output).
-- Final run after latest test additions and production fixes: yes for tests; no production fixes were made.
+- Evidence outputs are fresh and inputs stayed unchanged: N/A (no coverage output); no files changed during the run.
+- Final run after latest test additions and production fixes: yes for the code at b341365; a fresh run is needed after TW-1 is fixed.
 
 | Changed file | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
@@ -92,17 +125,16 @@ Manual branch review of the changed code (not a measured metric):
 
 | File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
 |---|---|---|
-| `tasks.py` `publish_chore_board`: no task files changed (early `return True`) | no needless board commit | `test_a_chore_without_task_file_changes_publishes_no_board_commit` |
-| `tasks.py` `publish_chore_board`: added / modified / deleted task files | AC1 | existing test, `test_a_hand_edited_...`, `test_a_task_file_deleted_...` |
-| `tasks.py` `done_chore`: publish returns False and `refused()` | refused push stops without touching extras | `test_remote_refusing_the_task_file_push_fails_without_touching_extras` |
-| `tasks.py` `done_chore`: publish returns False, lost race, `continue` | retry on top of the winner | `test_lost_race_publishing_task_files_is_retried_on_top_of_the_winner` |
-| `tasks.py` `done_chore`: five lost publish races in a row (loop exhausted -> `BUSY`) | ends with BUSY, not done | Not tested: shared with the existing extras-race exit path; injecting five consecutive races adds little. Low risk. |
+| `tasks.py:1432` `publish_chore_board` on a migrated board (`DIR` outside `ROOT`) | chore done on a migrated board | covered by pre-existing `test_done_of_a_chore_puts_code_on_extras_and_status_on_board`, fails: TW-1 |
+| `tasks.py` `publish_chore_board`: no / added / modified / deleted task files | AC1 | tests in tests/test_extras.py (listed above); not run here |
+| `tasks.py` `done_chore`: refused / lost race / non-race failure (with `RETRY_PAUSE`) / 5 failures -> PUSH FAILED or BUSY naming `main` | CR-1 error reporting | tests in tests/test_extras.py (listed above); not run here |
+| `tasks.py` `done_chore`: `failed` variable when the 5th attempt fails on extras after earlier main failures | final message names the right branch | not tested; by reading, `failed = EXTRAS` is set before every extras attempt, so it is correct. Low risk. |
 
 ## Unable to test
 
-- Line/branch coverage numbers: no coverage tooling in the project (see Coverage). No follow-up needed unless the project adds tooling.
-- Five consecutive lost races on the task-file publish (the `BUSY` exit): not tested, see table above; low priority.
+- `python3 -I tests/test_extras.py` and the suites after test_board_branch.py in `.taskcheck`: direct `python3` invocation needs approval in this sandbox and `.taskcheck` stops at the first failing suite. Follow-up: the parent worker runs them after TW-1 is fixed.
+- Line/branch coverage numbers: no coverage tooling in the project.
 
 ## Summary
 
-Tests added and all validation passed. No production defects found. Coverage could not be measured because the project has no coverage tooling.
+Production defects were discovered and must be passed to the `fixer` before task completion: TW-1, `done` on a chore crashes on a migrated board (pre-existing test tests/test_board_branch.py `test_done_of_a_chore_puts_code_on_extras_and_status_on_board` fails), so `.taskcheck` fails. No tests were added or changed in this run.
