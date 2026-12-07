@@ -1,13 +1,13 @@
 ---
 title: Test bed specification
-status: in_progress
+status: done
 owner: dell26/agent-3
 deps: []
 touches: [testbed/SPEC.md,testbed/environments.md,testbed/project]
 quality: exempt
 quality_reason: documentation and project setup files only
 prio: 2
-lease_until: 2026-12-07T19:59:36Z
+lease_until: 
 ---
 ## Goal
 
@@ -37,3 +37,4 @@ One shared spec both demo projects implement, so they behave the same and differ
 - ASSUMPTION (2026-12-07 20:37+0100 by dell26/agent-3): Baseline dataset: 50 links seed-001..050, link i has 10*i hits at fixed timestamps (check values 50 / 12750); QA/PROD get it once via seed --if-empty; seed --reset refuses unless APP_ENV=dev
 - ASSUMPTION (2026-12-07 20:37+0100 by dell26/agent-3): Demo repos switch the review-evidence gate on (docs/QUALITY.md), so the test bed uses TFP like a real project; demo AGENTS.md = TFP AGENTS.md verbatim + Project notes; .claude/settings.json is listed in testbed/project/README.md (agent can't write .claude/ here)
 - ASSUMPTION (2026-12-07 20:37+0100 by dell26/agent-3): Stack picks: (a) Python 3.13/uv/FastAPI/psycopg3/Alembic/pytest/ruff; (b) Node 24/npm workspaces/Fastify/pg/pino/prom-client/Vitest/ESLint, web = Vite+TS without framework served by nginx; Postgres 17 in both
+- done by dell26/agent-3: `for f in tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 79s on e7f0d5e88; criteria verified 3/3
