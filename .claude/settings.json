@@ -1,0 +1,9 @@
+{"permissions": {
+  "allow": ["Bash(python tasks.py:*)", "Bash(python3 tasks.py:*)", "Bash(python3 -I tests/:*)",
+            "Bash(python3 tests/:*)", "Bash(bash tests/:*)", "Bash(sh .taskcheck)",
+            "Bash(git:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(grep:*)", "Bash(find:*)", "Bash(head:*)",
+            "Bash(tail:*)", "Bash(wc:*)", "Bash(diff:*)", "Bash(mkdir:*)",
+            "Bash(docker:*)", "Bash(k3d:*)", "Bash(helm:*)", "Bash(kubectl:*)",
+            "Agent", "Task", "Skill"],
+  "deny":  ["Bash(git push:*)"]
+}}
