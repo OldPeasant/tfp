@@ -79,6 +79,83 @@ class PaceReserve(unittest.TestCase):
         self.assertEqual(agents.limits_line(None), "")
 
 
+def window_event(name, u, resets_at):
+    """A rate_limit_event naming only one window (the event's `unifiedWindows` may omit the other)."""
+    return json.dumps({"type": "rate_limit_event", "rate_limit_info": {
+        "status": "allowed", "unifiedWindows": {name: {"utilization": u, "resetsAt": resets_at}}}})
+
+
+class PaceReserveEdges(unittest.TestCase):
+    """Boundaries of the pace/reserve rule and of parsing/formatting the recorded numbers."""
+
+    def budget(self, line, required_open=False, now=NOW):
+        return agents.chore_budget(agents.rate_limits(line), required_open, now=now)
+
+    def test_reserve_boundary_while_required_open(self):  # 1 - 25% = 75% usable for chores
+        self.assertIsNone(self.budget(event(0.75, 0.90), required_open=True))
+        why = self.budget(event(0.76, 0.90), required_open=True)
+        self.assertIn("reserve", why)
+        self.assertIn("open required tasks", why)
+        self.assertIsNone(self.budget(event(0.76, 0.90)))  # all required done: only the 5% reserve
+
+    def test_reserve_boundary_once_all_required_done(self):  # 1 - 5% = 95%
+        self.assertIsNone(self.budget(event(0.95, 0.99)))
+        why = self.budget(event(0.951, 0.99))
+        self.assertIn("reserve", why)
+        self.assertNotIn("open required tasks", why)
+
+    def test_pace_boundary(self):  # exactly half the five-hour window elapsed
+        self.assertIsNone(self.budget(event(0.49, 0.50)))
+        self.assertIsNone(self.budget(event(0.50, 0.50)))
+        self.assertIn("over pace", self.budget(event(0.51, 0.50)))
+
+    def test_reserve_reported_before_pace(self):  # over both: the reserve is the reason given
+        why = self.budget(event(0.90, 0.50), required_open=True)
+        self.assertIn("reserve", why)
+        self.assertNotIn("pace", why)
+
+    def test_reset_further_away_than_window_length_counts_as_window_start(self):
+        far = {"five_hour": {"utilization": 0.01, "resetsAt": NOW + 2 * H5}}
+        self.assertIn("over pace", agents.chore_budget(far, False, now=NOW))
+        far["five_hour"]["utilization"] = 0.0
+        self.assertIsNone(agents.chore_budget(far, False, now=NOW))
+
+    def test_reset_exactly_now_does_not_restrict(self):
+        self.assertIsNone(agents.chore_budget({"five_hour": {"utilization": 0.99, "resetsAt": NOW}}, True, now=NOW))
+
+    def test_single_window_and_recorded_at_key(self):
+        lim = {"seven_day": {"utilization": 0.60, "resetsAt": int(NOW + 0.6 * D7)}, "at": NOW}
+        self.assertIn("seven_day", agents.chore_budget(lim, False, now=NOW))
+        lim = {"five_hour": {"utilization": 0.02, "resetsAt": int(NOW + 0.9 * H5)}, "at": NOW}
+        self.assertIsNone(agents.chore_budget(lim, True, now=NOW))
+
+    def test_parse_skips_incomplete_and_unknown_windows(self):
+        line = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": None, "resetsAt": NOW + 60},
+            "seven_day": {"utilization": 0.2, "resetsAt": NOW + 600},
+            "opus_weekly": {"utilization": 0.9, "resetsAt": NOW + 600}}}})
+        self.assertEqual(agents.rate_limits(line), {"seven_day": {"utilization": 0.2, "resetsAt": NOW + 600}})
+        no_reset = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0.2}}}})
+        self.assertIsNone(agents.rate_limits(no_reset))
+        self.assertIsNone(agents.rate_limits(window_event("opus_weekly", 0.5, NOW + 60)))
+        listed = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": [1, 2]}})
+        self.assertIsNone(agents.rate_limits(listed))
+        floaty = agents.rate_limits(window_event("five_hour", 1, NOW + 60.7))
+        self.assertEqual(floaty, {"five_hour": {"utilization": 1.0, "resetsAt": NOW + 60}})
+
+    def test_time_left(self):
+        self.assertEqual(agents.time_left(NOW - 10, now=NOW), "0h00m")  # past: never negative
+        self.assertEqual(agents.time_left(NOW + 3599, now=NOW), "0h59m")
+        self.assertEqual(agents.time_left(NOW + 2 * 86400 + 3 * 3600 + 59, now=NOW), "2d03h")
+
+    def test_limits_line_single_window(self):
+        lim = {"seven_day": {"utilization": 0.13, "resetsAt": NOW + 3 * 86400 + 12 * 3600}, "at": NOW}
+        self.assertEqual(agents.limits_line(lim, now=NOW), "7d 13% (reset in 3d12h)")
+        self.assertEqual(agents.limits_line({}, now=NOW), "")
+        self.assertEqual(agents.limits_line({"at": NOW}, now=NOW), "")
+
+
 FAKE_AGENT = r'''
 import json, os, subprocess, sys
 prompt, mode = sys.argv[-1], os.environ.get("FAKE_MODE", "")
@@ -281,6 +358,159 @@ class RequiredBlockedChoreRunning(ChoreRunner):
         self.assertEqual(self.seen(), [])
 
 
+class HeldChoreResumedOverBudget(ChoreRunner):
+    """A chore we already hold is resumed (not interrupted) although the recorded numbers are over pace."""
+    mode = "finish"
+
+    def setUp(self):
+        type(self).limits = limits_now(0.60, 0.40)
+        super().setUp()
+
+    def before_start(self):
+        super().before_start()
+        self.tp("claim", "c", who=OWNER)
+
+    def test_resumes_the_chore_without_no_chores_verdict(self):
+        self.wait_exit()
+        log = self.log.read_text()
+        self.assertIn("session start: resume c", log)
+        self.assertEqual(self.seen(), [["c", ""]])  # the resumed session isn't told TASK_NO_CHORES
+        self.assertEqual(self.state("c")["status"], "done")
+        self.assertIn("all tasks done, exiting", log)
+
+
+class LimitsMergedAcrossEvents(ChoreRunner):
+    """Seeded numbers from an earlier run, then two events naming only the five-hour window: the latest
+    five-hour numbers win, the seven-day window is kept."""
+    mode = "finish"
+
+    def setUp(self):
+        import time
+        now = time.time()
+        self.reset7 = int(now + 0.5 * D7)
+        type(self).limits = {"five_hour": {"utilization": 0.01, "resetsAt": int(now + 0.5 * H5)},
+                             "seven_day": {"utilization": 0.33, "resetsAt": self.reset7}}
+        self.reset5 = int(now + 0.8 * H5)
+        type(self).fake_event = "\n".join([
+            window_event("five_hour", 0.10, self.reset5),
+            json.dumps({"type": "system", "subtype": "init"}),
+            window_event("five_hour", 0.15, self.reset5)])
+        super().setUp()
+
+    def test_latest_numbers_per_window(self):
+        self.wait_exit()
+        self.assertEqual(self.seen(), [["c", ""]])  # seeded numbers under pace: allowed
+        lim = self.status_json()["limits"]
+        self.assertEqual(lim["five_hour"], {"utilization": 0.15, "resetsAt": self.reset5})
+        self.assertEqual(lim["seven_day"], {"utilization": 0.33, "resetsAt": self.reset7})
+        self.assertIsInstance(lim.get("at"), int)
+
+
+class ChoreCapacityReached(ChoreRunner):
+    """All required done; another agent holds chore c and the cap (half the active agents, at least 1) is
+    reached: the ready chore d is not taken; the runner waits instead of exiting."""
+    def prepare(self, w):
+        super().prepare(w)
+        self.tp("new", "d", "Chore D", "--chore")
+
+    def before_start(self):
+        super().before_start()
+        self.tp("claim", "c", who="x/agent-9")
+
+    def test_waits_at_capacity(self):
+        self.wait_for("waiting log", lambda: "no chore for now" in self.log.read_text())
+        self.assertIn("chore capacity reached", self.log.read_text())
+        self.assertIsNone(self.proc.poll())
+        self.assertEqual(self.seen(), [])
+        self.assertEqual(self.state("d")["status"], "todo")
+        self.assertEqual(self.status_json()["state"], "waiting")
+
+
+class FrozenWithChoreReady(ChoreRunner):
+    """All required done, a chore ready, the board frozen: no chore is taken, the runner neither exits."""
+    def before_start(self):
+        super().before_start()
+        self.tp("freeze", "replanning the chores")
+
+    def test_waits_while_frozen(self):
+        self.wait_for("frozen log", lambda: "board frozen, waiting" in self.log.read_text())
+        self.assertIsNone(self.proc.poll())
+        self.assertEqual(self.seen(), [])
+        self.assertEqual(self.state("c")["status"], "todo")
+        self.assertNotIn("all tasks done", self.log.read_text())
+
+
+class FinishFlagWithChoreReady(ChoreRunner):
+    """`stop --finish` with only a chore ready: no new chore is claimed, the runner stops."""
+    def before_start(self):
+        super().before_start()
+        (self.clone.parent / "logs" / "agent-1.finish").touch()
+
+    def test_stops_without_taking_the_chore(self):
+        self.wait_exit()
+        self.assertIn("stopped: finished current work", self.log.read_text())
+        self.assertEqual(self.seen(), [])
+        self.assertEqual(self.state("c")["status"], "todo")
+        self.assertFalse((self.clone.parent / "logs" / "agent-1.finish").exists())
+
+
+class FinishWhileWaitingForBudget(ChoreRunner):
+    """Waiting (over pace) for a chore it may take, the runner honours `stop --finish` promptly."""
+    def setUp(self):
+        type(self).limits = limits_now(0.60, 0.40)
+        super().setUp()
+
+    def test_finish_flag_ends_the_wait(self):
+        self.wait_for("waiting log", lambda: "no chore for now" in self.log.read_text())
+        (self.clone.parent / "logs" / "agent-1.finish").touch()
+        self.wait_exit(timeout=60)
+        self.assertIn("stopped: finished current work", self.log.read_text())
+        self.assertEqual(self.seen(), [])
+
+
+class WaitsForChoreInProgressElsewhere(ChoreRunner):
+    """All required done, the only chore held by another agent: wait (no exit); once it is done, exit."""
+    def before_start(self):
+        super().before_start()
+        self.tp("claim", "c", who="x/agent-9")
+
+    def test_waits_then_exits_when_the_chore_is_done(self):
+        self.wait_for("waiting log", lambda: "waiting for the ones in progress" in self.log.read_text())
+        self.assertIsNone(self.proc.poll())
+        f = self.w / "tasks" / "c.md"
+        f.write_text(f.read_text().replace("status: in_progress", "status: done", 1))
+        sh(self.w, "git", "commit", "-qam", "agent-9 finished c")
+        sh(self.w, "git", "push", "-q")
+        self.wait_exit(timeout=120)  # re-checks every 60 s
+        self.assertIn("all tasks done, exiting", self.log.read_text())
+        self.assertEqual(self.seen(), [])
+
+
+class BlockedRequiredWhileChoreRuns(ChoreRunner):
+    """Required a and b depend on each other (cyclic); another agent's chore is running. A running chore is
+    not required work in progress: the runner reports blocked instead of waiting for it."""
+    tasks = (("a", "Task A", "1"), ("b", "Task B", "2"))
+    a_open = True
+
+    def prepare(self, w):
+        super().prepare(w)
+        for tid, dep in (("a", "b"), ("b", "a")):
+            f = w / "tasks" / f"{tid}.md"
+            f.write_text(f.read_text().replace("deps: []", f"deps: [{dep}]", 1))
+
+    def before_start(self):
+        super().before_start()
+        self.tp("claim", "c", who="x/agent-9")
+
+    def test_reports_blocked(self):
+        self.wait_exit()
+        log = self.log.read_text()
+        self.assertIn("blocked/cyclic", log)
+        self.assertNotIn("waiting for others", log)
+        self.assertEqual(self.seen(), [])
+        self.assertEqual(self.status_json()["state"], "blocked")
+
+
 class StatusShowsLimits(Board):
     def test_status_prints_windows_and_time_to_reset(self):
         base = self.tmp / "w-agents"
@@ -290,6 +520,18 @@ class StatusShowsLimits(Board):
         (base / "logs" / "agent-1.status.json").write_text(json.dumps({"limits": limits_now(0.42, 0.10, 0.13, 0.5)}))
         out = sh(self.w, sys.executable, str(SRC / "agents.py"), "status").stdout
         self.assertRegex(out, r"agent-1: stopped.*\n\s+tokens: 5h 42% \(reset in 4h(29|30)m\), 7d 13% \(reset in 3d1[12]h\)")
+
+    def test_status_survives_missing_or_unreadable_numbers(self):
+        base = self.tmp / "w-agents"
+        (base / "logs").mkdir(parents=True)
+        (base / "agents.json").write_text(json.dumps({"agent-1": {"pid": 2 ** 22 + 12345, "clone": str(base / "agent-1"),
+                                                                    "owner": OWNER}}))
+        sf = base / "logs" / "agent-1.status.json"
+        for content in ("{not json", json.dumps({"state": "waiting", "limits": None})):
+            sf.write_text(content)
+            out = sh(self.w, sys.executable, str(SRC / "agents.py"), "status").stdout  # exit 0 checked by sh
+            self.assertIn("agent-1: stopped", out)
+            self.assertNotIn("tokens:", out)
 
 
 if __name__ == "__main__":
