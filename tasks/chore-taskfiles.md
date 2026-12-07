@@ -18,8 +18,9 @@ only on `extras`: a new task never reaches main's board, and a hand-edited task 
 - [x] `done` on a chore publishes the chore's `tasks/` changes to main (as board changes, like `publish()`),
   so they are on main's board and merge cleanly into `extras` afterwards.
   - verified (2026-12-07 22:18+0100 by dell26/agent-2): sh .taskcheck at 2196060 -> pass (tests/test_extras.py: test_task_files_committed_by_a_chore_go_to_main_not_only_extras + publish failure tests; tests/test_board_branch.py chore-on-migrated-board test) ; publish_chore_board pushes the chore's tasks/ diff to main via publish() before extras is built
-- [ ] Test in tests/test_extras.py: a chore that commits `tasks.py new` output -> the new task is on main
+- [x] Test in tests/test_extras.py: a chore that commits `tasks.py new` output -> the new task is on main
   after done; extras still gets one `chore: <id>:` merge and main keeps none of the chore's code.
+  - verified (2026-12-07 22:18+0100 by dell26/agent-2): sh .taskcheck at 2196060 runs python3 -I tests/test_extras.py -> pass; test_task_files_committed_by_a_chore_go_to_main_not_only_extras asserts new task on main, one 'chore: c1:' merge on extras, chore code not on main
 
 ## Notes
 - ASSUMPTION (2026-12-07 21:40+0100 by dell26/agent-2): done on a chore publishes the task files its commits changed (diff main..HEAD under tasks/) to main BEFORE building extras, so they reach extras only via 'merge main into extras'; if the extras build/check then fails, those board changes stay on main (harmless: AGENTS.md step 7 wants new tasks pushed anyway)
