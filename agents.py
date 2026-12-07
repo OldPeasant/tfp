@@ -37,6 +37,14 @@ sessions on it: state `blocked` with the error in the status, and it retries the
 by `done` is put on hold instead of released, so it can't come back to the same refused push; a refused `hold`
 of the agent is retried as that hold, with its reason.
 
+Chores (`kind: chore`, optional extras): never before required work, and only with spare tokens. The
+runner records the latest `rate_limit_event` of each session (utilization and reset of the five-hour and
+seven-day windows; shown by `status`) and takes a new chore only if, in both windows, it is on or under
+pace (utilization <= elapsed share of the window) and keeps a reserve (25% while required tasks are open,
+5% after); else sessions get TASK_NO_CHORES=<reason>. No numbers yet: allowed. A running chore is never
+interrupted. Chores don't keep a runner waiting or alive on their own: once all required tasks are done
+it waits for a chore it may take, and exits when none is ready or in progress.
+
 Live status: the runner reads the agent's output as it streams, turns each step into a one-line
 "doing" (e.g. `$ make check`, `editing backend/auth.py`), and force-pushes it every ~10-60 s as a
 one-commit branch status/<host>/agent-N. `python tasks.py watch` shows these on any machine; main's
@@ -48,7 +56,7 @@ Agent command (default: Claude Code headless). Override with --cmd or AGENT_CMD;
 appended as the last argument. --yolo adds --dangerously-skip-permissions: agents can then run
 ANY command on this machine unattended, so use a VM/container.
 """
-import argparse, json, os, re, shlex, shutil, signal, socket, subprocess, sys, time
+import argparse, json, math, os, re, shlex, shutil, signal, socket, subprocess, sys, time
 sys.dont_write_bytecode = True  # importing tasks.py must not litter clones with __pycache__
 from pathlib import Path
 
@@ -172,6 +180,78 @@ def limit_info(text):
             reset = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, h, mi, 0, 0, 0, -1))
             return msg, int(reset if reset > time.time() else reset + 86400)
     return msg, None
+
+
+LIMIT_WINDOWS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}  # Claude's usage windows: name -> length (s)
+RESERVE_OPEN, RESERVE_DONE = 0.25, 0.05  # share of each window kept for required work (open / all done)
+
+
+def rate_limits(line):
+    """A stream-json `rate_limit_event` line -> {window: {utilization, resetsAt}} for the windows it names
+    (LIMIT_WINDOWS), else None. Other agent CLIs (--cmd) don't emit it: no numbers."""
+    try:
+        ev = json.loads(line)
+        if not isinstance(ev, dict) or ev.get("type") != "rate_limit_event":
+            return None
+        wins = (ev.get("rate_limit_info") or {}).get("unifiedWindows") or {}
+        return clean_limits(wins)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def limit_window(w):
+    """{utilization, resetsAt} of one usage window if it has finite numbers for both, else None."""
+    try:
+        u, r = float(w["utilization"]), float(w["resetsAt"])
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return None
+    return {"utilization": u, "resetsAt": int(r)} if math.isfinite(u) and math.isfinite(r) else None
+
+
+def clean_limits(limits):
+    """The well-formed LIMIT_WINDOWS of limits (an event's windows, or what logs/<agent>.status.json holds:
+    any shape), else None. A bad window is dropped, the others are kept."""
+    if not isinstance(limits, dict):
+        return None
+    out = {k: limit_window(limits.get(k)) for k in LIMIT_WINDOWS}
+    return {k: w for k, w in out.items() if w} or None
+
+
+def chore_budget(limits, required_open, now=None):
+    """Why this account's tokens allow no new chore now (None: they do). Per window,
+    elapsed = 1 - time_to_reset / window_length; a chore needs utilization <= elapsed (on or under pace: the
+    rest would expire unused at the reset) and utilization <= 1 - reserve (25% kept while required tasks are
+    open, 5% once all are done). A window without numbers, or whose reset has passed (a fresh window, whose
+    numbers we don't know yet), doesn't restrict. Required tasks are never gated by this."""
+    now = time.time() if now is None else now
+    reserve = RESERVE_OPEN if required_open else RESERVE_DONE
+    for k, length in LIMIT_WINDOWS.items():
+        w = (limits or {}).get(k)
+        if not w or w["resetsAt"] <= now:
+            continue
+        u, elapsed = w["utilization"], 1 - min(w["resetsAt"] - now, length) / length
+        if u > 1 - reserve:
+            return (f"{k} window {u:.0%} used, over the {1 - reserve:.0%} left after the {reserve:.0%} reserve"
+                    f"{' for open required tasks' if required_open else ''}")
+        if u > elapsed:
+            return f"{k} window {u:.0%} used at {elapsed:.0%} of the window: over pace"
+    return None
+
+
+def time_left(ts, now=None):
+    """'2h05m' / '3d04h' until epoch ts."""
+    s = max(0, int(ts - (time.time() if now is None else now)))
+    d, h, m = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    return f"{d}d{h:02d}h" if d else f"{h}h{m:02d}m"
+
+
+def limits_line(limits, now=None):
+    """'5h 42% (reset in 2h10m), 7d 13% (reset in 4d03h)' for `status`; '' without numbers. A window whose
+    reset has passed shows as '5h reset': its new numbers are unknown until the next rate_limit_event."""
+    names, now = {"five_hour": "5h", "seven_day": "7d"}, time.time() if now is None else now
+    return ", ".join(f"{names[k]} reset" if w["resetsAt"] <= now else
+                     f"{names[k]} {w['utilization']:.0%} (reset in {time_left(w['resetsAt'], now)})"
+                     for k, w in (clean_limits(limits) or {}).items())
 
 
 def describe(line, clone):
@@ -348,10 +428,17 @@ def cmd_status(a):
         lf = base_dir(root) / "logs" / f"{name}.log"
         last = lf.read_text().strip().splitlines()[-1][:90] if lf.exists() and lf.stat().st_size else ""
         sf = base_dir(root) / "logs" / f"{name}.status.json"
-        doing = json.loads(sf.read_text()).get("doing") if sf.exists() and alive(s["pid"]) else None
+        try:
+            sj = json.loads(sf.read_text()) if sf.exists() else {}
+        except ValueError:
+            sj = {}
+        sj = sj if isinstance(sj, dict) else {}
+        doing = sj.get("doing") if alive(s["pid"]) else None
         finishing = alive(s["pid"]) and finish_flag(base_dir(root), name).exists()
         print(f"{name}: {'ALIVE' if alive(s['pid']) else 'stopped':7}{' (finishing, then stops)' if finishing else ''} working on {mine or '-'}  finished {done}  | "
               f"{doing or last}")
+        if limits_line(sj.get("limits")):  # the account's usage windows, from the last rate_limit_event
+            print(f"{'':9}tokens: {limits_line(sj.get('limits'))}")
     n = {k: sum(1 for t in ts.values() if t["status"] == k) for k in tasks.STATUSES}
     print(f"\nboard: {n}")
 
@@ -491,9 +578,13 @@ def cmd_run(a):
                     log(f"backup of {tid} skipped: wip/{tid} has commits this clone doesn't have (merge them)")
         return lost
 
-    status = dict(owner=a.owner, state="starting", task=None, doing=None, doing_at=None, updated=0)
+    status = dict(owner=a.owner, state="starting", task=None, doing=None, doing_at=None, updated=0, limits=None)
     pushed = [0.0, None]
     status_file = clone.parent / "logs" / f"{a.name}.status.json"
+    try:  # the account's usage windows from our last run: still valid until they reset (chore_budget)
+        status["limits"] = clean_limits(json.loads(status_file.read_text()).get("limits"))
+    except (OSError, ValueError, AttributeError):
+        pass
 
     def publish(force=False, **kw):
         """Push our live status to origin as branch status/<owner> (a single force-pushed commit, built
@@ -668,10 +759,25 @@ def cmd_run(a):
             shutdown()
         sh("git", "pull", "--rebase", "--autostash", cwd=clone)
         ts = tasks.analyze(tasks.load())
-        if all(t["status"] in tasks.CLOSED for t in ts.values()):
+        required = [t for t in ts.values() if not tasks.is_chore(t)]
+        required_open = any(t["status"] not in tasks.CLOSED for t in required)
+        chores_left = any(tasks.is_chore(t) and ((t["ready"] and not tasks.skipped(t)) or t["status"] == "in_progress")
+                          for t in ts.values())  # a chore this machine skips (TASK_SKIP_TOUCHES) is never ours
+        if not required_open and not chores_left:  # chores never keep a runner alive on their own...
             publish(force=True, state="finished", task=None, doing=None)
             return log("all tasks done, exiting")
         mine = [t for t in ts.values() if t["status"] == "in_progress" and t["owner"] == a.owner]
+        # our verdict on taking a new chore, for this loop and the session (TASK_NO_CHORES); a chore we
+        # already hold is not interrupted, the token check only applies to taking the next one
+        no_chore = None if mine else chore_budget(status["limits"], required_open)
+        if no_chore:
+            os.environ["TASK_NO_CHORES"] = f"token budget: {no_chore}"
+        else:
+            os.environ.pop("TASK_NO_CHORES", None)
+        ready = tasks.ranked(ts)  # without chores under TASK_NO_CHORES
+        if any(tasks.is_chore(t) for t in ready) and tasks.chore_refusal(ts):
+            no_chore = no_chore or tasks.chore_refusal(ts)  # capacity: chores are offered only if nothing required is
+            ready = []
         if not mine:
             park(clone, log)
             if finish_flag(clone.parent, a.name).exists():
@@ -710,13 +816,21 @@ def cmd_run(a):
             log(f"board frozen, waiting: {tasks.frozen()}")
             idle(60, state="waiting", doing=f"board frozen (plan change): {one_line(tasks.frozen(), 80)}")
             continue
-        if not mine and not tasks.ranked(ts):
-            on_hold = [t["id"] for t in ts.values() if t["hold"] or t["orphaned"]]
-            if on_hold and not any(t["status"] == "in_progress" for t in ts.values()):
+        if not mine and not ready and not required_open:  # ...but chores (ready or in progress) are left
+            why = no_chore or "no chore ready, waiting for the ones in progress"
+            log(f"all required tasks done; no chore for now ({why}), re-checking")
+            # pace improves as a window runs out; another agent's chore may finish or free a capacity slot
+            idle(300 if no_chore else 60, state="waiting", doing=f"all required tasks done; no chore now: {one_line(why, 90)}")
+            continue
+        if not mine and not ready:  # required work left, none of it (or a chore we may take) ready
+            # chores are not what we wait for: neither held nor running ones count here
+            on_hold = [t["id"] for t in required if t["status"] not in tasks.CLOSED and (t["hold"] or t["orphaned"])]
+            required_running = any(t["status"] == "in_progress" for t in required)
+            if on_hold and not required_running:
                 log(f"nothing to do until a human unholds: {', '.join(on_hold)}")
                 idle(60, state="waiting", doing=f"waiting for a human: {', '.join(on_hold)} on hold")
                 continue
-            if not any(t["status"] == "in_progress" for t in ts.values()):
+            if not required_running:
                 publish(force=True, state="blocked", task=None, doing="nothing ready: blocked or cyclic deps?")
                 return log("nothing ready, nothing in progress, not all done: blocked/cyclic? run `tasks.py check`")
             log("nothing ready, waiting for others...")
@@ -725,8 +839,8 @@ def cmd_run(a):
         now = time.time()
         for tid in [tid for tid, until in avoid.items() if until <= now]:
             del avoid[tid]
-        if not mine and avoid and all(t["id"] in avoid for t in tasks.ranked(ts)):
-            log(f"only {', '.join(t['id'] for t in tasks.ranked(ts))} ready, which we gave up over budget: "
+        if not mine and avoid and all(t["id"] in avoid for t in ready):
+            log(f"only {', '.join(t['id'] for t in ready)} ready, which we gave up over budget: "
                 "leaving it to another agent for now")
             idle(30, state="waiting", doing="leaving tasks we gave up to other agents: " + ", ".join(sorted(avoid)))
             continue
@@ -760,6 +874,9 @@ def cmd_run(a):
                 if m and m.group(1) in ts:
                     status["task"] = m.group(1)
                     held.add(m.group(1))
+                rl = rate_limits(line)
+                if rl:  # the latest numbers per window (an event may name only some), published with the status
+                    status["limits"] = {**(status["limits"] or {}), **rl, "at": int(time.time())}
                 doing, result = describe(line, clone)
                 if doing and doing.startswith("failed: "):
                     errored[0] = True
