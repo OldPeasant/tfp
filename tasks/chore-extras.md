@@ -26,7 +26,8 @@ times; push extras (plain push = compare-and-swap, retry on a lost race); then m
   - skipped (2026-12-07 21:03+0100 by dell26/agent-3): sandbox denies running python tests; evidence is .taskcheck in done: test_status_shows_extras_ahead_of_main expects 'extras: 2 chore(s) ahead of main, 3 file(s) changed; 2 chore(s) merged into extras in total'; python tasks.py status on the real board -> runs, no extras line (no extras branch yet)
 - [x] `repos sync` publishes `main` only (unchanged behaviour): shown by a test or by reading repos.py.
   - verified (2026-12-07 21:02+0100 by dell26/agent-3): Read repos.py (git diff of this task leaves it untouched): sync_round resets the clone to @{u} (main, lines 80/183), splits folders from that HEAD and pushes only those splits and main (lines 249-262); 'extras' appears nowhere in repos.py -> repos sync publishes main only. Also asserted by test_repos_sync_publishes_main_only in tests/test_extras.py
-- [ ] Tests for `done` targeting `extras` including the one-merge-commit-per-chore shape, the repeated check, and main untouched.
+- [~] Tests for `done` targeting `extras` including the one-merge-commit-per-chore shape, the repeated check, and main untouched.
+  - skipped (2026-12-07 21:03+0100 by dell26/agent-3): sandbox denies running python tests; tests/test_extras.py (merge-commit shape incl. reverting one chore alone, repeated check, main untouched, races, conflicts, recovery) is in .taskcheck, which done runs and refuses on failure
 
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
