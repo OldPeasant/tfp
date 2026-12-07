@@ -12,8 +12,9 @@ lease_until: 2026-12-07T20:50:01Z
 One command brings everything up or down on a developer machine, so every later phase can be verified the same way.
 
 ## Acceptance criteria
-- [ ] `testbed/up`, `down`, `status`: start or stop k3d (a) and compose (b), each with DEV/QA/PROD
+- [~] `testbed/up`, `down`, `status`: start or stop k3d (a) and compose (b), each with DEV/QA/PROD
       and a shared observability stack (OTel collector, Prometheus, Loki, Grafana).
+  - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Harness never executed: this session's permissions block every python3 call (also for helpers). Only the shared stack was checked by hand: docker compose -p tfp-testbed-obs -f testbed/observability/compose.yaml up -d (podman-compose 1.6) -> all 7 services up, Grafana/Prometheus/registry 200, datasources provisioned; OTLP span -> Tempo /api/traces 200; fake b-dev container logs -> Loki series {project=b,env=dev,service=shortlinks,level=info}; Prometheus targets have project/env labels. k3d/helm/kubectl not installed: (a) untested.
 - [ ] `testbed/deploy <project> <env> <version>` and `testbed/reset-dev <project>` (back to the
       latest main build plus the synthetic baseline).
 - [ ] `testbed/load <project> <env>`: steady synthetic traffic, so metrics aren't empty.
