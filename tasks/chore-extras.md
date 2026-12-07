@@ -18,7 +18,8 @@ times; push extras (plain push = compare-and-swap, retry on a lost race); then m
 ## Acceptance criteria
 - [~] `done` on a chore targets `extras`, not `main`: it creates `extras` from `main` if it does not exist, merges the latest `origin/main` into `extras`, then merges the chore as one merge commit per chore (revertable / cherry-pickable on its own), runs `.taskcheck` on the result and pushes `extras`. Only main -> extras merging, never back.
   - skipped (2026-12-07 21:03+0100 by dell26/agent-3): sandbox denies running python test files and a scratch board (all 3 helper rounds too); evidence is .taskcheck in done, which runs tests/test_extras.py and refuses done on failure: test_done_on_chore_creates_extras_and_leaves_main_without_its_code, test_each_chore_is_one_merge_commit_and_main_is_merged_in_first, conflict and lost-race tests
-- [ ] Before marking a chore done, `done` runs the check several times (default 3, configurable) and refuses if any run fails.
+- [~] Before marking a chore done, `done` runs the check several times (default 3, configurable) and refuses if any run fails.
+  - skipped (2026-12-07 21:03+0100 by dell26/agent-3): sandbox denies running python tests; evidence is .taskcheck in done (runs tests/test_extras.py): test_check_runs_three_times_by_default_and_is_configurable (3 default, TASK_CHORE_CHECKS=5), test_a_flaky_check_refuses_and_nothing_moves (fails run 2/3 -> REFUSED)
 - [ ] A chore's work never reaches `main`: `done` for chores never pushes `main`; the task-file status change still goes to `main` like any board change.
 - [ ] `tasks.py status` shows how far `extras` is ahead of `main` (number of chores, changed files) and how many chores have been merged into `extras`.
 - [x] `repos sync` publishes `main` only (unchanged behaviour): shown by a test or by reading repos.py.
