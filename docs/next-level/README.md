@@ -14,6 +14,7 @@ appears as *decided* in [decisions.md](decisions.md).
 | [05-operations-loop.md](05-operations-loop.md) | Metrics and telemetry -> findings -> tasks; incidents; improvement proposals |
 | [06-roadmap.md](06-roadmap.md) | Proposed phases, smallest useful steps first |
 | [07-portability-and-runtime.md](07-portability-and-runtime.md) | Platform independence (GitHub <-> GitLab), adapters, where agents run, scaling |
+| [boards/](boards/) | Task board drafts per phase, for review before they become real boards |
 | [questions.md](questions.md) | Open questions, numbered `Q<n>`, to be answered by humans |
 | [decisions.md](decisions.md) | Decision log, numbered `D<n>`: what was decided, when, why |
 
@@ -21,11 +22,15 @@ How we work on it: answer or challenge a question in `questions.md` (in chat is 
 moves to `decisions.md` and is folded into the topic file. When the open questions of a phase in the
 roadmap are answered, that phase becomes a task board like any other TFP project.
 
-## Where we stopped (2026-12-05)
-- Three rounds of discussion done: decisions D1-D25 in [decisions.md](decisions.md).
-- Open in [questions.md](questions.md): Q15 (identities, needed by phase 3) and Q23 (cloud
-  account/budget for the test bed, needed by phase 3).
-- None of them blocks phases 0b-2. Next step after these: turn phase 0b (test bed) and phase 1
-  (continuous board) into task boards.
+## Where we stopped (2026-12-07)
+- Decisions D1-D26 in [decisions.md](decisions.md) (D26: security updates of dependencies).
+- Open in [questions.md](questions.md): Q15 (identities) and Q23 (cloud account/budget). Both are
+  needed only by phase 3.
+- Board drafts written, **waiting for human review**:
+  [boards/phase-0b-test-bed.md](boards/phase-0b-test-bed.md) and
+  [boards/phase-1-continuous-board.md](boards/phase-1-continuous-board.md). Each lists the decisions
+  it makes ("Decisions to confirm"). When approved, they become tasks (`tasks.py new`; the demo repo
+  tasks go on the demo repos' own boards).
+- Human prerequisite for phase 0b: create the two demo repos (GitLab for (a), GitHub for (b)).
 - To resume in a new session: "Continue the next-level discussion in docs/next-level/: read README.md,
-  decisions.md and questions.md, then go on with the open questions."
+  decisions.md, questions.md and boards/, then go on with the review."

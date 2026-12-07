@@ -25,6 +25,9 @@ Prometheus for metrics, Loki for logs.
   on the board via the control plane, with the alert data.
 - **After each release**: compare the new version with the previous one (errors, latency, resource
   use, cost). Regressions become findings tied to the release and its tasks.
+- **Security advisories** (D26): a dependency scanner in CI (from phase 1) and the forge's advisories
+  (phase 5) create inbox items, deduplicated by advisory id + package; the triage agent proposes
+  `bug` (exploitable or high/critical, critical marked urgent) or `chore`. The fix is a normal task.
 - **Cost/capacity reports**: cloud cost per environment, utilisation; candidates for resizing.
 
 ## Kinds of output, and who decides

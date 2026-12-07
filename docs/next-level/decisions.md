@@ -88,3 +88,12 @@ Decisions can be revised by a later entry; old entries stay.
 - **D25** (2026-12-05, Q25): **Laptop agents' budgets are not enforced.** They use personal
   subscriptions and bypass the model gateway (D18); the laptop runner still reports token usage to
   the board so the dashboard shows the whole picture, but only the gateway enforces limits.
+- **D26** (2026-12-07, Q26): **Security updates of dependencies are detected automatically and
+  handled as ordinary work items.** Two detection paths: a dependency/vulnerability scanner in CI on
+  every build, and the forge's advisories (Dependabot, GitLab dependency scanning) for new advisories
+  between builds. Findings go to the `inbox` (D13), never straight to `todo`: the triage agent
+  proposes a `bug` (exploitable in this project, or high/critical) or a `chore` (the rest),
+  deduplicated by advisory id + package, capped per scan; critical ones are marked urgent so they are
+  triaged first. The fix is a normal task (update, full check, normal promotion), no special path.
+  *Phasing:* CI scanner -> inbox items in phase 1 (it needs only kinds and the inbox); forge
+  advisories as a signal source of the ops loop in phase 5.
