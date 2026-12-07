@@ -25,3 +25,4 @@ times; push extras (plain push = compare-and-swap, retry on a lost race); then m
 
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
+- ASSUMPTION (2026-12-07 20:44+0100 by dell26/agent-3): The number of check runs for a chore is configured with the env var TASK_CHORE_CHECKS (default 3, min 1), like TASK_CHECK_TIMEOUT; no CLI flag.
