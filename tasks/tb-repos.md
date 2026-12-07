@@ -25,8 +25,8 @@ Both demo repos exist, are set up as TFP projects and have their first boards.
   agent machine's `~/.ssh/config`, never over HTTPS:
   - (a) https://gitlab.com/sonensei-group/tfp-testbed-k8s -> `gitlab-tfp-testbed:sonensei-group/tfp-testbed-k8s.git`
     (read access checked 2026-12-07; not empty: `main` has one commit created by GitLab, build on it).
-  - (b) https://github.com/OldPeasant/tfp-testbed-compose -> alias still to be confirmed on the agent
-    machine (suggested: `github-tfp-testbed:OldPeasant/tfp-testbed-compose.git`).
+  - (b) https://github.com/OldPeasant/tfp-testbed-compose -> `github-tfp-testbed:OldPeasant/tfp-testbed-compose.git`
+    (read access checked 2026-12-07; empty repo).
   - Pushing to `main` with the key is allowed until the merge bot (D11, phase 2). If a push to `main`
     is refused, that is the branch protection: hold the task with that note, a human has to allow it.
 - Design: `docs/next-level/boards/phase-0b-test-bed.md` and `docs/next-level/decisions.md` on branch `next-level`.
