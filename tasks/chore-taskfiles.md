@@ -1,10 +1,11 @@
 ---
 title: done on a chore: task-file changes in the chore's commits go to main, not only extras
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: [chore-extras]
 touches: [tasks.py,tests/test_extras.py]
 prio: 2
+lease_until: 2026-12-07T20:54:09Z
 ---
 ## Goal
 Found in the review of `chore-extras` (reviews/chore-extras/tests.md, TW-1). `done` on a chore merges all of

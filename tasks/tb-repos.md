@@ -1,13 +1,13 @@
 ---
 title: Create and seed the two demo repos
-status: in_progress
+status: done
 owner: dell26/agent-2
 deps: [tb-spec]
 touches: [testbed/README.md]
 quality: exempt
 quality_reason: seeds other repos; TFP side is a README
 prio: 2
-lease_until: 2026-12-07T20:50:32Z
+lease_until: 
 ---
 ## Goal
 
@@ -37,3 +37,4 @@ Both demo repos exist, are set up as TFP projects and have their first boards.
 - ASSUMPTION (2026-12-07 21:30+0100 by dell26/agent-2): Demo repos seeded without .claude/settings.json and .claude/agents/: writing .claude/ needs an approval a headless agent can't get here. testbed/README.md step 1 asks a human to commit them before agents run on the demo repos.
 - ASSUMPTION (2026-12-07 21:30+0100 by dell26/agent-2): Rebuilt testbed/project/{a,b}/AGENTS.md from current TFP AGENTS.md (it gained the Chores section after tb-spec) before seeding, as testbed/project/README.md says; this touches files outside the task's declared touches (testbed/README.md).
 - ASSUMPTION (2026-12-07 21:30+0100 by dell26/agent-2): Replaced GitLab's boilerplate README.md in repo (a) with a short project README and added the same for (b); built on GitLab's initial commit (no force push).
+- done by dell26/agent-2: `for f in tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 188s on 497d6c47c; criteria verified 3/3
