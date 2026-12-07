@@ -450,6 +450,65 @@ class Extras(unittest.TestCase):
         self.assertNotIn("test_c1.txt", main_files)
         self.assertEqual(self.chore_merge_changes("c1"), ["test_c1.txt"])
         self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
+
+    def chore_with_new_task_file(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.tp("new", "found", "Found while on c1", *EXEMPT)
+        sh(self.w, "git", "add", "tasks/found.md")
+        sh(self.w, "git", "commit", "-qm", "new task: found")
+
+    GH006 = '    echo "error: GH006: Protected branch update failed for refs/heads/main." >&2; exit 1'
+
+    def test_transient_failure_publishing_task_files_is_reported_by_its_cause_and_retried(self):
+        self.chore_with_new_task_file()
+        flag = self.tmp / "failed_once"
+        # GitHub's GH006 for a valid push, once: neither a refusal nor a lost race
+        self.install_main_hook(f'    if [ ! -e "{flag}" ]; then touch "{flag}"\n{self.GH006}\n    fi')
+        out = self.tp("done", "c1").stdout
+        self.assertTrue(flag.exists())
+        self.assertIn("publishing c1's task files to main failed (", out)
+        self.assertIn("GH006", out)
+        self.assertNotIn("lost a race", out)
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        self.assertIn("title: Found while on c1", self.rgit("show", "main:tasks/found.md").stdout)
+        self.assertEqual(self.rgit("log", "--format=%s", "main").stdout.count("board: task files from chore c1"), 1)
+        self.assertEqual(self.chore_merge_changes("c1"), ["test_c1.txt"])
+
+    def test_persistent_non_race_failure_publishing_task_files_names_main_and_leaves_extras_alone(self):
+        self.chore_with_new_task_file()
+        self.install_main_hook(self.GH006)  # every attempt: retried 5 times, then PUSH FAILED (not BUSY)
+        main_before = self.ref("main")
+        p = self.tp("done", "c1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(p.stdout.count("publishing c1's task files to main failed ("), 5)
+        self.assertNotIn("lost a race", p.stdout)
+        self.assertIn("PUSH FAILED", p.stderr)
+        self.assertIn("Could not push main 5 times (not a lost race)", p.stderr)
+        self.assertNotIn("extras", p.stderr)
+        self.assertNotIn("BUSY", p.stderr)
+        self.assertEqual(self.ref("main"), main_before)
+        self.assertIsNone(self.ref("extras"))
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c1.md").stdout)
+        self.assertTrue((self.w / "tasks" / "found.md").exists())
+
+    def test_publishing_task_files_losing_every_race_is_busy_on_main(self):
+        self.chore_with_new_task_file()
+        o = self.other_clone("o")
+        # every attempt: another agent's push lands on main just before ours is accepted
+        self.install_main_hook(
+            "    unset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n"
+            f'    git -C "{o}" pull -q --no-rebase && git -C "{o}" commit -q --allow-empty -m "main: other" '
+            f'&& git -C "{o}" push -q origin HEAD:refs/heads/main || exit 2\n'
+            '    echo "raced" >&2; exit 1')
+        p = self.tp("done", "c1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(p.stdout.count("publishing c1's task files lost a race; trying again"), 5)
+        self.assertIn("BUSY: main kept changing (other agents pushed): lost the push race 5 times", p.stderr)
+        self.assertNotIn("PUSH FAILED", p.stderr)
+        self.assertIsNone(self.ref("extras"))
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c1.md").stdout)
+
     def test_required_task_still_goes_to_main(self):
         self.tp("claim", "req")
         self.commit("feature.txt")
