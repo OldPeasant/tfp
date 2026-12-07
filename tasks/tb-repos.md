@@ -7,7 +7,7 @@ touches: [testbed/README.md]
 quality: exempt
 quality_reason: seeds other repos; TFP side is a README
 prio: 2
-lease_until: 2026-12-07T20:46:29Z
+lease_until: 2026-12-07T20:50:32Z
 ---
 ## Goal
 
