@@ -9,6 +9,8 @@ global:
 scrape_configs:
   - job_name: shortlinks
     metrics_path: /metrics
+    # Prometheus 3 rejects a scrape with a missing or unknown Content-Type unless this is set.
+    fallback_scrape_protocol: PrometheusText0.0.4
     static_configs:
       - targets: ["127.0.0.1:8081"]
         labels: {project: a, env: dev}

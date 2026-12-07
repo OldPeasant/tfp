@@ -2,8 +2,11 @@
 // (tfp-testbed-b-dev|qa|prod) to Loki, picked by the compose project label
 // (environments.md section 2). Loki labels: project, env, service, level (SPEC.md section 6).
 
+// Containers without a network (`network_mode: none`) produce no target; compose services always
+// have one.
 discovery.docker "containers" {
-  host = "unix:///var/run/docker.sock"
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
 }
 
 discovery.relabel "b" {

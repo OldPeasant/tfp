@@ -114,6 +114,7 @@ services:
       - /etc/alloy/config.alloy
       - --storage.path=/var/lib/alloy/data
       - --server.http.listen-addr=127.0.0.1:12345
+      - --disable-reporting
     environment:
       LOKI_URL: http://127.0.0.1:3100/loki/api/v1/push
     volumes:

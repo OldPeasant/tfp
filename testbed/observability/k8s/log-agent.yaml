@@ -108,6 +108,7 @@ spec:
             - run
             - /etc/alloy/config.alloy
             - --storage.path=/var/lib/alloy/data
+            - --disable-reporting
           env:
             - name: LOKI_URL
               value: http://host.k3d.internal:3100/loki/api/v1/push
