@@ -1103,8 +1103,10 @@ def extras_summary():
 
 
 def build_extras(t, chore, main, old, runs, skip_check):
-    """In a temporary worktree: extras (`old`, else `main`) + main + the chore as one merge commit, checked
-    `runs` times. Returns (commit to push, what was checked); exits with REFUSED on a conflict or failure."""
+    """In a temporary worktree: extras (`old`, else `main`) + main + the chore as one merge commit. That is
+    checked `runs` times in ROOT (detached on it: only ROOT has the ignored deps, node_modules, .venv), then
+    ROOT goes back to its branch. Returns (commit to push, what was checked); exits with REFUSED on a
+    conflict or failure."""
     tid = t["id"]
     wt = Path(tempfile.mkdtemp(prefix=f"tfp-extras-{tid}-"))
     try:
@@ -1118,7 +1120,12 @@ def build_extras(t, chore, main, old, runs, skip_check):
                 sys.exit(f"REFUSED: merging main into {EXTRAS} conflicts in: {' '.join(files)}. That is not "
                          f"your chore's fault: a human must merge main into {EXTRAS} by hand. Run: python tasks.py "
                          f"hold {tid} \"main no longer merges cleanly into {EXTRAS}\"")
-        if git("rev-list", "--count", f"{main}..{chore}").stdout.strip() != "0":
+        mine = f"{CHORE_MERGE}{tid}: "  # an earlier done pushed extras, then failed to mark the task done
+        if old and any(s.startswith(mine) for s in
+                       git("log", "--first-parent", "--merges", "--format=%s", old).stdout.splitlines()):
+            print(f"note: {EXTRAS} already has {tid} merged (an earlier done got that far): not merging it again",
+                  flush=True)
+        elif git("rev-list", "--count", f"{main}..{chore}").stdout.strip() != "0":
             if wgit("merge", "-q", "--no-ff", "-m", f"{CHORE_MERGE}{tid}: {t['title']}", chore).returncode:
                 files = wgit("diff", "--name-only", "--diff-filter=U").stdout.split()
                 sys.exit(f"REFUSED: your chore conflicts with {EXTRAS} (another chore changed the same lines) in: "
@@ -1127,20 +1134,33 @@ def build_extras(t, chore, main, old, runs, skip_check):
                          f"it: python tasks.py redo {tid}")
         else:
             print(f"note: {tid} has no code commits: nothing of it to merge into {EXTRAS}", flush=True)
-        cmd = None if skip_check else check_cmd(wt)
-        checked = "check skipped (--skip-check)" if skip_check else "no check configured"
-        if cmd:
-            total = 0
-            for i in range(1, runs + 1):
-                print(f"checking {EXTRAS} with {tid} merged ({i}/{runs}): {cmd}", flush=True)
-                total += checked_ok(cmd, tid, cwd=wt, what=f"{EXTRAS} with your chore merged",
-                                    run=f" (run {i}/{runs})")
-            checked = f"`{cmd}` passed {runs}x in {total}s"
-        return wgit("rev-parse", "HEAD").stdout.strip(), checked
+        new = wgit("rev-parse", "HEAD").stdout.strip()
     finally:
         git("worktree", "remove", "--force", str(wt), check=False)
         shutil.rmtree(wt, ignore_errors=True)
         git("worktree", "prune", check=False)
+    if skip_check:
+        return new, "check skipped (--skip-check)"
+    branch = (git("symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
+              or git("rev-parse", "HEAD").stdout.strip())
+    p = git("checkout", "-q", "--detach", new, check=False)  # clean: done refused a dirty clone
+    if p.returncode:  # e.g. an untracked file in the way
+        sys.exit(f"{p.stderr.strip()}\n\nREFUSED: could not check out {EXTRAS} with your chore merged ({new[:9]}) "
+                 "in this clone to check it. Nothing changed; move the files git names out of the way and run "
+                 "done again.")
+    try:
+        cmd = check_cmd()  # the merged commit's .taskcheck
+        if not cmd:
+            return new, "no check configured"
+        total = 0
+        for i in range(1, runs + 1):
+            print(f"checking {EXTRAS} with {tid} merged ({i}/{runs}): {cmd}", flush=True)
+            total += checked_ok(cmd, tid, what=f"{EXTRAS} with your chore merged", run=f" (run {i}/{runs})")
+        return new, f"`{cmd}` passed {runs}x in {total}s"
+    finally:  # also after a REFUSED (sys.exit) from checked_ok; -f: only the check can have changed files
+        if git("checkout", "-q", "-f", branch, check=False).returncode:
+            print(f"warning: could not return this clone to {branch}: run `git checkout {branch}`",
+                  file=sys.stderr, flush=True)
 
 
 def done_chore(a, t):
@@ -1168,9 +1188,17 @@ def done_chore(a, t):
         if refused():
             push_failed(a.id, f"The remote refuses pushes to {EXTRAS} (auth, permissions, a protected branch, a "
                         f"hook?): retrying won't help. {a.id} is not done; only a human can fix it.")
-        print(f"{EXTRAS} changed while checking; merging again", flush=True)
+        if lost_race():
+            print(f"{EXTRAS} changed while checking; merging again", flush=True)
+        else:
+            print(f"pushing {EXTRAS} failed ({push_error[0]}); trying again", flush=True)
+            time.sleep(RETRY_PAUSE)  # e.g. GH006 for a valid push: give the remote a moment
     else:
-        sys.exit(f"BUSY: {EXTRAS} kept changing (other chores were merged); {a.id} is not done. Run done again.")
+        if not lost_race():
+            push_failed(a.id, f"Could not push {EXTRAS} 5 times (not a lost race): {a.id} is not done. Run done "
+                        "again later; if it keeps failing, a human must look at the remote.")
+        sys.exit(f"BUSY: {EXTRAS} kept changing (other chores were merged): {RACE_HINT} 5 times; {a.id} is not "
+                 "done. Run done again.")
     git("update-ref", f"refs/remotes/{r}/{EXTRAS}", new)
     print(f"merged {a.id} into {EXTRAS} ({new[:9]})", flush=True)
 

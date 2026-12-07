@@ -156,6 +156,45 @@ class Extras(unittest.TestCase):
         self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c1.md").stdout)
         self.assertTrue((self.w / "test_c1.txt").exists())  # the work stays in the clone
         self.assertEqual(sh(self.w, "git", "worktree", "list").stdout.count("\n"), 1)  # temp worktree gone
+        # the check ran in the clone, detached on the merged commit: it is back on its branch
+        self.assertEqual(sh(self.w, "git", "symbolic-ref", "--short", "HEAD").stdout.strip(), "main")
+        self.assertEqual(sh(self.w, "git", "status", "--porcelain", "--untracked-files=no").stdout.strip(), "")
+
+    def test_check_runs_in_the_clone_with_its_ignored_dependencies(self):
+        # ignored dependency dirs (node_modules, .venv) exist only in the clone, not in a fresh worktree
+        (self.w / ".gitignore").write_text("deps/\n")
+        self.commit(".gitignore")
+        sh(self.w, "git", "push", "-q")
+        (self.w / "deps").mkdir()
+        (self.w / "deps" / "installed").write_text("yes\n")
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        out = self.tp("done", "c1", TASK_CHECK="test -e deps/installed && test -e test_c1.txt").stdout
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        self.assertIn("test_c1.txt", self.rgit("ls-tree", "--name-only", "extras").stdout.split())
+        self.assertEqual(sh(self.w, "git", "symbolic-ref", "--short", "HEAD").stdout.strip(), "main")
+        self.assertTrue((self.w / "deps" / "installed").exists())
+
+    def test_done_again_after_extras_was_pushed_does_not_merge_the_chore_twice(self):
+        # an earlier done pushed `chore: c1: ...` to extras but failed to mark c1 done (simulated by hand)
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        o = self.other_clone("o")
+        sh(o, "git", "checkout", "-qb", "c1work")
+        (o / "test_c1.txt").write_text("x\n")
+        sh(o, "git", "add", "test_c1.txt")
+        sh(o, "git", "commit", "-qm", "add test_c1.txt")
+        sh(o, "git", "checkout", "-q", "main")
+        sh(o, "git", "merge", "-q", "--no-ff", "-m", "chore: c1: Chore one", "c1work")
+        sh(o, "git", "push", "-q", "origin", "HEAD:refs/heads/extras")
+        extras = self.ref("extras")
+        out = self.tp("done", "c1").stdout
+        self.assertIn("extras already has c1 merged", out)
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        subjects = self.rgit("log", "--format=%s", "extras").stdout.splitlines()
+        self.assertEqual(sum(s.startswith("chore: c1: ") for s in subjects), 1)
+        self.assertEqual(self.ref("extras"), extras)  # main was already in it: nothing new to push
+        self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
 
     def test_required_task_still_goes_to_main(self):
         self.tp("claim", "req")
@@ -292,6 +331,7 @@ class Extras(unittest.TestCase):
         self.assertEqual(self.ref("extras"), extras)
         self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c2.md").stdout)
         self.assertEqual(sh(self.w, "git", "worktree", "list").stdout.count("\n"), 1)  # temp worktree gone
+        self.assertEqual(sh(self.w, "git", "symbolic-ref", "--short", "HEAD").stdout.strip(), "main")
 
     def test_status_and_done_without_a_remote(self):
         self.tp("claim", "c1", "--force")
