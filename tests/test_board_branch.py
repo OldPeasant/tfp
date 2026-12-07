@@ -106,6 +106,13 @@ class Unmigrated(Project):
         self.assertTrue((ag / "tasks" / "a.md").exists())  # still read from (and written to) main's tasks/
 
 
+    def test_drop_hint_on_an_unmigrated_board_still_says_commit_and_push(self):
+        out = self.tp(self.w, "drop", "a", "--note", "not wanted").stdout
+        self.assertIn("now wait for a human: b", out)
+        self.assertIn("Edit their deps (or drop them too), commit and push", out)
+        self.assertNotIn("taskedit.py", out)
+
+
 class Migration(Project):
     def test_init_moves_tasks_in_one_commit_on_each_side(self):
         before = self.remote("rev-parse", "main").stdout.strip()
@@ -199,6 +206,53 @@ class Migration(Project):
         sh(self.w, "git", "config", "--unset", "remote.origin.pushurl")
         self.assertIn("created c", self.tp(self.w, "new", "c", "Task C").stdout)
         self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "title"), "Task C")
+
+    def test_new_that_loses_every_race_is_busy_not_a_push_failure(self):
+        """Another agent's board push lands during each of our 5 tries (a hook moves `board` on every push):
+        that is a lost race, so new says BUSY with the race hint (agents.py retries it), without the pause
+        meant for push failures, and leaves no push failure behind for the runner."""
+        self.migrate()
+        remote_git = self.tmp / "remote.git"
+        hook = remote_git / "hooks" / "pre-receive"
+        hook.write_text("""#!/bin/sh
+unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+while read old new ref; do
+  if [ "$ref" = refs/heads/board ]; then
+    echo x >> races
+    c=$(git commit-tree "refs/heads/board^{tree}" -p refs/heads/board -m "another agent's board change")
+    git update-ref refs/heads/board "$c"
+  fi
+done
+exit 0
+""")
+        hook.chmod(0o755)
+        t0 = time.time()
+        p = self.tp(self.w, "new", "c", "Task C", check=False)
+        secs = time.time() - t0
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("BUSY", p.stderr, p.stdout + p.stderr)
+        self.assertIn("lost the push race", p.stderr)  # RACE_HINT: what agents.py looks for to retry
+        self.assertNotIn("PUSH FAILED", p.stderr)
+        self.assertEqual((remote_git / "races").read_text().count("x"), 5)
+        self.assertLess(secs, 4 * 2)  # no RETRY_PAUSE (2 s) between lost races
+        self.assertIsNone(self.on_remote("board", "tasks/c.md"))
+        failure = sh(self.w, "git", "rev-parse", "--git-path", "tfp-push-failed").stdout.strip()
+        self.assertFalse((self.w / failure).exists())
+        hook.unlink()
+        self.assertIn("created c", self.tp(self.w, "new", "c", "Task C").stdout)
+        self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "title"), "Task C")
+
+    def test_dashboard_save_task_says_where_the_edit_goes(self):
+        """The dashboard's task editor names tasks/<id>.md on an unmigrated board, the board branch (not a
+        tasks/ folder) once migrated."""
+        code = ("import sys; from pathlib import Path; sys.path.insert(0, 'dashboard'); import server; "
+                "server.load_modules(Path('.').resolve()); "
+                "print(server.build('save_task', {'id': 'b', 'text': 'x'}, None)['display'])")
+        p = sh(self.w, PY, "-c", code, env=self.env(self.w))
+        self.assertEqual(p.stdout.strip(), "edit tasks/b.md, commit and push it")
+        self.migrate()
+        p = sh(self.w, PY, "-c", code, env=self.env(self.w))
+        self.assertEqual(p.stdout.strip(), "edit b on branch origin/board and push it")
 
     def test_board_writes_leave_the_agents_branch_index_and_working_tree_alone(self):
         """Writes are plumbing commits on `board` (no checkout, a private index): the agent's staged and
@@ -498,6 +552,46 @@ exit 0
         self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
         self.assertIn("board on branch origin/board", self.tp(self.w, "board", "where").stdout)
 
+    def test_done_force_and_skip_check_do_not_bypass_the_tasks_folder_refusal(self):
+        """--force and --skip-check skip criteria and the check, not the tasks/ refusal: main and board stay."""
+        ag = self.claimed_with_code()
+        (ag / "tasks").mkdir()
+        (ag / "tasks" / "x.md").write_text("---\nid: x\nstatus: todo\n---\n# x\n")
+        sh(ag, "git", "add", "tasks/x.md")
+        sh(ag, "git", "commit", "-qm", "new task: x (old style)")
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        board0 = self.remote("rev-parse", "board").stdout.strip()
+        p = self.tp(ag, "done", "a", "--force", "--skip-check", who="agent-1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED", p.stderr, p.stdout + p.stderr)
+        self.assertIn("tasks/ folder", p.stderr)
+        self.assertNotIn("DONE a", p.stdout)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board0)
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "in_progress")
+
+    def test_tasks_folder_committed_during_the_check_is_never_pushed_to_main(self):
+        """A tasks/ folder that appears on the branch after done's first look (here: the check commits one)
+        is caught by the push itself: nothing reaches main or `board`, the board stays migrated."""
+        ag = self.claimed_with_code()
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        board0 = self.remote("rev-parse", "board").stdout.strip()
+        marker = self.tmp / "stray-made"
+        env, runs = self.check_env(ag, f"[ -f {marker} ] || {{ touch {marker}; mkdir -p tasks; "
+                                        "printf -- '---\\nstatus: todo\\n---\\n' > tasks/x.md; "
+                                        "git add tasks/x.md; git commit -qm stray; }")
+        p = sh(ag, PY, "tasks.py", "done", "a", env=env, check=False)
+        self.assertTrue(marker.exists())
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn("REFUSED", p.stderr, p.stdout + p.stderr)
+        self.assertIn("tasks/ folder", p.stderr)
+        self.assertNotIn("DONE a", p.stdout)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board0)
+        self.assertIsNone(self.on_remote("main", "tasks/x.md"))
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "in_progress")
+        self.assertIn("board on branch origin/board", self.tp(self.w, "board", "where").stdout)
+
     def test_done_by_someone_else_is_refused_and_pushes_no_code(self):
         ag = self.claimed_with_code()
         main0 = self.remote("rev-parse", "main").stdout.strip()
@@ -690,6 +784,22 @@ class GiveBackOnBoard(Project):
         self.assertIn("origin/board", out)
         self.assertIn("taskedit.py", out)
         self.assertNotIn("commit and push", out)
+
+    def test_board_edit_recipe_from_the_drop_hint_updates_deps_on_the_board(self):
+        """The edit recipe the hints give (show > file, edit, taskedit.py < file) really edits the task on
+        `board`, and main gets no tasks/ folder."""
+        self.migrate()
+        self.tp(self.w, "drop", "a", "--note", "not wanted")
+        self.assertIn("b: depends on dropped a", self.tp(self.w, "status").stdout)
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        text = self.tp(self.w, "show", "b").stdout
+        text = re.sub(r"^deps:.*$", "deps: []", text, count=1, flags=re.M)
+        p = sh(self.w, PY, "dashboard/taskedit.py", "b", env=self.env(self.w), input=text)
+        self.assertIn("SAVED b", p.stdout, p.stdout + p.stderr)
+        self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "deps"), "[]")
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertIsNone(self.on_remote("main", "tasks/b.md"))
+        self.assertNotIn("depends on dropped", self.tp(self.w, "status").stdout)  # no longer waits for a human
 
     def test_graph_and_status_read_the_board_branch(self):
         self.migrate()
