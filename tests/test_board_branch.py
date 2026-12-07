@@ -4,7 +4,7 @@
 commit pushed to `board` without force (compare-and-swap, LOST RACE), `done` still pushes the code to main,
 and a project that never migrated keeps its board on main. Runs tasks.py against a local bare remote in a
 temp dir. Run: python3 tests/test_board_branch.py"""
-import os, re, shutil, subprocess, sys, tempfile, unittest
+import json, os, re, shutil, subprocess, sys, tempfile, unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -20,7 +20,7 @@ def sh(cwd, *a, env=None, check=True, input=None):
 
 
 def field(text, name):
-    m = re.search(rf"^{name}:\s*(.*)$", text, re.M)
+    m = re.search(rf"^{name}:[ \t]*(.*)$", text, re.M)  # not \s*: an empty field must not read the next line
     return m.group(1).strip() if m else ""
 
 
@@ -228,6 +228,429 @@ exit 0
         self.assertIn("agent-2", p.stderr)
         self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), winner)
         self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "owner"), "agent-2")
+
+
+def race_hook(remote_git, branch, winner, before):
+    """A pre-receive hook that, on the first push to `branch`, moves it from `before` to `winner` (another
+    agent's push landing during ours), so our push loses the compare-and-swap exactly once."""
+    hook = remote_git / "hooks" / "pre-receive"
+    hook.write_text(f"""#!/bin/sh
+unset GIT_QUARANTINE_PATH
+while read old new ref; do
+  if [ "$ref" = refs/heads/{branch} ] && [ ! -f raced-{branch} ]; then
+    touch raced-{branch}
+    git update-ref refs/heads/{branch} {winner} {before}
+  fi
+done
+exit 0
+""")
+    hook.chmod(0o755)
+
+
+class DoneOnBoard(Project):
+    """`done` on a migrated board: code to main (fast-forward, retested if main moved), status to `board`."""
+
+    def claimed_with_code(self, who="agent-1"):
+        self.migrate()
+        ag = self.clone("ag", who)
+        self.tp(ag, "claim", "a", who=who)
+        self.tp(ag, "verify", "a", "1", "ran it -> ok", who=who)
+        (ag / "code.txt").write_text("code\n")
+        sh(ag, "git", "add", "code.txt")
+        sh(ag, "git", "commit", "-qm", "code for a")
+        return ag
+
+    def other_code_on_main(self, name="other"):
+        """Another agent's finished code lands on main; returns (main before, main after)."""
+        o = self.clone(name, "agent-9")
+        before = self.remote("rev-parse", "main").stdout.strip()
+        (o / f"{name}.txt").write_text("other\n")
+        sh(o, "git", "add", f"{name}.txt")
+        sh(o, "git", "commit", "-qm", f"code of {name}")
+        sh(o, "git", "push", "-q", "origin", "main")
+        return before, self.remote("rev-parse", "main").stdout.strip()
+
+    def check_env(self, ag, script):
+        runs = self.tmp / "runs"
+        return {**self.env(ag, "agent-1"), "TASK_CHECK": f"echo run >> {runs}; {script}"}, runs
+
+    def test_main_moving_during_the_check_triggers_a_retest(self):
+        ag = self.claimed_with_code()
+        o = self.clone("o", "agent-9")
+        (o / "o.txt").write_text("other\n")
+        sh(o, "git", "add", "o.txt")
+        sh(o, "git", "commit", "-qm", "code of o")
+        env, runs = self.check_env(ag, f"[ -f {self.tmp}/moved ] || {{ touch {self.tmp}/moved; "
+                                        f"git -C {o} push -q origin main; }}")
+        p = sh(ag, PY, "tasks.py", "done", "a", env=env, check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("main changed while checking; checking again", p.stdout)
+        self.assertIn("DONE a", p.stdout)
+        self.assertEqual(runs.read_text().count("run"), 2)  # the merged result was checked again
+        log = self.remote("log", "--format=%s", "main").stdout.split("\n")
+        self.assertEqual(log[:2], ["code for a", "code of o"])  # rebased on the other code, fast-forward
+        board = self.on_remote("board", "tasks/a.md")
+        self.assertEqual(field(board, "status"), "done")
+        self.assertIn(f"passed in", board)
+        self.assertIn(self.remote("rev-parse", "main").stdout.strip()[:9], board)  # the note names what was checked
+        self.assertIsNone(self.on_remote("main", "tasks/a.md"))
+
+    def test_code_push_losing_the_race_is_retested_not_pushed_unchecked(self):
+        """main moves between the check and our code push (a hook makes it happen on the push itself): the
+        push is refused without force, done catches up and checks the new merged result before pushing."""
+        ag = self.claimed_with_code()
+        before, winner = self.other_code_on_main()
+        self.remote("update-ref", "refs/heads/main", before)
+        race_hook(self.tmp / "remote.git", "main", winner, before)
+        env, runs = self.check_env(ag, "true")
+        p = sh(ag, PY, "tasks.py", "done", "a", env=env, check=False)
+        self.assertTrue((self.tmp / "remote.git" / "raced-main").exists())
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("checking again", p.stdout)
+        self.assertEqual(runs.read_text().count("run"), 2)
+        self.assertEqual(self.remote("log", "--format=%s", "-2", "main").stdout.split("\n")[:2],
+                         ["code for a", "code of other"])
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
+        self.assertEqual(self.remote("log", "--format=%s", "board").stdout.count("done: a by"), 1)
+
+    def test_status_push_losing_the_board_race_is_retried_after_the_code_landed(self):
+        ag = self.claimed_with_code()
+        before = self.remote("rev-parse", "board").stdout.strip()
+        self.tp(self.w, "new", "c", "Task C")  # another change lands on `board` during our done
+        winner = self.remote("rev-parse", "board").stdout.strip()
+        self.remote("update-ref", "refs/heads/board", before)
+        sh(ag, "git", "fetch", "-q")
+        race_hook(self.tmp / "remote.git", "board", winner, before)
+        p = self.tp(ag, "done", "a", "--skip-check", who="agent-1", check=False)
+        self.assertTrue((self.tmp / "remote.git" / "raced-board").exists())
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("DONE a", p.stdout)
+        self.assertEqual(self.remote("log", "--format=%s", "-1", "main").stdout.strip(), "code for a")
+        self.assertEqual(self.remote("log", "--format=%s", "main").stdout.count("code for a"), 1)
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
+        self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "title"), "Task C")  # the winner's change stays
+        self.assertEqual(self.remote("rev-parse", "board~1").stdout.strip(), winner)
+
+    def test_done_by_someone_else_is_refused_and_pushes_no_code(self):
+        ag = self.claimed_with_code()
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        p = self.tp(ag, "done", "a", "--skip-check", who="intruder", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED", p.stderr)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "in_progress")
+
+
+CONTRACT = next((p for p in (SRC / "templates" / "quality" / "QUALITY.md", SRC / "docs" / "QUALITY.md")
+                 if p.exists()), None)
+FILLER = "Checked every acceptance criterion against the diff and the spec; commands and results below. " * 3
+
+
+@unittest.skipUnless(CONTRACT, "no quality contract template in this checkout")
+class QualityGateOnBoard(Project):
+    """The review-evidence gate (docs/QUALITY.md on main) with the board on its own branch: evidence is
+    committed with the code on main, the planned exemption is read from the claim commit on `board`."""
+
+    def setUp(self):
+        super().setUp()
+        (self.w / "docs").mkdir()
+        shutil.copy(CONTRACT, self.w / "docs" / "QUALITY.md")
+        self.tp(self.w, "new", "c", "Write the ADR", "--quality-exempt", "documentation only")
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "gate on")
+        sh(self.w, "git", "push", "-q")
+
+    def evidence(self, d, tid):
+        r = d / "reviews" / tid
+        r.mkdir(parents=True)
+        for name, section in (("tests.md", "## Coverage"), ("review.md", "## Review conclusion")):
+            (r / name).write_text(f"# Report\n\nTask: {tid}\n\n{FILLER}\n\n{section}\n\nAll good.\n")
+        q = dict(schema=1, task=tid, reviewed_revision=sh(d, "git", "rev-parse", "HEAD").stdout.strip(),
+                 helpers={"test-writer": {"status": "completed", "report": f"reviews/{tid}/tests.md"},
+                          "code-reviewer": {"status": "completed", "report": f"reviews/{tid}/review.md"},
+                          "fixer": {"status": "not_required", "reason": "no findings"}},
+                 fixes_required=False, findings=[], validation=[{"command": "true", "result": "pass"}])
+        (r / "quality.json").write_text(json.dumps(q))
+        sh(d, "git", "add", "-A")
+        sh(d, "git", "commit", "-qm", f"{tid}: review evidence")
+
+    def test_evidence_is_required_and_then_accepted(self):
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.tp(ag, "claim", "a", who="agent-1")
+        self.tp(ag, "verify", "a", "1", "ran it -> ok", who="agent-1")
+        (ag / "code.txt").write_text("code\n")
+        sh(ag, "git", "add", "code.txt")
+        sh(ag, "git", "commit", "-qm", "code for a")
+        p = self.tp(ag, "done", "a", "--skip-check", who="agent-1", check=False)
+        self.assertIn("reviews/a/quality.json is missing", p.stderr)
+        self.assertIsNone(self.on_remote("main", "code.txt"))
+        self.evidence(ag, "a")
+        self.assertIn("DONE a", self.tp(ag, "done", "a", "--skip-check", who="agent-1").stdout)
+        self.assertIsNotNone(self.on_remote("main", "reviews/a/quality.json"))
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
+
+    def test_planned_exemption_is_read_from_the_claim_on_the_board(self):
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.tp(ag, "claim", "c", who="agent-1")
+        (ag / "adr.md").write_text("decision\n")
+        sh(ag, "git", "add", "adr.md")
+        sh(ag, "git", "commit", "-qm", "adr")
+        p = self.tp(ag, "done", "c", "--skip-check", who="agent-1", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("quality gate: c is exempt (documentation only)", p.stdout)
+        self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "status"), "done")
+
+    def test_exemption_claimed_before_the_migration_still_counts(self):
+        """The board commit's parent is main: a claim recorded on main before `board init` stays readable."""
+        ag = self.clone("ag", "agent-1")
+        self.tp(ag, "claim", "c", who="agent-1")
+        sh(self.w, "git", "pull", "-q", "--rebase")
+        self.migrate()
+        sh(ag, "git", "pull", "-q", "--rebase")
+        (ag / "adr.md").write_text("decision\n")
+        sh(ag, "git", "add", "adr.md")
+        sh(ag, "git", "commit", "-qm", "adr")
+        p = self.tp(ag, "done", "c", "--skip-check", who="agent-1", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("c is exempt", p.stdout)
+
+    def test_exemption_added_after_the_claim_does_not_count(self):
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.tp(ag, "claim", "a", who="agent-1")
+        self.tp(ag, "verify", "a", "1", "ran it -> ok", who="agent-1")
+        # the worker hand-edits its own task on the board branch (taskedit refuses tasks in progress)
+        hand = self.clone("hand", "agent-1")
+        sh(hand, "git", "checkout", "-q", "-b", "edit", "origin/board")
+        f = hand / "tasks" / "a.md"
+        f.write_text(f.read_text().replace("prio:", "quality: exempt\nquality_reason: trust me\nprio:", 1))
+        sh(hand, "git", "commit", "-qam", "a: exempt myself")
+        sh(hand, "git", "push", "-q", "origin", "edit:board")
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "quality"), "exempt")
+        (ag / "code.txt").write_text("code\n")
+        sh(ag, "git", "add", "code.txt")
+        sh(ag, "git", "commit", "-qm", "code for a")
+        p = self.tp(ag, "done", "a", "--skip-check", who="agent-1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("was not classified so", p.stderr)
+        self.assertIsNone(self.on_remote("main", "code.txt"))
+
+
+class GiveBackOnBoard(Project):
+    """redo, split, hold, unhold, drop, undrop on a migrated board: task changes to `board`, work to wip/."""
+
+    def claim_with_work(self, ag, tid="a"):
+        self.tp(ag, "claim", tid, who="agent-1")
+        (ag / "work.txt").write_text("half\n")
+        sh(ag, "git", "add", "work.txt")
+        sh(ag, "git", "commit", "-qm", f"half of {tid}")
+
+    def test_redo_saves_the_attempt_and_keeps_the_task(self):
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.claim_with_work(ag)
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        p = self.tp(ag, "redo", "a", who="agent-1", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("REDO a", p.stdout)
+        self.assertEqual(self.on_remote("wip/a-attempt1", "work.txt"), "half\n")
+        board = self.on_remote("board", "tasks/a.md")
+        self.assertEqual(field(board, "attempts"), "2")
+        self.assertEqual(field(board, "owner"), "agent-1")
+        self.assertEqual(field(board, "status"), "in_progress")
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertEqual(sh(ag, "git", "rev-parse", "HEAD").stdout.strip(), main0)  # clone reset to main
+        self.assertFalse((ag / "tasks").exists())
+
+    def test_redo_of_a_task_owned_by_another_agent_is_refused(self):
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.claim_with_work(ag)
+        p = self.tp(ag, "redo", "a", who="agent-2", check=False)
+        self.assertIn("REFUSED", p.stderr)
+        self.assertNotIn("wip/a-attempt1", self.remote("branch", "--list").stdout)
+
+    def test_split_writes_subtasks_to_the_board_and_work_to_wip(self):
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.claim_with_work(ag)
+        plan = self.tmp / "split.md"
+        plan.write_text("## a1: First half\n- [ ] one\n## a2: Second half\ndeps: a1\n- [ ] two\n")
+        p = self.tp(ag, "split", "a", "--from", str(plan), "--note", "half done", who="agent-1", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("SPLIT a into a1, a2", p.stdout)
+        a = self.on_remote("board", "tasks/a.md")
+        self.assertEqual(field(a, "status"), "todo")
+        self.assertEqual(field(a, "deps"), "[a1, a2]")
+        self.assertEqual(field(self.on_remote("board", "tasks/a1.md"), "parent"), "a")
+        self.assertEqual(field(self.on_remote("board", "tasks/a2.md"), "deps"), "[a1]")
+        self.assertIn("split: a by agent-1", self.remote("log", "-1", "--format=%s", "board").stdout)
+        self.assertEqual(self.remote("show", "--name-only", "--format=", "board").stdout.split(),
+                         ["tasks/a.md", "tasks/a1.md", "tasks/a2.md"])  # one commit with all three
+        self.assertEqual(self.on_remote("wip/a", "work.txt"), "half\n")
+        self.assertIsNone(self.on_remote("main", "work.txt"))
+        self.assertIsNone(self.on_remote("main", "tasks/a1.md"))
+        self.assertIn("a1 ", self.tp(ag, "next").stdout)
+
+    def test_hold_unhold_drop_undrop(self):
+        self.migrate()
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        self.assertIn("ON HOLD b", self.tp(self.w, "hold", "b", "needs a decision").stdout)
+        self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "hold"), "needs a decision")
+        self.assertIn("UNHELD b", self.tp(self.w, "unhold", "b").stdout)
+        self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "hold"), "")
+        ag = self.clone("ag", "agent-1")
+        self.claim_with_work(ag)
+        self.assertIn("ON HOLD a", self.tp(ag, "hold", "a", "stuck", who="agent-1").stdout)
+        a = self.on_remote("board", "tasks/a.md")
+        self.assertEqual((field(a, "status"), field(a, "owner"), field(a, "hold")), ("todo", "", "stuck"))
+        self.assertEqual(self.on_remote("wip/a", "work.txt"), "half\n")
+        self.assertIn("DROPPED b", self.tp(self.w, "drop", "b", "--note", "not wanted").stdout)
+        self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "status"), "dropped")
+        self.assertIn("dropped already", self.tp(self.w, "drop", "b", "--note", "x", check=False).stderr)
+        self.assertIn("UNDROPPED b", self.tp(self.w, "undrop", "b").stdout)
+        self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "status"), "todo")
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)  # none of it touched main
+
+    def test_graph_and_status_read_the_board_branch(self):
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.tp(ag, "claim", "a", who="agent-1")
+        sh(self.w, "git", "fetch", "-q")
+        self.assertIn("wrote BOARD.md", self.tp(self.w, "graph").stdout)
+        self.assertIn("| a | in_progress | agent-1 |", (self.w / "BOARD.md").read_text())
+        self.assertIn("agent-1", (self.w / "board.html").read_text())
+        self.assertRegex(self.tp(self.w, "list").stdout, r"a\s+in_progress")
+        self.assertIn("no such task", self.tp(self.w, "show", "zzz", check=False).stderr)
+
+
+class StaleClone(Project):
+    def test_clone_made_before_the_migration_follows_the_board(self):
+        """An agent's clone from before `board init` still has tasks/ on its main: after its next fetch it
+        reads and writes the board branch, and catching up with main removes its tasks/."""
+        old = self.clone("old", "agent-1")
+        self.migrate()
+        self.assertIn("CLAIMED a", self.tp(old, "claim", "a", who="agent-1").stdout)
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "owner"), "agent-1")
+        self.assertFalse((old / "tasks").exists())
+        self.assertIsNone(self.on_remote("main", "tasks/a.md"))
+
+
+class NoRemote(unittest.TestCase):
+    """A project without a remote: `board init` makes a local branch `board`, writes are local CAS commits."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="tfp-board-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.w = self.tmp / "w"
+        sh(self.tmp, "git", "init", "-q", "-b", "main", "w")
+        sh(self.w, "git", "config", "user.name", "human")
+        sh(self.w, "git", "config", "user.email", "human@x")
+        shutil.copy(SRC / "tasks.py", self.w / "tasks.py")
+        shutil.copy(SRC / "board.py", self.w / "board.py")
+        self.tp("new", "a", "Task A")
+        f = self.w / "tasks" / "a.md"
+        f.write_text(f.read_text().replace("- [ ] \n", "- [ ] a works\n"))
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "init")
+
+    def tp(self, *a, who="agent-1", check=True):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("TASK")}
+        e.update(TASKS_ROOT=str(self.w), TASK_OWNER=who)
+        return sh(self.w, PY, "tasks.py", *a, env=e, check=check)
+
+    def at(self, ref, path):
+        p = sh(self.w, "git", "show", f"{ref}:{path}", check=False)
+        return p.stdout if p.returncode == 0 else None
+
+    def test_local_board_branch_round_trip(self):
+        head0 = sh(self.w, "git", "rev-parse", "HEAD").stdout.strip()
+        self.assertIn("MIGRATED", self.tp("board", "init").stdout)
+        self.assertEqual(sh(self.w, "git", "rev-parse", "board~1").stdout.strip(), head0)
+        self.assertEqual(sh(self.w, "git", "rev-parse", "main~1").stdout.strip(), head0)
+        self.assertIsNone(self.at("main", "tasks/a.md"))
+        self.assertIn("board on branch board", self.tp("board", "where").stdout)
+        self.assertIn("CLAIMED a", self.tp("claim", "a").stdout)
+        self.assertEqual(field(self.at("board", "tasks/a.md"), "status"), "in_progress")
+        self.tp("verify", "a", "1", "ran it -> ok")
+        (self.w / "code.txt").write_text("code\n")
+        sh(self.w, "git", "add", "code.txt")
+        sh(self.w, "git", "commit", "-qm", "code for a")
+        self.assertIn("DONE a", self.tp("done", "a", "--skip-check").stdout)
+        self.assertEqual(field(self.at("board", "tasks/a.md"), "status"), "done")
+        self.assertIsNone(self.at("main", "tasks/a.md"))
+        self.assertEqual(sh(self.w, "git", "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "main")
+        self.assertIn("created b on branch board", self.tp("new", "b", "Task B").stdout)
+        self.assertEqual(sh(self.w, "git", "status", "--porcelain").stdout.strip(), "")
+
+
+class InitRefusals(Project):
+    def assert_nothing_moved(self, main0):
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertNotIn("board", self.remote("branch", "--list").stdout.split())
+        self.assertIsNotNone(self.on_remote("main", "tasks/a.md"))
+
+    def test_dirty_tree_is_refused(self):
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        f = self.w / "tasks" / "a.md"
+        f.write_text(f.read_text() + "edit\n")
+        p = self.tp(self.w, "board", "init", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED: uncommitted changes", p.stderr)
+        self.assert_nothing_moved(main0)
+        self.assertIn("edit", f.read_text())  # the change is kept
+
+    def test_unpushed_commits_are_refused(self):
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        (self.w / "code.txt").write_text("unfinished\n")
+        sh(self.w, "git", "add", "code.txt")
+        sh(self.w, "git", "commit", "-qm", "unfinished")
+        p = self.tp(self.w, "board", "init", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED: you have unpushed commits", p.stderr)
+        self.assert_nothing_moved(main0)
+        self.assertEqual(sh(self.w, "git", "log", "-1", "--format=%s").stdout.strip(), "unfinished")
+
+    def test_no_tasks_folder_is_refused(self):
+        sh(self.w, "git", "rm", "-rq", "tasks")
+        sh(self.w, "git", "commit", "-qm", "no board")
+        sh(self.w, "git", "push", "-q")
+        p = self.tp(self.w, "board", "init", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("nothing to move", p.stderr)
+        self.assertNotIn("board", self.remote("branch", "--list").stdout.split())
+
+    def test_existing_remote_board_branch_without_tasks_is_not_overwritten(self):
+        """A `board` branch that is something else (no tasks/): the atomic push refuses to overwrite it and
+        the local move is undone, so main keeps its tasks/."""
+        o = self.clone("o", "someone")
+        sh(o, "git", "checkout", "-q", "--orphan", "board")
+        sh(o, "git", "rm", "-rqf", ".")
+        (o / "x.txt").write_text("unrelated\n")
+        sh(o, "git", "add", "x.txt")
+        sh(o, "git", "commit", "-qm", "unrelated board")
+        sh(o, "git", "push", "-q", "origin", "board")
+        theirs = self.remote("rev-parse", "board").stdout.strip()
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        p = self.tp(self.w, "board", "init", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED: could not push the move", p.stderr)
+        self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), theirs)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertTrue((self.w / "tasks" / "a.md").exists())
+        self.assertEqual(sh(self.w, "git", "rev-parse", "HEAD").stdout.strip(), main0)
+
+
+class RunnerDetection(Project):
+    def test_agents_on_board_branch(self):
+        code = ("import sys; from pathlib import Path; sys.path.insert(0, '.'); import agents; "
+                "print(agents.on_board_branch(Path('.').resolve()))")
+        self.assertEqual(sh(self.w, PY, "-c", code, env=self.env(self.w)).stdout.strip(), "False")
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.assertEqual(sh(ag, PY, "-c", code, env=self.env(ag)).stdout.strip(), "True")
 
 
 if __name__ == "__main__":
