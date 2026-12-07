@@ -28,3 +28,4 @@ The board lives on branch `board` (D12). `tasks.py` reads and writes it without 
 - D12. Goes first: every other p1 task builds on how the board is read and written. TFP's own board stays on main (unmigrated, D27).
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
 - ASSUMPTION (2026-12-07 20:32+0100 by dell26/agent-2): Design doc branch next-level does not exist on origin; implemented from the acceptance criteria alone. Board mode is detected when refs/remotes/<remote>/board (or local branch board without a remote) has a tasks/ folder; otherwise the board stays on main.
+- ASSUMPTION (2026-12-07 20:32+0100 by dell26/agent-2): Reads on a migrated board go through a per-process temp copy of origin/board:tasks/ (DIR points there), so all existing file-based code is unchanged and concurrent tasks.py processes in one clone never share files.
