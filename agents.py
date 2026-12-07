@@ -93,7 +93,7 @@ REVIEW = """You are {name}, one of several AI agents building this project in pa
 You have spent {n} sessions (about {mins} min) on task `{id}` without finishing it. That is longer than
 a task should take, so do NOT continue implementing in this session. Instead:
 1. Commit your current work (never git push).
-2. Assess honestly: read tasks/{id}.md and `git log`, work out what is done and what is left, run the check.
+2. Assess honestly: read the task (`python tasks.py show {id}`) and `git log`, work out what is done and what is left, run the check.
 3. Choose exactly one, run it, then stop:
    - Finished (every acceptance criterion is verified, and the evidence `done` needs is committed):
      `python tasks.py done {id}`. Never hand off a task whose only remaining step is `done`. If `done`
@@ -287,8 +287,8 @@ def cmd_start(a):
         sys.exit("branch has no upstream: run `git push -u origin <branch>` first")
     if ahead.stdout.strip() != "0":
         sys.exit("unpushed commits: git push first, agents clone from origin")
-    if not (root / "tasks.py").exists() or not list((root / "tasks").glob("*.md")):
-        sys.exit("need tasks.py and tasks/*.md committed in the repo")
+    if not (root / "tasks.py").exists() or not (list((root / "tasks").glob("*.md")) or on_board_branch(root)):
+        sys.exit("need tasks.py and tasks/*.md committed in the repo (or on branch board: tasks.py board init)")
     branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=root).stdout.strip()
     cmd = a.cmd or os.environ.get("AGENT_CMD") or (YOLO_CMD if a.yolo else DEFAULT_CMD)
     base = base_dir(root)
@@ -401,6 +401,12 @@ def cmd_stop(a):
 
 
 # ---------- per-agent loop ----------
+def on_board_branch(root):
+    """True if the board lives on its own branch origin/board (tasks.py board init), not in tasks/ on main."""
+    sh("git", "fetch", "-q", "origin", cwd=root)
+    return sh("git", "rev-parse", "--verify", "-q", "refs/remotes/origin/board:tasks", cwd=root).returncode == 0
+
+
 def import_tasks(clone):
     """The tasks.py next to this agents.py (same checkout, so the same version), working on `clone` via
     TASKS_ROOT. Not the clone's own copy: a clone that is behind main has an older tasks.py, and the runner

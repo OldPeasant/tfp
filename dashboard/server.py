@@ -65,7 +65,7 @@ class Board:
         self.version = 0
 
     def ref(self):
-        return self.fixed_ref or T.upstream() or "HEAD"
+        return self.fixed_ref or T.board_name() or T.upstream() or "HEAD"
 
     def refresh(self, fetch=True):
         ref = self.ref()
@@ -97,7 +97,8 @@ def snapshot(ref):
     ts = B.tasks_at(T, ref)
     feed = B.history(T, ref, ts)
     tries = B.attempt_branches(T)
-    base = (ref.split("/", 1)[1] if ref != "HEAD" and "/" in ref else
+    base = (T.code_branch() if ref == T.board_name() else  # migrated board: code is on main
+            ref.split("/", 1)[1] if ref != "HEAD" and "/" in ref else
             git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "main")
     problems = T.problems(ts)
     out = []

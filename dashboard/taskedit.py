@@ -47,10 +47,10 @@ def main():
     if not dict(wanted).get("title", "").strip():
         sys.exit("REFUSED: the task needs a title")
     T.no_unfinished_merge()
-    path = T.DIR / f"{a.id}.md"
     for _ in range(5):
         T.sync()
         ts = T.load()
+        path = T.DIR / f"{a.id}.md"  # after load(): on a migrated board, its copy of the branch `board`
         cur = ts.get(a.id)
         if a.create and cur:
             sys.exit(f"REFUSED: a task '{a.id}' exists already: pick another id")
@@ -80,12 +80,12 @@ def main():
             return print(f"no changes to {a.id}")
         T.write(path, text)
         msg = f"{'new' if a.create else 'edit'} task: {a.id} by {T.me()}"
-        if not T.upstream():
+        if not T.upstream() and not T.board_loc():
             T.git("add", "--", str(path))
             T.git("commit", "-qm", msg, "--", str(path))
             return print(f"{'CREATED' if a.create else 'SAVED'} {a.id} (committed locally: this branch has no upstream)")
         if T.publish([str(path)], msg):
-            return print(f"{'CREATED' if a.create else 'SAVED'} {a.id}: pushed to {T.upstream()}")
+            return print(f"{'CREATED' if a.create else 'SAVED'} {a.id}: pushed to {T.board_name() or T.upstream()}")
         print("someone pushed in between: trying again on the latest main")
     sys.exit("could not push after 5 attempts (network/auth problem?)")
 
