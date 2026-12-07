@@ -24,3 +24,4 @@ One command brings everything up or down on a developer machine, so every later 
 
 - D22, D23, D28. Local only (Q23 open). Changes only `testbed/`, never the toolset (D27).
 - Design: `docs/next-level/boards/phase-0b-test-bed.md` and `docs/next-level/decisions.md` on branch `next-level`.
+- ASSUMPTION (2026-12-07 21:23+0100 by dell26/agent-3): Prometheus, Grafana and the Docker log agent run with network_mode: host (listening on 127.0.0.1) instead of scraping host.docker.internal: ports published on 127.0.0.1 are unreachable via host-gateway on Linux. environments.md section 2 updated accordingly.
