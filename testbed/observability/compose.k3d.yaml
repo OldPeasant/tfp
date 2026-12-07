@@ -1,0 +1,11 @@
+# Added by testbed/up when project (a) runs: pods in the k3d cluster reach the shared stack at
+# host.k3d.internal, which k3d resolves to the gateway of the cluster's network (tfp-testbed-obs).
+# Publishing OTLP and Loki on that gateway address keeps them off every other interface.
+services:
+  otel-collector:
+    ports:
+      - "${TESTBED_OBS_GATEWAY:?set by testbed/up}:4317:4317"
+      - "${TESTBED_OBS_GATEWAY:?set by testbed/up}:4318:4318"
+  loki:
+    ports:
+      - "${TESTBED_OBS_GATEWAY:?set by testbed/up}:3100:3100"

@@ -1,0 +1,124 @@
+# Log agent inside the k3d cluster of (a) (environments.md section 2 "(a) k3d"): reads the logs of
+# every pod in the namespaces dev, qa, prod through the Kubernetes API and pushes them to the shared
+# Loki at host.k3d.internal:3100. Applied by testbed/up.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: testbed-obs
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: log-agent
+  namespace: testbed-obs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: testbed-log-agent
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, namespaces]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: testbed-log-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: testbed-log-agent
+subjects:
+  - kind: ServiceAccount
+    name: log-agent
+    namespace: testbed-obs
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: log-agent
+  namespace: testbed-obs
+data:
+  config.alloy: |
+    discovery.kubernetes "pods" {
+      role = "pod"
+      namespaces {
+        names = ["dev", "qa", "prod"]
+      }
+    }
+
+    discovery.relabel "a" {
+      targets = discovery.kubernetes.pods.targets
+
+      rule {
+        source_labels = ["__meta_kubernetes_namespace"]
+        target_label  = "env"
+      }
+      rule {
+        target_label = "project"
+        replacement  = "a"
+      }
+      rule {
+        source_labels = ["__meta_kubernetes_pod_container_name"]
+        target_label  = "service"
+      }
+    }
+
+    loki.source.kubernetes "a" {
+      targets    = discovery.relabel.a.output
+      forward_to = [loki.process.app.receiver]
+    }
+
+    // JSON app logs: level and service from the line (SPEC.md section 6 "Logs").
+    loki.process "app" {
+      stage.json {
+        expressions = { level = "level", service = "service" }
+      }
+      stage.labels {
+        values = { level = "", service = "" }
+      }
+      forward_to = [loki.write.default.receiver]
+    }
+
+    loki.write "default" {
+      endpoint {
+        url = sys.env("LOKI_URL")
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-agent
+  namespace: testbed-obs
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: log-agent}
+  template:
+    metadata:
+      labels: {app: log-agent}
+    spec:
+      serviceAccountName: log-agent
+      containers:
+        - name: alloy
+          image: docker.io/grafana/alloy:v1.5.1
+          args:
+            - run
+            - /etc/alloy/config.alloy
+            - --storage.path=/var/lib/alloy/data
+          env:
+            - name: LOKI_URL
+              value: http://host.k3d.internal:3100/loki/api/v1/push
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alloy}
+            - {name: data, mountPath: /var/lib/alloy/data}
+      volumes:
+        - name: config
+          configMap: {name: log-agent}
+        - name: data
+          emptyDir: {}

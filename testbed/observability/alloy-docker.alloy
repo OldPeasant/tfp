@@ -1,0 +1,55 @@
+// Log agent of the shared stack: ships stdout of the (b) compose projects
+// (tfp-testbed-b-dev|qa|prod) to Loki, picked by the compose project label
+// (environments.md section 2). Loki labels: project, env, service, level (SPEC.md section 6).
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "b" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "tfp-testbed-b-(dev|qa|prod)"
+    action        = "keep"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "tfp-testbed-b-(dev|qa|prod)"
+    target_label  = "env"
+    replacement   = "$1"
+  }
+  rule {
+    target_label = "project"
+    replacement  = "b"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "b" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.b.output
+  forward_to = [loki.process.app.receiver]
+}
+
+// JSON app logs: take level and service from the line. Non-JSON lines (Postgres, the web
+// server) keep the compose service name and get no level.
+loki.process "app" {
+  stage.json {
+    expressions = { level = "level", service = "service" }
+  }
+  stage.labels {
+    values = { level = "", service = "" }
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = sys.env("LOKI_URL")
+  }
+}

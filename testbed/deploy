@@ -1,0 +1,3 @@
+#!/bin/sh
+# testbed/deploy <project> <env> <version>: see testbed/bin/README.md
+exec python3 "$(dirname "$0")/bin/testbed" deploy "$@"

@@ -1,0 +1,124 @@
+# Shared observability stack and image registry of the test bed (environments.md, section 1).
+# Started and stopped by testbed/up and testbed/down, compose project "tfp-testbed-obs".
+#
+# Two kinds of services:
+# - on the bridge network "tfp-testbed-obs" (created by testbed/up, external here): the OTel
+#   collector, Tempo, Loki and the registry. Demo apps of (b) join this network and reach
+#   http://otel-collector:4318; the k3d cluster of (a) joins it too, so its nodes pull from
+#   k3d-tfp-testbed-registry:5000.
+# - on the host network, listening on 127.0.0.1 only: Prometheus (scrapes every API at its host
+#   address, environments.md section 2), Grafana (reads Prometheus, Loki, Tempo at 127.0.0.1) and the
+#   Docker log agent. Host networking is what lets them reach ports published on 127.0.0.1.
+#
+# compose.k3d.yaml adds the ports k3d pods need (OTLP and Loki on the network gateway, which is what
+# host.k3d.internal resolves to).
+
+name: tfp-testbed-obs
+
+networks:
+  default:
+    name: tfp-testbed-obs
+    external: true
+
+volumes:
+  tempo: {}
+  loki: {}
+  prometheus: {}
+  grafana: {}
+  registry: {}
+  alloy: {}
+
+services:
+  otel-collector:
+    image: docker.io/otel/opentelemetry-collector-contrib:0.116.1
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    depends_on: [tempo]
+    security_opt: [label=disable]
+    restart: unless-stopped
+
+  tempo:
+    image: docker.io/grafana/tempo:2.6.1
+    command: ["-config.file=/etc/tempo.yaml"]
+    # The image runs as uid 10001 but has no /var/tempo; a fresh named volume would be root-owned.
+    user: "0"
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+      - tempo:/var/tempo
+    ports:
+      - "127.0.0.1:3200:3200"
+    security_opt: [label=disable]
+    restart: unless-stopped
+
+  loki:
+    image: docker.io/grafana/loki:3.3.2
+    # The image's default config: single binary, filesystem storage, tsdb v13, no auth.
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - loki:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    restart: unless-stopped
+
+  registry:
+    image: docker.io/library/registry:2.8.3
+    # The name k3d nodes pull from (environments.md, section 2 "(a) k3d").
+    container_name: k3d-tfp-testbed-registry
+    volumes:
+      - registry:/var/lib/registry
+    ports:
+      - "127.0.0.1:5001:5000"
+    restart: unless-stopped
+
+  prometheus:
+    image: docker.io/prom/prometheus:v3.1.0
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.listen-address=127.0.0.1:9090
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    security_opt: [label=disable]
+    restart: unless-stopped
+
+  grafana:
+    image: docker.io/grafana/grafana:11.4.0
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana:/var/lib/grafana
+    security_opt: [label=disable]
+    restart: unless-stopped
+
+  # Ships stdout of the (b) containers to Loki (environments.md, section 2 "(b) docker compose").
+  log-agent:
+    image: docker.io/grafana/alloy:v1.5.1
+    network_mode: host
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=127.0.0.1:12345
+    environment:
+      LOKI_URL: http://127.0.0.1:3100/loki/api/v1/push
+    volumes:
+      - ./alloy-docker.alloy:/etc/alloy/config.alloy:ro
+      - ${TESTBED_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      - alloy:/var/lib/alloy/data
+    security_opt: [label=disable]
+    restart: unless-stopped

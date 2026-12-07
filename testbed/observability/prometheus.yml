@@ -1,0 +1,28 @@
+# Scrapes every API of the test bed at its host address (environments.md, section 2
+# "Prometheus targets") and adds the target labels `project` and `env` (SPEC.md section 6).
+# Prometheus runs on the host network, so 127.0.0.1 is the host. An environment that is not up is
+# simply a target that is down (`up == 0`).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: shortlinks
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:8081"]
+        labels: {project: a, env: dev}
+      - targets: ["127.0.0.1:8082"]
+        labels: {project: a, env: qa}
+      - targets: ["127.0.0.1:8083"]
+        labels: {project: a, env: prod}
+      - targets: ["127.0.0.1:8181"]
+        labels: {project: b, env: dev}
+      - targets: ["127.0.0.1:8182"]
+        labels: {project: b, env: qa}
+      - targets: ["127.0.0.1:8183"]
+        labels: {project: b, env: prod}
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]

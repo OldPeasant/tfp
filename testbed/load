@@ -1,0 +1,3 @@
+#!/bin/sh
+# testbed/load <project> <env> [--rps N] [--duration S]: see testbed/bin/README.md
+exec python3 "$(dirname "$0")/bin/testbed" load "$@"

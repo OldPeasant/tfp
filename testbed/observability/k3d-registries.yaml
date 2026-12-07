@@ -1,0 +1,9 @@
+# containerd mirrors of the k3d nodes: both names of the shared registry (environments.md section 2
+# "(a) k3d") resolve to the registry container on the tfp-testbed-obs network.
+mirrors:
+  "localhost:5001":
+    endpoint:
+      - http://k3d-tfp-testbed-registry:5000
+  "k3d-tfp-testbed-registry:5000":
+    endpoint:
+      - http://k3d-tfp-testbed-registry:5000

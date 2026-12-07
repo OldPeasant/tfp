@@ -1,0 +1,853 @@
+#!/usr/bin/env python3
+"""Local test bed harness (tb-harness): implements testbed/environments.md.
+
+    testbed up [a] [b] [--no-deploy]     shared stack, k3d (a), compose (b), deploy latest main
+    testbed down                         remove all of it (containers, cluster, volumes, network)
+    testbed status                       what runs where (asks every environment's /version)
+    testbed deploy <project> <env> <version>
+    testbed reset-dev <project>          DEV back to the latest main build + the baseline
+    testbed load <project> <env> [--rps N] [--duration S]
+
+Python 3 standard library only. See testbed/bin/README.md.
+"""
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import os
+import random
+import re
+import shutil
+import string
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+# ---------------------------------------------------------------- layout and names (environments.md)
+
+TESTBED = Path(__file__).resolve().parent.parent
+OBS_DIR = TESTBED / "observability"
+OBS_PROJECT = "tfp-testbed-obs"
+OBS_NETWORK = "tfp-testbed-obs"
+CLUSTER = "tfp-testbed-a"
+KUBE_CONTEXT = f"k3d-{CLUSTER}"
+REGISTRY_CONTAINER = "k3d-tfp-testbed-registry"
+REGISTRY = "localhost:5001"
+REGISTRY_URL = "http://127.0.0.1:5001"
+PROJECTS = ("a", "b")
+ENVS = ("dev", "qa", "prod")
+ENV_DIGIT = {"dev": 1, "qa": 2, "prod": 3}
+DB = "shortlinks"
+FAULT_SETTINGS = ("FAULT_ERROR_RATE", "FAULT_LATENCY_MS", "FAULT_LATENCY_JITTER_MS",
+                  "FAULT_SLOW_QUERY_MS", "FAULT_ROUTES")
+REPO_DEFAULTS = {
+    "a": "https://gitlab.com/sonensei-group/tfp-testbed-k8s.git",
+    "b": "https://github.com/OldPeasant/tfp-testbed-compose.git",
+}
+IMAGES = {"a": {"shortlinks": "tfp-testbed-a/shortlinks"},
+          "b": {"api": "tfp-testbed-b/api", "web": "tfp-testbed-b/web"}}
+# Dockerfile and build context of each image, relative to the demo repo root (a/b SPEC.md).
+BUILD = {"a": {"shortlinks": ("Dockerfile", ".")},
+         "b": {"api": ("api/Dockerfile", "api"), "web": ("web/Dockerfile", "web")}}
+OBS_CHECKS = {  # name -> readiness URL
+    "grafana": "http://127.0.0.1:3000/api/health",
+    "prometheus": "http://127.0.0.1:9090/-/ready",
+    "loki": "http://127.0.0.1:3100/ready",
+    "tempo": "http://127.0.0.1:3200/ready",
+    "otel-collector": "http://127.0.0.1:4318/v1/traces",  # any HTTP answer means it listens
+    "registry": "http://127.0.0.1:5001/v2/",
+}
+VERSION_RE = re.compile(r"^[0-9a-f]{12}$")
+DEPLOY_TIMEOUT = 120
+
+
+def api_port(project: str, env: str) -> int:
+    """8<project><env>: a=0, b=1; dev=1, qa=2, prod=3 (environments.md section 2)."""
+    return 8000 + {"a": 0, "b": 1}[project] * 100 + 80 + ENV_DIGIT[env]
+
+
+def web_port(env: str) -> int:
+    return 8190 + ENV_DIGIT[env]
+
+
+def db_port(project: str, env: str) -> int:
+    return 5400 + {"a": 7, "b": 8}[project] * 10 + ENV_DIGIT[env]
+
+
+def api_url(project: str, env: str) -> str:
+    return f"http://localhost:{api_port(project, env)}"
+
+
+def compose_project(env: str) -> str:
+    return f"tfp-testbed-b-{env}"
+
+
+def cache_dir() -> Path:
+    return Path(os.environ.get("TESTBED_CACHE") or Path.home() / ".cache" / "tfp-testbed")
+
+
+# ---------------------------------------------------------------- small helpers
+
+class Fail(Exception):
+    """A failure with a message for the user; exit code 1."""
+
+
+def say(msg: str) -> None:
+    print(f"testbed: {msg}", flush=True)
+
+
+def run(cmd, *, check=True, capture=False, env=None, cwd=None, input=None, quiet=False):
+    if not quiet:
+        say("$ " + " ".join(str(c) for c in cmd))
+    try:
+        p = subprocess.run([str(c) for c in cmd], check=False, text=True, env=env, cwd=cwd,
+                           input=input, capture_output=capture)
+    except FileNotFoundError:
+        raise Fail(f"{cmd[0]} is not installed (see testbed/bin/README.md, 'What you need')")
+    if check and p.returncode != 0:
+        detail = (p.stderr or p.stdout or "").strip() if capture else ""
+        raise Fail(f"command failed ({p.returncode}): {' '.join(str(c) for c in cmd)}"
+                   + (f"\n{detail}" if detail else ""))
+    return p
+
+
+def out(cmd, **kw) -> str:
+    return run(cmd, capture=True, quiet=True, **kw).stdout.strip()
+
+
+def have(tool: str) -> bool:
+    return shutil.which(tool) is not None
+
+
+def docker() -> str:
+    return os.environ.get("TESTBED_DOCKER", "docker")
+
+
+_compose_cmd: list[str] | None = None
+
+
+def compose_cmd() -> list[str]:
+    """`docker compose` (v2), else the standalone docker-compose."""
+    global _compose_cmd
+    if _compose_cmd is None:
+        if subprocess.run([docker(), "compose", "version"], capture_output=True).returncode == 0:
+            _compose_cmd = [docker(), "compose"]
+        elif have("docker-compose"):
+            _compose_cmd = ["docker-compose"]
+        else:
+            raise Fail("docker compose is not installed")
+    return _compose_cmd
+
+
+def is_podman() -> bool:
+    try:
+        return "podman" in out([docker(), "--version"]).lower()
+    except Fail:
+        return False
+
+
+def compose_supports_wait() -> bool:
+    """`up --wait` is Docker Compose v2; podman-compose doesn't have it (we wait ourselves anyway)."""
+    p = subprocess.run(compose_cmd() + ["up", "--help"], capture_output=True, text=True)
+    return "--wait" in (p.stdout + p.stderr)
+
+
+def http_get(url: str, timeout: float = 3.0) -> tuple[int, str]:
+    """GET without following redirects; (status, body), status 0 when unreachable."""
+    m = re.match(r"^http://([^/:]+)(?::(\d+))?(/.*)?$", url)
+    if not m:
+        raise ValueError(url)
+    conn = http.client.HTTPConnection(m.group(1), int(m.group(2) or 80), timeout=timeout)
+    try:
+        conn.request("GET", m.group(3) or "/")
+        r = conn.getresponse()
+        return r.status, r.read().decode("utf-8", "replace")
+    except (OSError, http.client.HTTPException):
+        return 0, ""
+    finally:
+        conn.close()
+
+
+def http_json(url: str, timeout: float = 3.0):
+    status, body = http_get(url, timeout)
+    try:
+        return status, json.loads(body) if body else None
+    except ValueError:
+        return status, None
+
+
+# ---------------------------------------------------------------- docker resources
+
+def network_gateway(name: str) -> str | None:
+    p = subprocess.run([docker(), "network", "inspect", name], capture_output=True, text=True)
+    if p.returncode != 0:
+        return None
+    info = json.loads(p.stdout)
+    info = info[0] if isinstance(info, list) else info
+    for cfg in (info.get("IPAM") or {}).get("Config") or []:  # Docker
+        if cfg.get("Gateway"):
+            return cfg["Gateway"]
+    for sub in info.get("subnets") or []:  # Podman
+        if sub.get("gateway"):
+            return sub["gateway"]
+    return ""
+
+
+def ensure_network() -> str:
+    gw = network_gateway(OBS_NETWORK)
+    if gw is None:
+        run([docker(), "network", "create", OBS_NETWORK])
+        gw = network_gateway(OBS_NETWORK)
+    if not gw:
+        raise Fail(f"cannot find the gateway address of network {OBS_NETWORK}")
+    return gw
+
+
+def leftovers() -> list[str]:
+    """Everything of the test bed that still exists (containers, volumes, networks, cluster)."""
+    found = []
+    d = docker()
+    names = out([d, "ps", "-a", "--format", "{{.Names}}"], check=False).splitlines()
+    found += [f"container {n}" for n in names if "tfp-testbed" in n]
+    for p in [OBS_PROJECT] + [compose_project(e) for e in ENVS]:
+        ids = out([d, "ps", "-aq", "--filter", f"label=com.docker.compose.project={p}"], check=False)
+        found += [f"container {i} (compose project {p})" for i in ids.split()
+                  if not any(i in f for f in found)]
+    vols = out([d, "volume", "ls", "--format", "{{.Name}}"], check=False).splitlines()
+    found += [f"volume {v}" for v in vols if "tfp-testbed" in v]
+    nets = out([d, "network", "ls", "--format", "{{.Name}}"], check=False).splitlines()
+    found += [f"network {n}" for n in nets if "tfp-testbed" in n]
+    if have("k3d"):
+        clusters = json.loads(out(["k3d", "cluster", "list", "-o", "json"], check=False) or "[]")
+        found += [f"k3d cluster {c['name']}" for c in clusters if c.get("name") == CLUSTER]
+    return sorted(set(found))
+
+
+def remove_compose_project(name: str) -> None:
+    """Remove a compose project's containers, volumes and networks by its label (works without
+    the compose file, with Docker Compose and podman-compose)."""
+    d = docker()
+    label = f"label=com.docker.compose.project={name}"
+    ids = out([d, "ps", "-aq", "--filter", label], check=False).split()
+    if ids:
+        run([d, "rm", "-f", "-v", *ids], check=False)
+    vols = out([d, "volume", "ls", "-q", "--filter", label], check=False).split()
+    vols += [v for v in out([d, "volume", "ls", "-q"], check=False).split()
+             if v.startswith(name + "_")]
+    if vols:
+        run([d, "volume", "rm", "-f", *sorted(set(vols))], check=False)
+    nets = out([d, "network", "ls", "-q", "--filter", label], check=False).split()
+    nets += [n for n in out([d, "network", "ls", "--format", "{{.Name}}"], check=False).split()
+             if n.startswith(name + "_")]
+    if nets:
+        run([d, "network", "rm", *sorted(set(nets))], check=False)
+
+
+# ---------------------------------------------------------------- the shared stack
+
+def obs_compose(gateway: str | None, with_k3d: bool) -> list[str]:
+    cmd = compose_cmd() + ["-p", OBS_PROJECT, "-f", str(OBS_DIR / "compose.yaml")]
+    if with_k3d:
+        cmd += ["-f", str(OBS_DIR / "compose.k3d.yaml")]
+    return cmd
+
+
+def obs_env(gateway: str | None) -> dict:
+    env = dict(os.environ)
+    if gateway:
+        env["TESTBED_OBS_GATEWAY"] = gateway
+    if not env.get("TESTBED_DOCKER_SOCK"):
+        sock = default_docker_sock()
+        if sock:
+            env["TESTBED_DOCKER_SOCK"] = sock
+    return env
+
+
+def default_docker_sock() -> str | None:
+    host = os.environ.get("DOCKER_HOST", "")
+    if host.startswith("unix://"):
+        return host[len("unix://"):]
+    if is_podman():
+        run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        sock = Path(run_dir) / "podman" / "podman.sock"
+        if os.getuid() != 0 and sock.exists():
+            return str(sock)
+        return "/run/podman/podman.sock" if os.getuid() == 0 else str(sock)
+    return None
+
+
+def wait_obs(timeout: float = 180) -> None:
+    deadline = time.time() + timeout
+    pending = dict(OBS_CHECKS)
+    while pending and time.time() < deadline:
+        for name, url in list(pending.items()):
+            status, _ = http_get(url)
+            if status and (status < 500 or name == "otel-collector"):
+                if name == "otel-collector" or status == 200:
+                    pending.pop(name)
+        if pending:
+            time.sleep(2)
+    if pending:
+        raise Fail("shared stack not ready after %ds: %s" % (timeout, ", ".join(pending)))
+
+
+def obs_up(with_k3d: bool) -> str:
+    gateway = ensure_network()
+    run(obs_compose(gateway, with_k3d) + ["up", "-d"], env=obs_env(gateway))
+    say("waiting for the shared stack (Grafana, Prometheus, Loki, Tempo, collector, registry)")
+    wait_obs()
+    say("shared stack ready: Grafana http://localhost:3000, Prometheus http://localhost:9090")
+    return gateway
+
+
+# ---------------------------------------------------------------- k3d (a)
+
+def k3d_tools() -> list[str]:
+    return [t for t in ("k3d", "kubectl", "helm") if not have(t)]
+
+
+def cluster_exists() -> bool:
+    if not have("k3d"):
+        return False
+    clusters = json.loads(out(["k3d", "cluster", "list", "-o", "json"], check=False) or "[]")
+    return any(c.get("name") == CLUSTER for c in clusters)
+
+
+def kubectl(*args) -> list[str]:
+    return ["kubectl", "--context", KUBE_CONTEXT, *args]
+
+
+def cluster_up() -> None:
+    if not cluster_exists():
+        ports = []
+        for env in ENVS:
+            ports += ["-p", f"127.0.0.1:{api_port('a', env)}:{30000 + api_port('a', env) % 1000}@server:0",
+                      "-p", f"127.0.0.1:{db_port('a', env)}:{30000 + db_port('a', env) % 1000}@server:0"]
+        run(["k3d", "cluster", "create", CLUSTER, "--servers", "1", "--agents", "0",
+             "--network", OBS_NETWORK,
+             "--registry-config", str(OBS_DIR / "k3d-registries.yaml"),
+             "--k3s-arg", "--disable=traefik@server:0",
+             "--kubeconfig-update-default", "--kubeconfig-switch-context=false",
+             "--wait", "--timeout", "180s", *ports])
+    for env in ENVS:
+        p = run(kubectl("get", "namespace", env), check=False, capture=True, quiet=True)
+        if p.returncode != 0:
+            run(kubectl("create", "namespace", env))
+    run(kubectl("apply", "-f", str(OBS_DIR / "k8s" / "log-agent.yaml")))
+
+
+# ---------------------------------------------------------------- demo repos, versions, images
+
+def repo_mirror(project: str) -> Path:
+    """A bare mirror of the demo repo in the cache, fetched fresh."""
+    url = os.environ.get(f"TESTBED_REPO_{project.upper()}") or REPO_DEFAULTS[project]
+    mirror = cache_dir() / "repos" / f"{project}.git"
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if not (mirror / "HEAD").exists():
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        run(["git", "init", "--bare", "-q", mirror])
+    run(["git", "-C", mirror, "fetch", "-q", "--prune", "--force", url,
+         "+refs/heads/*:refs/remotes/origin/*"], env=env)
+    return mirror
+
+
+def latest_main(project: str) -> str:
+    mirror = repo_mirror(project)
+    p = run(["git", "-C", mirror, "rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}"],
+            check=False, capture=True, quiet=True)
+    if p.returncode != 0:
+        raise Fail(f"demo repo ({project}) has no main branch yet")
+    return p.stdout.strip()[:12]
+
+
+def resolve_commit(project: str, version: str) -> str:
+    """Full sha of a version (first 12 hex characters of a commit of the demo repo)."""
+    if not VERSION_RE.match(version):
+        raise Fail(f"'{version}' is not a version: 12 lowercase hex characters of a commit "
+                   "(environments.md section 3); branch names are not versions")
+    mirror = repo_mirror(project)
+    p = run(["git", "-C", mirror, "rev-parse", "--verify", "-q", f"{version}^{{commit}}"],
+            check=False, capture=True, quiet=True)
+    sha = p.stdout.strip()
+    if p.returncode != 0 or not sha.startswith(version):
+        raise Fail(f"version {version} is not a commit of the demo repo ({project})")
+    return sha
+
+
+def checkout(project: str, sha: str) -> Path:
+    """A clean checkout of the commit (git archive, never a working tree), cached per commit."""
+    dest = cache_dir() / "checkouts" / f"{project}-{sha[:12]}"
+    if (dest / ".complete").exists():
+        return dest
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    mirror = repo_mirror(project)
+    with tempfile.TemporaryFile() as tmp:
+        subprocess.run(["git", "-C", str(mirror), "archive", "--format=tar", sha], stdout=tmp,
+                       check=True)
+        tmp.seek(0)
+        with tarfile.open(fileobj=tmp) as tar:
+            if sys.version_info >= (3, 12):
+                tar.extractall(dest, filter="data")
+            else:
+                tar.extractall(dest)
+    (dest / ".complete").write_text(sha + "\n")
+    return dest
+
+
+def image_ref(project: str, name: str, version: str) -> str:
+    return f"{REGISTRY}/{IMAGES[project][name]}:{version}"
+
+
+def image_in_registry(project: str, name: str, version: str) -> bool:
+    req = urllib.request.Request(
+        f"{REGISTRY_URL}/v2/{IMAGES[project][name]}/manifests/{version}", method="HEAD",
+        headers={"Accept": ", ".join([
+            "application/vnd.oci.image.index.v1+json",
+            "application/vnd.oci.image.manifest.v1+json",
+            "application/vnd.docker.distribution.manifest.list.v2+json",
+            "application/vnd.docker.distribution.manifest.v2+json"])})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status == 200
+    except urllib.error.HTTPError:
+        return False
+    except OSError:
+        raise Fail(f"image registry {REGISTRY} is not reachable: run testbed/up first")
+
+
+def ensure_images(project: str, version: str, src: Path) -> None:
+    """Build and push the version's images unless the registry has them (environments.md 3)."""
+    for name in IMAGES[project]:
+        ref = image_ref(project, name, version)
+        if image_in_registry(project, name, version):
+            say(f"{ref} is in the registry")
+            continue
+        dockerfile, context = BUILD[project][name]
+        if not (src / dockerfile).exists():
+            raise Fail(f"{dockerfile} missing in version {version} of the demo repo ({project})")
+        run([docker(), "build", "-t", ref, "-f", src / dockerfile, src / context])
+        push = [docker(), "push"] + (["--tls-verify=false"] if is_podman() else []) + [ref]
+        run(push)
+
+
+# ---------------------------------------------------------------- deploy
+
+def fault_overrides() -> dict:
+    """FAULT_* from the harness's own environment override the env's file for this deploy
+    (environments.md section 6)."""
+    return {k: os.environ[k] for k in FAULT_SETTINGS if k in os.environ}
+
+
+def compose_files(src: Path, env: str) -> list[str]:
+    return ["-p", compose_project(env), "-f", str(src / "deploy" / "compose.yaml"),
+            "--env-file", str(src / "deploy" / f"{env}.env")]
+
+
+def deploy_env(version: str, sha: str, faults: dict) -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in FAULT_SETTINGS}
+    env.update(faults)
+    env.update(APP_VERSION=version, APP_COMMIT=sha)
+    return env
+
+
+def require_deploy_files(project: str, src: Path, version: str) -> None:
+    need = (["deploy/helm/shortlinks/Chart.yaml"] if project == "a"
+            else ["deploy/compose.yaml", "deploy/dev.env", "deploy/qa.env", "deploy/prod.env"])
+    missing = [f for f in need if not (src / f).exists()]
+    if missing:
+        raise Fail(f"version {version} of the demo repo ({project}) has no {', '.join(missing)} "
+                   f"(tb{project}-deploy not done yet?)")
+
+
+def deploy(project: str, env: str, version: str, faults: dict | None = None) -> None:
+    if project not in PROJECTS or env not in ENVS:
+        raise Fail(f"usage: testbed deploy <a|b> <dev|qa|prod> <version>")
+    faults = fault_overrides() if faults is None else faults
+    sha = resolve_commit(project, version)
+    src = checkout(project, sha)
+    require_deploy_files(project, src, version)
+    say(f"deploying {project} {version} to {env}"
+        + (f" with {' '.join(f'{k}={v}' for k, v in sorted(faults.items()))}" if faults else ""))
+    # 1. the image exists in the registry
+    ensure_images(project, version, src)
+    if project == "a":
+        if not cluster_exists():
+            raise Fail(f"k3d cluster {CLUSTER} is not running: run testbed/up a first")
+        # 2.-4. migrate hook, rollout, seed hook: one helm upgrade (environments.md section 5)
+        cmd = ["helm", "upgrade", "--install", "shortlinks", src / "deploy/helm/shortlinks",
+               "--kube-context", KUBE_CONTEXT, "-n", env, "--create-namespace",
+               "-f", src / f"deploy/helm/values-{env}.yaml",
+               "--set", f"image.tag={version}",
+               "--set-string", f"env.APP_VERSION={version}",
+               "--set-string", f"env.APP_COMMIT={sha}"]
+        for k, v in sorted(faults.items()):
+            cmd += ["--set-string", f"env.{k}={v}"]
+        cmd += ["--wait", "--timeout", "2m"]
+        run(cmd)
+    else:
+        if network_gateway(OBS_NETWORK) is None:
+            raise Fail("the shared stack is not running: run testbed/up b first")
+        # 2.-4. db, migrate, seed, api, web in dependency order (environments.md section 5)
+        cmd = compose_cmd() + compose_files(src, env) + ["up", "-d"]
+        if compose_supports_wait():
+            cmd.append("--wait")
+        run(cmd, env=deploy_env(version, sha, faults), cwd=src / "deploy")
+    # 5. readiness and the reported version
+    wait_serving(project, env, version)
+
+
+def wait_serving(project: str, env: str, version: str, timeout: float = DEPLOY_TIMEOUT) -> None:
+    url = api_url(project, env)
+    deadline = time.time() + timeout
+    last = "no answer"
+    while time.time() < deadline:
+        ready, _ = http_get(url + "/readyz")
+        status, info = http_json(url + "/version")
+        if ready == 200 and status == 200 and isinstance(info, dict):
+            if info.get("version") == version and info.get("env") == env:
+                say(f"OK {project}/{env} serves {version} at {url} (commit {info.get('commit')})")
+                return
+            last = f"/version reports {info.get('version')} env {info.get('env')}"
+        else:
+            last = f"/readyz {ready or 'unreachable'}, /version {status or 'unreachable'}"
+        time.sleep(2)
+    raise Fail(f"FAILED {project}/{env} does not serve {version} after {int(timeout)}s: {last}")
+
+
+# ---------------------------------------------------------------- reset-dev
+
+def reset_dev(project: str) -> None:
+    if project not in PROJECTS:
+        raise Fail("usage: testbed reset-dev <a|b>")
+    version = latest_main(project)
+    say(f"resetting {project}/dev to the latest main build {version} and the baseline")
+    deploy(project, "dev", version, faults={})
+    sha = resolve_commit(project, version)
+    if project == "a":
+        seed_reset_job(version)
+    else:
+        src = checkout(project, sha)
+        run(compose_cmd() + compose_files(src, "dev")
+            + ["run", "--rm", "--no-deps", "api", "seed", "--reset"],
+            env=deploy_env(version, sha, {}), cwd=src / "deploy")
+    check_baseline(project)
+
+
+def seed_reset_job(version: str) -> None:
+    """`seed --reset` as a Job in namespace dev, with the image and settings of the running
+    Deployment (environments.md section 7)."""
+    deps = json.loads(out(kubectl("-n", "dev", "get", "deployments", "-o", "json")))["items"]
+    target = None
+    for d in deps:
+        for c in d["spec"]["template"]["spec"]["containers"]:
+            if IMAGES["a"]["shortlinks"] in c.get("image", ""):
+                target = (d, c)
+    if not target:
+        raise Fail("no shortlinks Deployment in namespace dev")
+    dep, c = target
+    name = f"seed-reset-{int(time.time())}"
+    container = {"name": "seed-reset", "image": c["image"], "args": ["seed", "--reset"]}
+    for k in ("env", "envFrom", "imagePullPolicy"):
+        if k in c:
+            container[k] = c[k]
+    pod_spec = {"restartPolicy": "Never", "containers": [container]}
+    for k in ("imagePullSecrets", "serviceAccountName"):
+        if k in dep["spec"]["template"]["spec"]:
+            pod_spec[k] = dep["spec"]["template"]["spec"][k]
+    job = {"apiVersion": "batch/v1", "kind": "Job",
+           "metadata": {"name": name, "namespace": "dev", "labels": {"testbed/job": "seed-reset"}},
+           "spec": {"backoffLimit": 0, "ttlSecondsAfterFinished": 600,
+                    "template": {"spec": pod_spec}}}
+    run(kubectl("apply", "-f", "-"), input=json.dumps(job))
+    p = run(kubectl("-n", "dev", "wait", "--for=condition=complete", f"job/{name}",
+                    "--timeout=120s"), check=False)
+    run(kubectl("-n", "dev", "logs", f"job/{name}"), check=False)
+    if p.returncode != 0:
+        raise Fail(f"seed --reset job {name} did not complete")
+
+
+def check_baseline(project: str) -> None:
+    """The baseline check values of SPEC.md section 4, read through the API."""
+    status, stats = http_json(api_url(project, "dev") + "/api/stats")
+    if status != 200 or not isinstance(stats, dict):
+        raise Fail(f"GET /api/stats on {project}/dev answered {status}")
+    top = [(t.get("slug"), t.get("hits")) for t in stats.get("top", [])]
+    want_top = [(f"seed-{i:03d}", 10 * i) for i in range(50, 45, -1)]
+    if stats.get("links") != 50 or stats.get("hits") != 12750 or top != want_top:
+        raise Fail(f"{project}/dev does not hold the baseline after the reset: "
+                   f"links={stats.get('links')} hits={stats.get('hits')} top={top}")
+    say(f"OK {project}/dev holds the baseline (50 links, 12750 hits)")
+
+
+# ---------------------------------------------------------------- load
+
+# (weight, kind): resolve is the hot path (SPEC.md section 1).
+LOAD_MIX = [(70, "resolve"), (5, "resolve_missing"), (8, "list"), (5, "get"), (5, "link_stats"),
+            (4, "global_stats"), (3, "create")]
+
+
+def pick_request(rng: random.Random) -> tuple[str, str, dict | None]:
+    """(method, path, json body) of one synthetic request."""
+    kind = rng.choices([k for _, k in LOAD_MIX], weights=[w for w, _ in LOAD_MIX])[0]
+    seed = f"seed-{rng.randint(1, 50):03d}"
+    if kind == "resolve":
+        return "GET", f"/r/{seed}", None
+    if kind == "resolve_missing":
+        return "GET", "/r/missing-" + "".join(rng.choices(string.ascii_lowercase, k=6)), None
+    if kind == "list":
+        return "GET", f"/api/links?limit=20&offset={rng.choice([0, 0, 20, 40])}", None
+    if kind == "get":
+        return "GET", f"/api/links/{seed}", None
+    if kind == "link_stats":
+        return "GET", f"/api/links/{seed}/stats", None
+    if kind == "global_stats":
+        return "GET", "/api/stats", None
+    return "POST", "/api/links", {"url": f"https://example.com/load/{rng.randrange(10**9)}"}
+
+
+class LoadStats:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.by_status: dict[str, int] = {}
+        self.total = 0
+
+    def add(self, status: str) -> None:
+        with self.lock:
+            self.total += 1
+            self.by_status[status] = self.by_status.get(status, 0) + 1
+
+    def line(self) -> str:
+        with self.lock:
+            parts = " ".join(f"{k}:{v}" for k, v in sorted(self.by_status.items()))
+            return f"{self.total} requests ({parts})"
+
+
+def load_worker(host: str, port: int, rps: float, stop: threading.Event, stats: LoadStats,
+                seed: int) -> None:
+    rng = random.Random(seed)
+    conn = None
+    interval = 1.0 / rps
+    next_at = time.monotonic()
+    while not stop.is_set():
+        method, path, body = pick_request(rng)
+        try:
+            if conn is None:
+                conn = http.client.HTTPConnection(host, port, timeout=10)
+            headers = {"User-Agent": "testbed-load"}
+            data = None
+            if body is not None:
+                data = json.dumps(body).encode()
+                headers["Content-Type"] = "application/json"
+            conn.request(method, path, body=data, headers=headers)
+            r = conn.getresponse()
+            r.read()
+            stats.add(str(r.status))
+            if r.getheader("Connection", "").lower() == "close":
+                conn.close()
+                conn = None
+        except (OSError, http.client.HTTPException):
+            stats.add("error")
+            if conn is not None:
+                conn.close()
+            conn = None
+        next_at += interval
+        delay = next_at - time.monotonic()
+        if delay > 0:
+            stop.wait(delay)
+        else:
+            next_at = time.monotonic()  # behind: don't burst to catch up
+    if conn is not None:
+        conn.close()
+
+
+def load(project: str, env: str, rps: float, duration: float | None, workers: int,
+         report_every: float = 10.0) -> LoadStats:
+    if project not in PROJECTS or env not in ENVS:
+        raise Fail("usage: testbed load <a|b> <dev|qa|prod> [--rps N] [--duration S]")
+    if rps <= 0 or workers <= 0:
+        raise Fail("--rps and --workers must be positive")
+    port = api_port(project, env)
+    status, _ = http_get(f"http://127.0.0.1:{port}/healthz")
+    if status != 200:
+        raise Fail(f"{project}/{env} is not up at {api_url(project, env)} (/healthz: "
+                   f"{status or 'unreachable'})")
+    workers = min(workers, max(1, int(rps)))
+    say(f"load on {project}/{env} ({api_url(project, env)}): {rps:g} requests/s, "
+        + (f"{duration:g}s" if duration else "until Ctrl-C"))
+    stop = threading.Event()
+    stats = LoadStats()
+    threads = [threading.Thread(target=load_worker, daemon=True,
+                                args=("127.0.0.1", port, rps / workers, stop, stats, i))
+               for i in range(workers)]
+    for t in threads:
+        t.start()
+    start = time.monotonic()
+    try:
+        while not stop.is_set():
+            left = (start + duration - time.monotonic()) if duration else report_every
+            if left <= 0:
+                break
+            stop.wait(min(report_every, left))
+            say(stats.line())
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        for t in threads:
+            t.join(timeout=15)
+    say("done: " + stats.line())
+    return stats
+
+
+# ---------------------------------------------------------------- up / down / status
+
+def up(projects: list[str], no_deploy: bool) -> None:
+    projects = projects or list(PROJECTS)
+    bad = [p for p in projects if p not in PROJECTS]
+    if bad:
+        raise Fail(f"unknown project {', '.join(bad)}: use a and/or b")
+    if "a" in projects and k3d_tools():
+        raise Fail(f"project a needs {', '.join(k3d_tools())} (testbed/bin/README.md); "
+                   "`testbed up b` starts only the compose side")
+    compose_cmd()
+    obs_up(with_k3d="a" in projects)
+    if "a" in projects:
+        cluster_up()
+    if no_deploy:
+        say("--no-deploy: environments not deployed")
+    failed = []
+    for project in [] if no_deploy else projects:
+        try:
+            version = latest_main(project)
+        except Fail as e:
+            say(f"WARNING: {project}: {e}; its environments are not deployed")
+            failed.append(project)
+            continue
+        for env in ENVS:
+            try:
+                deploy(project, env, version)
+            except Fail as e:
+                say(f"WARNING: {project}/{env}: {e}")
+                failed.append(f"{project}/{env}")
+    status()
+    if failed:
+        raise Fail("up finished, but not deployed: " + ", ".join(failed))
+
+
+def down() -> None:
+    if have("k3d"):
+        if cluster_exists():
+            run(["k3d", "cluster", "delete", CLUSTER])
+    else:  # no k3d on this machine: remove leftover node containers and volumes by name
+        names = out([docker(), "ps", "-a", "--format", "{{.Names}}"], check=False).split()
+        nodes = [n for n in names if n.startswith(f"k3d-{CLUSTER}-")]
+        if nodes:
+            run([docker(), "rm", "-f", "-v", *nodes], check=False)
+        vols = [v for v in out([docker(), "volume", "ls", "--format", "{{.Name}}"],
+                               check=False).split() if v.startswith(f"k3d-{CLUSTER}-")]
+        if vols:
+            run([docker(), "volume", "rm", "-f", *vols], check=False)
+    for env in ENVS:
+        remove_compose_project(compose_project(env))
+    p = run(obs_compose(None, False) + ["down", "-v", "--remove-orphans"], check=False,
+            env=obs_env("127.0.0.1"))
+    if p.returncode != 0:
+        say("compose down of the shared stack failed, removing it by label")
+    remove_compose_project(OBS_PROJECT)
+    names = out([docker(), "ps", "-a", "--format", "{{.Names}}"], check=False).split()
+    if REGISTRY_CONTAINER in names:
+        run([docker(), "rm", "-f", "-v", REGISTRY_CONTAINER], check=False)
+    if network_gateway(OBS_NETWORK) is not None:
+        run([docker(), "network", "rm", OBS_NETWORK], check=False)
+    left = leftovers()
+    if left:
+        raise Fail("down left these behind:\n  " + "\n  ".join(left))
+    say("down: no test bed containers, clusters, volumes or networks left")
+
+
+def status() -> int:
+    """Print what runs; 0 if every environment that should run answers. Never changes anything."""
+    print("shared stack:")
+    for name, url in OBS_CHECKS.items():
+        st, _ = http_get(url)
+        ok = st == 200 or (name == "otel-collector" and st)
+        print(f"  {name:15} {'up' if ok else 'down':5} {url.rsplit('/', 1)[0] if name == 'otel-collector' else url}")
+    cl = "running" if cluster_exists() else ("not running" if have("k3d") else "k3d not installed")
+    print(f"k3d cluster {CLUSTER}: {cl}")
+    print(f"{'project':8}{'env':6}{'url':24}{'version':14}{'ready':7}extra")
+    for project in PROJECTS:
+        for env in ENVS:
+            url = api_url(project, env)
+            vs, info = http_json(url + "/version")
+            rs, _ = http_get(url + "/readyz")
+            version = info.get("version", "?") if vs == 200 and isinstance(info, dict) else "-"
+            ready = "yes" if rs == 200 else ("no" if rs else "-")
+            extra = ""
+            if vs == 200 and isinstance(info, dict) and (info.get("env") != env
+                                                         or info.get("project") != project):
+                extra = f"MISMATCH: reports {info.get('project')}/{info.get('env')}"
+            if project == "b" and vs:
+                ws, _ = http_get(f"http://localhost:{web_port(env)}/")
+                extra = (extra + " " if extra else "") + f"web :{web_port(env)} {ws or 'down'}"
+            print(f"{project:8}{env:6}{url:24}{version:14}{ready:7}{extra}")
+    return 0
+
+
+# ---------------------------------------------------------------- CLI
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="testbed", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("up", help="start the shared stack, k3d (a), compose (b), deploy main")
+    p.add_argument("projects", nargs="*", metavar="project", help="a and/or b (default: both)")
+    p.add_argument("--no-deploy", action="store_true", help="infrastructure only")
+    sub.add_parser("down", help="remove everything the test bed created")
+    sub.add_parser("status", help="what runs where")
+    p = sub.add_parser("deploy", help="deploy a version to an environment")
+    p.add_argument("project", choices=PROJECTS)
+    p.add_argument("env", choices=ENVS)
+    p.add_argument("version", help="12 hex characters of a demo repo commit")
+    p = sub.add_parser("reset-dev", help="DEV back to the latest main build and the baseline")
+    p.add_argument("project", choices=PROJECTS)
+    p = sub.add_parser("load", help="steady synthetic traffic")
+    p.add_argument("project", choices=PROJECTS)
+    p.add_argument("env", choices=ENVS)
+    p.add_argument("--rps", type=float, default=5.0, help="requests per second (default 5)")
+    p.add_argument("--duration", type=float, default=None, help="seconds (default: until Ctrl-C)")
+    p.add_argument("--workers", type=int, default=4, help="parallel connections (default 4)")
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "up":
+            up(list(dict.fromkeys(args.projects)), args.no_deploy)
+        elif args.cmd == "down":
+            down()
+        elif args.cmd == "status":
+            return status()
+        elif args.cmd == "deploy":
+            deploy(args.project, args.env, args.version)
+        elif args.cmd == "reset-dev":
+            reset_dev(args.project)
+        elif args.cmd == "load":
+            stats = load(args.project, args.env, args.rps, args.duration, args.workers)
+            if stats.total == 0:
+                return 1
+    except Fail as e:
+        print(f"testbed: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

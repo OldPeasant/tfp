@@ -1,0 +1,3 @@
+#!/bin/sh
+# testbed/reset-dev <project>: see testbed/bin/README.md
+exec python3 "$(dirname "$0")/bin/testbed" reset-dev "$@"
