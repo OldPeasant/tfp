@@ -8,7 +8,7 @@ Everything comes from git, so any clone on any machine shows the same picture:
   repos       refs/heads/sync-status: sync.json from `tasks.py repos sync` (when each original repo was
               last updated, and any problem)
 """
-import html, json, re, time, urllib.parse
+import html, json, math, re, time, urllib.parse
 
 OFFLINE_AFTER = 180  # s without a status push before an agent counts as offline
 EVENT = re.compile(r"^(claim|done|release|heartbeat|redo|hold|unhold|split|extend|drop|undrop|assume|confirm|reject|freeze|unfreeze): (\S+)(?: attempt (\d+))?(?: by (\S+))?"
@@ -183,6 +183,45 @@ def health(T, t, now):
     return "ok" if used < 0.4 else "warn" if used < 0.8 else "bad"
 
 
+LIMIT_NAMES = {"five_hour": "5h", "seven_day": "7d"}  # agents.py LIMIT_WINDOWS: name -> label
+
+
+def is_chore(t):
+    """Chores (`kind: chore`) are optional extras: they don't count towards the required progress."""
+    return t.get("kind") == "chore"
+
+
+def limit_rows(limits, now):
+    """The usage windows an agent published in status.json `limits` (agents.py, from its last
+    rate_limit_event) -> [(label, utilization or None, 'resets in 2 h 05 min')]. Malformed windows are left
+    out; a window whose reset has passed has unknown numbers (None) until the next event."""
+    out = []
+    for k, label in LIMIT_NAMES.items():
+        w = limits.get(k) if isinstance(limits, dict) else None
+        try:
+            u, r = float(w["utilization"]), float(w["resetsAt"])
+        except (KeyError, ValueError, TypeError, OverflowError):
+            continue
+        if not (math.isfinite(u) and math.isfinite(r)):
+            continue
+        out.append((label, None, "reset, new numbers unknown") if r <= now else
+                   (label, max(0.0, u), f"resets in {dur(r - now)}"))
+    return out
+
+
+def limits_html(limits, now):
+    """Agent card rows: per usage window a bar, the share used and the time to its reset."""
+    cells = []
+    for label, u, reset in limit_rows(limits, now):
+        pct = "-" if u is None else f"{u:.0%}"
+        lvl = "none" if u is None else "bad" if u >= 0.9 else "warn" if u >= 0.75 else "done"
+        cells.append(f'<div class="lim"><span class="lim-k">{e(label)}</span><span class="lim-bar">'
+                     f'<i class="b-{lvl}" style="width:{min(u or 0, 1) * 100:.0f}%"></i></span>'
+                     f'<span class="num">{pct}</span><span class="sub">{e(reset)}</span></div>')
+    return (f'<div class="limits" title="Claude usage windows of this agent&#39;s account">{"".join(cells)}</div>'
+            if cells else "")
+
+
 def state_of(t):
     return ("dropped" if t["status"] == "dropped" else "hold" if t.get("hold") or t.get("orphaned")
             else "stale" if t["stale"] else t["status"])
@@ -221,7 +260,9 @@ th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bot
 .assume li{list-style:none;padding:8px 14px;border-bottom:1px solid var(--line)}.assume ul{margin:0;padding:0}
 .assume li:last-child{border-bottom:0}.assume summary{cursor:pointer;padding:10px 14px}
 .human{border-color:var(--bad)}.human li{list-style:none;padding:8px 14px;border-bottom:1px solid var(--line)}
-.human ul{margin:0;padding:0}.human li:last-child{border-bottom:0}.human code{font:12px var(--mono)}.dep-done{color:var(--muted);text-decoration:line-through}
+.limits{margin-top:8px;display:grid;gap:3px}.lim{display:grid;grid-template-columns:22px 1fr 36px auto;gap:8px;align-items:center;font-size:12px}
+.lim-k{color:var(--muted)}.lim-bar{height:6px;border-radius:3px;background:var(--todo);overflow:hidden}.lim-bar i{display:block;height:100%}
+.b-warn{background:var(--warn)}.b-bad{background:var(--bad)}.human ul{margin:0;padding:0}.human li:last-child{border-bottom:0}.human code{font:12px var(--mono)}.dep-done{color:var(--muted);text-decoration:line-through}
 .cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}@media(max-width:900px){.cols{grid-template-columns:1fr}}
 .feed{list-style:none;margin:0;padding:4px 0}.feed li{padding:6px 12px;border-bottom:1px solid var(--line);font-size:13px}
 .feed li:last-child{border-bottom:0}.feed .t{color:var(--muted);font-size:12px;float:right;margin-left:8px}
@@ -273,11 +314,14 @@ def svg(ts, now, T):
 
 
 def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=None, base="main", frozen=None):
-    n = {k: sum(1 for t in ts.values() if state_of(t) == k)
+    req = [t for t in ts.values() if not is_chore(t)]  # progress counts required work only
+    n = {k: sum(1 for t in req if state_of(t) == k)
          for k in ("todo", "in_progress", "stale", "done", "hold", "dropped")}
-    live_n = len(ts) - n["dropped"]  # dropped tasks are not part of the plan any more
+    live_n = len(req) - n["dropped"]  # dropped tasks are not part of the plan any more
     total = max(live_n, 1)
-    ready = sum(1 for t in ts.values() if t["ready"] and t["status"] == "todo")
+    ready = sum(1 for t in req if t["ready"] and t["status"] == "todo")
+    chores = [t for t in ts.values() if is_chore(t) and t["status"] != "dropped"]
+    chores_done = sum(1 for t in chores if t["status"] == "done")
     cp = critical_path(ts)
     bar = "".join(f'<i class="b-{c}" style="width:{100 * n[k] / total:.2f}%"></i>'
                   for k, c in (("done", "done"), ("in_progress", "prog"), ("stale", "stale"), ("hold", "stale")))
@@ -322,11 +366,12 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
         label = {"nostatus": "no live status", "limited": "usage limit"}.get(state, state)
         cards.append(f'<div class="panel agent"><div class="top"><div class="who">{e(name or owner)}{f" <span>@ {e(host)}</span>" if host else ""}</div>'
                      f'<span class="pill p-{state}">{e(label)}</span></div><div class="task">{task}</div>{doing_html}'
+                     f'{limits_html(a.get("limits"), now) if a["live"] else ""}'
                      f'<div class="meta">{" · ".join(m for m in meta if m)}</div></div>')
 
-    # task table: what needs attention first
+    # task tables: what needs attention first; chores (optional) apart from required tasks
     rank = {"hold": -1, "stale": 0, "in_progress": 1, "todo": 2, "done": 3, "dropped": 4}
-    trs = []
+    trs, chore_trs = [], []
     for t in sorted(ts.values(), key=lambda t: (rank[state_of(t)], not t["ready"], -t["dependents"], t["id"])):
         st = state_of(t)
         if t["status"] == "done" and t.get("claimed_at") and t.get("done_at"):
@@ -348,7 +393,7 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
                  f'{t["takeovers"]} takeover{"s" * (t["takeovers"] > 1)}' if t.get("takeovers") else "",
                  f'{t["releases"]} release{"s" * (t["releases"] > 1)}' if t.get("releases") else ""]
         label = ("needs human" if st == "hold" else st.replace("_", " ")) + (" · ready" if t["ready"] and t["status"] == "todo" else "")
-        trs.append(f'<tr><td><b>{e(t["id"])}</b><div class="sub">{e(t["title"])}</div></td>'
+        (chore_trs if is_chore(t) else trs).append(f'<tr><td><b>{e(t["id"])}</b><div class="sub">{e(t["title"])}</div></td>'
                    f'<td><span class="st s-{st}">{e(label)}</span></td><td>{e(t["owner"]) if t["status"] != "todo" else ""}</td>'
                    f'<td class="num">{t["dependents"] or ""}</td><td>{deps}</td><td class="num">{time_}</td>'
                    f'<td class="sub">{", ".join(x for x in extra if x)}</td></tr>')
@@ -395,7 +440,8 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
 <div class="bar">{bar}</div>
 <div class="stats"><span><b>{n["done"]}/{live_n}</b> done</span><span><b>{n["in_progress"]}</b> in progress</span>
 {f'<span style="color:var(--bad)"><b>{n["stale"]}</b> stale</span>' if n["stale"] else ""}{f'<span style="color:var(--bad)"><b>{n["hold"]}</b> need a human</span>' if n["hold"] else ""}<span><b>{n["todo"]}</b> todo ({ready} ready)</span>
-{f'<span class="sub">{n["dropped"]} dropped</span>' if n["dropped"] else ""}<span>longest remaining chain: <b>{cp}</b> task{"s" * (cp != 1)}</span></div>
+{f'<span class="sub">{n["dropped"]} dropped</span>' if n["dropped"] else ""}<span>longest remaining chain: <b>{cp}</b> task{"s" * (cp != 1)}</span>
+{f'<span class="sub" title="Optional extras, not counted above">chores: {chores_done}/{len(chores)} done</span>' if chores else ""}</div>
 {freeze}{human}{assume}
 <h2>Agents</h2><div class="agents">{"".join(cards) or '<div class="panel empty">No agents have reported yet.</div>'}</div>
 {repos_panel(sync, now)}
@@ -403,7 +449,9 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
 <div class="sub" style="margin-top:6px">Arrows point from a task to what it unblocks. Thicker border = unblocks more; red border = ready and blocking 3+.
 Left stripe on active tasks = heartbeat: green fresh, amber aging, red stale.</div>
 <div class="cols"><div><h2>Tasks</h2><div class="panel" style="overflow-x:auto"><table>
-<tr><th>Task</th><th>Status</th><th>Owner</th><th>Unblocks</th><th>Depends on</th><th>Time</th><th></th></tr>{"".join(trs)}</table></div></div>
+<tr><th>Task</th><th>Status</th><th>Owner</th><th>Unblocks</th><th>Depends on</th><th>Time</th><th></th></tr>{"".join(trs)}</table></div>
+{f'<h2>Chores <span class="sub">optional extras, taken only when no required task is ready; not counted in the progress</span></h2><div class="panel chores" style="overflow-x:auto"><table>'
+ f'<tr><th>Chore</th><th>Status</th><th>Owner</th><th>Unblocks</th><th>Depends on</th><th>Time</th><th></th></tr>{"".join(chore_trs)}</table></div>' if chore_trs else ""}</div>
 <div><h2>Activity</h2><div class="panel"><ul class="feed">{"".join(items) or '<li class="empty">Nothing yet.</li>'}</ul></div></div></div>
 </main>{reload_js}</body></html>"""
 
