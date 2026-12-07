@@ -7,7 +7,7 @@ touches: [testbed/SPEC.md,testbed/environments.md,testbed/project]
 quality: exempt
 quality_reason: documentation and project setup files only
 prio: 2
-lease_until: 2026-12-07T19:54:32Z
+lease_until: 2026-12-07T19:59:36Z
 ---
 ## Goal
 
