@@ -362,7 +362,8 @@ def build(action, p, jobs):
         create = bool(p.get("create"))
         return job(f"{'Create' if create else 'Save'} task {tid}",
                    [py, str(HERE / "taskedit.py"), tid, *(["--create"] if create else [])], stdin=text,
-                   display=f"edit tasks/{tid}.md, commit and push it")
+                   display=(f"edit {tid} on branch {T.board_name()} and push it" if T.board_loc() else
+                            f"edit tasks/{tid}.md, commit and push it"))
     if action == "repos":
         what = p.get("what")
         if what in ("list", "sync"):

@@ -4,7 +4,7 @@
 commit pushed to `board` without force (compare-and-swap, LOST RACE), `done` still pushes the code to main,
 and a project that never migrated keeps its board on main. Runs tasks.py against a local bare remote in a
 temp dir. Run: python3 tests/test_board_branch.py"""
-import json, os, re, shutil, subprocess, sys, tempfile, unittest
+import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -182,6 +182,23 @@ class Migration(Project):
         self.assertIn("SAVED b: pushed to origin/board", p.stdout)
         self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "title"), "Task B edited")
         self.assertIsNone(self.on_remote("main", "tasks/b.md"))
+
+    def test_new_whose_push_keeps_failing_is_a_push_failure_not_a_lost_race(self):
+        """A push that fails for another reason than a race (here: the push URL is unreachable, fetches
+        still work) is retried with a pause and then reported as PUSH FAILED, not as a lost race."""
+        self.migrate()
+        board0 = self.remote("rev-parse", "board").stdout.strip()
+        sh(self.w, "git", "config", "remote.origin.pushurl", str(self.tmp / "missing.git"))
+        t0 = time.time()
+        p = self.tp(self.w, "new", "c", "Task C", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("PUSH FAILED", p.stderr, p.stdout + p.stderr)
+        self.assertNotIn("lost the push race", p.stderr)
+        self.assertGreaterEqual(time.time() - t0, 4 * 2)  # RETRY_PAUSE between the 5 tries
+        self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board0)
+        sh(self.w, "git", "config", "--unset", "remote.origin.pushurl")
+        self.assertIn("created c", self.tp(self.w, "new", "c", "Task C").stdout)
+        self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "title"), "Task C")
 
     def test_board_writes_leave_the_agents_branch_index_and_working_tree_alone(self):
         """Writes are plumbing commits on `board` (no checkout, a private index): the agent's staged and
@@ -450,6 +467,37 @@ exit 0
         self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
         self.assertIsNone(self.on_remote("main", "tasks/a.md"))
 
+    def test_done_with_a_tasks_folder_on_the_branch_is_refused_and_keeps_the_board_migrated(self):
+        """A tasks/ folder back on the agent's branch (an old `new` commit replayed by a rebase, a task file
+        made by hand) would un-migrate the project once it reached main: done refuses before the check and
+        pushes nothing; with the folder removed, done works."""
+        ag = self.claimed_with_code()
+        (ag / "tasks").mkdir()
+        (ag / "tasks" / "x.md").write_text("---\nid: x\nstatus: todo\n---\n# x\n")
+        sh(ag, "git", "add", "tasks/x.md")
+        sh(ag, "git", "commit", "-qm", "new task: x (old style)")
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        board0 = self.remote("rev-parse", "board").stdout.strip()
+        env, runs = self.check_env(ag, "true")
+        p = sh(ag, PY, "tasks.py", "done", "a", env=env, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED", p.stderr)
+        self.assertIn("tasks/ folder", p.stderr)
+        self.assertIn("git rm -r -q tasks", p.stderr)
+        self.assertIn("origin/board", p.stderr)
+        self.assertFalse(runs.exists())  # refused before running the check
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board0)
+        self.assertIsNone(self.on_remote("main", "tasks/x.md"))
+        self.assertIn("board on branch origin/board", self.tp(self.w, "board", "where").stdout)
+        sh(ag, "git", "rm", "-r", "-q", "tasks")
+        sh(ag, "git", "commit", "-qm", "tasks/ belongs on the board")
+        p = sh(ag, PY, "tasks.py", "done", "a", env=env, check=False)
+        self.assertIn("DONE a", p.stdout, p.stdout + p.stderr)
+        self.assertIsNone(self.on_remote("main", "tasks/x.md"))
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
+        self.assertIn("board on branch origin/board", self.tp(self.w, "board", "where").stdout)
+
     def test_done_by_someone_else_is_refused_and_pushes_no_code(self):
         ag = self.claimed_with_code()
         main0 = self.remote("rev-parse", "main").stdout.strip()
@@ -632,6 +680,16 @@ class GiveBackOnBoard(Project):
         self.assertIn("UNDROPPED b", self.tp(self.w, "undrop", "b").stdout)
         self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "status"), "todo")
         self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)  # none of it touched main
+
+    def test_drop_hint_points_at_the_board_not_at_a_tasks_folder(self):
+        """Dropping a task others depend on asks a human to edit their deps: on a migrated board, not by
+        committing tasks/ to main (that would un-migrate the project)."""
+        self.migrate()
+        out = self.tp(self.w, "drop", "a", "--note", "not wanted").stdout
+        self.assertIn("now wait for a human: b", out)
+        self.assertIn("origin/board", out)
+        self.assertIn("taskedit.py", out)
+        self.assertNotIn("commit and push", out)
 
     def test_graph_and_status_read_the_board_branch(self):
         self.migrate()

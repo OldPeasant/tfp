@@ -182,3 +182,83 @@ Remaining unresolved findings:
 ## Final status
 
 All validated findings fixed and validation passed.
+
+# Round 2
+
+Date: 2026-12-07
+
+Task: p1-board-branch: Board on its own branch
+
+Scope: the two findings of the second review (reviews/p1-board-branch/review.md at 2d2b81d): CR-1 (P2) and CR-2 (P3). Changes are limited to tasks.py, dashboard/server.py and tests/test_board_branch.py.
+
+## Fixed findings
+
+### CR-1: a `tasks/` folder committed to main silently un-migrates the project
+
+Files changed:
+- `tasks.py`
+- `dashboard/server.py`
+- `tests/test_board_branch.py`
+
+Problem:
+`board_loc()` counts a project as migrated only while main has no `tasks/`. On a migrated board, `done` pushed `HEAD` to main without checking for `tasks/`. One stray task file could reach main this way, for example an old `new` commit replayed by `git pull --rebase`. That moved the board back to main for every clone, the runner and the dashboard, with no error. The `drop` hint also still said to "commit and push" task files.
+
+Fix:
+- New `stray_tasks()` in tasks.py. On a migrated board where `HEAD:tasks` exists, it returns a REFUSED message. The message says the board is on branch `<remote>/board`, that pushing would move it back to main, and to remove the folder (`git rm -r -q tasks`, commit). It also says how to add, read and edit tasks on the board.
+- `cmd_done` checks `stray_tasks()` right after the first sync, before the criteria check and the project check, so no check run is wasted. `--force` does not bypass it.
+- `publish_board(with_code=True)` also refuses before it builds a code push. This is the only place where tasks.py pushes code to main. The other pushes go to `wip/*` or `board`.
+- On a migrated board, the `drop` hint for orphaned tasks now points at the board editing path (`tasks.py show` > edit > `dashboard/taskedit.py`, or the dashboard's editor) instead of "commit and push". The new `BOARD_EDIT` constant holds that text.
+- On a migrated board, the dashboard's display text for "save task" now names the board branch instead of "edit tasks/<id>.md, commit and push it". It is display text only.
+- Detection is not sticky, as the parent instructed. Without a remote, `board_loc()` already uses `HEAD` as the code side, so a local `tasks/` there behaves as unmigrated locally. No push to main happens in that mode.
+- Tests:
+    - `DoneOnBoard.test_done_with_a_tasks_folder_on_the_branch_is_refused_and_keeps_the_board_migrated`: done is refused, the check does not run, main and board are unchanged and the board stays migrated. After `git rm -r tasks`, done lands.
+    - `GiveBackOnBoard.test_drop_hint_points_at_the_board_not_at_a_tasks_folder`.
+
+Validation:
+- `sh .taskcheck`: Pass (runs tests/test_board_branch.py with the new tests)
+
+### CR-2: `new` on a migrated board reports every non-refused push failure as a lost race and retries without a pause
+
+Files changed:
+- `tasks.py`
+- `tests/test_board_branch.py`
+
+Problem:
+The board branch of `cmd_new` ended in PUSH FAILED only for a refusal. Any other failure, such as an unreachable remote or an HTTP 500, was retried 5 times right away and then reported as `BUSY ... lost the push race`. agents.py treats that as contention.
+
+Fix:
+This now follows `update()`. After a failed push that was not a lost race, `cmd_new` sleeps `RETRY_PAUSE` before the next try. After 5 failures it calls `push_failed` ("the push keeps failing ... Nothing changed on the board") unless the last failure was a lost race (`lost_race()`, which includes `push_moved`). The BUSY/RACE_HINT message is now kept for real races.
+
+New test `Migration.test_new_whose_push_keeps_failing_is_a_push_failure_not_a_lost_race`:
+- It sets an unreachable `remote.origin.pushurl`, so fetches still work.
+- It asserts PUSH FAILED, no RACE_HINT, at least 4 x RETRY_PAUSE elapsed, and the board unchanged.
+- It then removes the pushurl and checks that `new` lands.
+
+Validation:
+- `sh .taskcheck`: Pass
+
+## Not fixed
+
+None.
+
+## Validation summary
+
+Focused tests:
+- This sandbox allows only `sh .taskcheck` (direct python3 is denied). It runs tests/test_board_branch.py first, including the 3 new tests. Pass.
+
+Full test suite:
+- `sh .taskcheck`, run 1: tests/test_board_branch.py passed. tests/test_overbudget.py failed once, and the re-run inside .taskcheck (used to print its output) passed with 9 tests OK. That test drives agents.py with timed wait loops and does not touch the changed code paths (done's stray check, new's retry, the drop hint), so the failure looks like timing flakiness.
+- `sh .taskcheck`, run 2: Pass (all suites).
+
+Lint/type-check/build:
+- Not applicable (stdlib Python, no linter configured)
+
+`.taskcheck`:
+- Pass (second run; see above for the flaky first run)
+
+Remaining unresolved findings:
+0
+
+## Final status
+
+All validated findings fixed and validation passed.

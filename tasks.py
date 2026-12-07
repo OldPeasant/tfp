@@ -798,6 +798,22 @@ def board_name():
     return loc[0].split("/", 2)[2] if loc else None
 
 
+BOARD_EDIT = ("python tasks.py show <id> > t.md, edit t.md, python dashboard/taskedit.py <id> < t.md "
+              "(or the dashboard's editor)")  # how a human edits a task on a migrated board
+
+
+def stray_tasks():
+    """On a migrated board, the refusal for code (HEAD) that has a tasks/ folder again (an old `new` commit
+    replayed by a rebase, a hand-made task file), else None. Pushed to main, it would silently move the board
+    back there for everyone: board_loc() counts a project as migrated only while main has no tasks/."""
+    if not board_loc() or git("rev-parse", "--verify", "-q", "HEAD:tasks", check=False).returncode:
+        return None
+    return (f"REFUSED: your branch has a tasks/ folder, but the board is on branch {board_name()}: pushing it "
+            f"to {code_branch()} would move the board back to {code_branch()} for every agent. Remove it from "
+            "your branch (`git rm -r -q tasks`, commit) and run the command again. Tasks live on the board: add "
+            f"one with python tasks.py new, read one with python tasks.py show <id>, edit one with: {BOARD_EDIT}.")
+
+
 def code_branch():
     """The branch code goes to (main): the upstream's branch name, else the checked-out branch."""
     u = upstream()
@@ -859,6 +875,8 @@ def publish_board(paths, msg, with_code=False):
     if with_code and r and upstream():
         head = git("rev-parse", "HEAD").stdout.strip()
         if head != git("rev-parse", "@{u}").stdout.strip():
+            if stray_tasks():  # never push a tasks/ folder to main: it would un-migrate the board
+                sys.exit(stray_tasks())
             code = (upstream(), head)
             specs.append(f"{head}:refs/heads/{code[0].split('/', 1)[1]}")
             bases.append(upstream_base())
@@ -942,7 +960,12 @@ def cmd_new(a):
                 return print(f"created {a.id} on branch {board_name()}")
             if refused():
                 push_failed(a.id, "Could not add the task to the board: the remote refuses the push.")
+            if not lost_race():  # e.g. a network error or GH006: give the remote a moment (as update())
+                time.sleep(RETRY_PAUSE)
             git("fetch", "-q", check=False)
+        if not lost_race():  # failed 5 times, not because other agents pushed in between
+            push_failed(a.id, f"Could not add {a.id} to the board: the push keeps failing (network, the remote?). "
+                        "Nothing changed on the board.")
         sys.exit(f"BUSY: could not add {a.id} to the board: {RACE_HINT} 5 times; try again.")
     DIR.mkdir(exist_ok=True)
     p = DIR / f"{a.id}.md"
@@ -1246,7 +1269,7 @@ def cmd_done(a):
     if dirty():
         sys.exit("REFUSED: uncommitted changes. Commit your work first (it is pushed with `done`).")
     sync()
-    err = None if a.force else open_criteria(a.id)
+    err = stray_tasks() or (None if a.force else open_criteria(a.id))  # before the check: it can't pass
     if err:
         sys.exit(err)
     cmd = None if a.skip_check else check_cmd()
@@ -1562,8 +1585,10 @@ def cmd_drop(a):
     print(f"DROPPED {a.id}")
     orphans = [t["id"] for t in analyze(load()).values() if a.id in t["orphaned"]]
     if orphans:
+        how = (f"Edit their deps (or drop them too) on branch {board_name()}, not in a tasks/ folder on "
+               f"{code_branch()}: {BOARD_EDIT}" if board_loc() else "Edit their deps (or drop them too), commit and push")
         print(f"These tasks depend on {a.id} and now wait for a human: {', '.join(orphans)}\n"
-              f"Edit their deps (or drop them too), commit and push, then check: python tasks.py check")
+              f"{how}, then check: python tasks.py check")
 
 
 def cmd_undrop(a):
