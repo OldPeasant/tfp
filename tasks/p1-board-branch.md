@@ -1,0 +1,28 @@
+---
+title: Board on its own branch
+status: todo
+owner:
+deps: []
+touches: [tasks.py,agents.py,board.py,dashboard,tests/test_board_branch.py]
+prio: 2
+---
+## Goal
+
+The board lives on branch `board` (D12). `tasks.py` reads and writes it without checking it out, so main holds code only.
+
+## Acceptance criteria
+- [ ] All board reads (`list`, `next`, `status`, `graph`, ...) read `tasks/` from `origin/board`.
+      All writes (`claim`, `verify`, `assume`, `done`, ...) commit to `board` with git plumbing
+      (no checkout) and push without force, keeping today's compare-and-swap and LOST RACE behaviour.
+- [ ] `done` still merges and pushes the code to main as today. Only the status change goes to
+      `board`.
+- [ ] `tasks.py board init` moves an existing project's `tasks/` from main to a new `board` branch
+      in one commit on each side. The runner, `board.py` and the dashboard read from `board`.
+- [ ] Projects that haven't migrated keep working unchanged (board on main), detected
+      automatically.
+- [ ] Tests: concurrent claims on `board` (one wins), a migration round-trip, an unmigrated project.
+
+## Notes
+
+- D12. Goes first: every other p1 task builds on how the board is read and written. TFP's own board stays on main (unmigrated, D27).
+- Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.

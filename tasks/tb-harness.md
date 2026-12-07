@@ -1,0 +1,25 @@
+---
+title: Local test bed harness (up/down/deploy/reset/load)
+status: todo
+owner:
+deps: [tb-spec]
+touches: [testbed/bin,testbed/observability]
+prio: 2
+---
+## Goal
+
+One command brings everything up or down on a developer machine, so every later phase can be verified the same way.
+
+## Acceptance criteria
+- [ ] `testbed/up`, `down`, `status`: start or stop k3d (a) and compose (b), each with DEV/QA/PROD
+      and a shared observability stack (OTel collector, Prometheus, Loki, Grafana).
+- [ ] `testbed/deploy <project> <env> <version>` and `testbed/reset-dev <project>` (back to the
+      latest main build plus the synthetic baseline).
+- [ ] `testbed/load <project> <env>`: steady synthetic traffic, so metrics aren't empty.
+- [ ] `down` leaves no containers, clusters or volumes behind. The documentation says what is
+      needed (Docker, k3d, Helm) and how much RAM.
+
+## Notes
+
+- D22, D23, D28. Local only (Q23 open). Changes only `testbed/`, never the toolset (D27).
+- Design: `docs/next-level/boards/phase-0b-test-bed.md` and `docs/next-level/decisions.md` on branch `next-level`.

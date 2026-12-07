@@ -1,0 +1,26 @@
+---
+title: Triage agent
+status: todo
+owner:
+deps: [p1-inbox]
+touches: [agents.py,templates/claude-agents/triage.md,tests/test_triage.py]
+prio: 2
+---
+## Goal
+
+An agent that reads the inbox and writes proposals. It never accepts anything itself.
+
+## Acceptance criteria
+- [ ] `agents.py` can start a triage runner (one role, one prompt) that processes inbox items without
+      a proposal, using the board, SPEC and recent history, and records a proposal per item.
+- [ ] Items marked urgent (e.g. critical advisories) are triaged first.
+- [ ] `accept`, `merge` and `close` refuse to run inside an agent session (`agents.py` marks its
+      sessions with an environment variable). This is a guard against mistakes, not security:
+      real enforcement comes with the sandbox (phase 2) and roles (phase 3).
+- [ ] Evidence: a run over a seeded inbox of at least 5 items (a duplicate, a no-action item, a
+      real bug) gives sensible proposals, recorded.
+
+## Notes
+
+- D13.
+- Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.

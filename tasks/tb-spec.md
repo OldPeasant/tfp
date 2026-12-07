@@ -1,0 +1,27 @@
+---
+title: Test bed specification
+status: todo
+owner:
+deps: []
+touches: [testbed/SPEC.md,testbed/environments.md,testbed/project]
+quality: exempt
+quality_reason: documentation and project setup files only
+prio: 2
+---
+## Goal
+
+One shared spec both demo projects implement, so they behave the same and differ only where intended.
+
+## Acceptance criteria
+- [ ] `testbed/SPEC.md`: API (create, resolve, list, stats), data model, the synthetic baseline
+      dataset (D23: DEV is reset to it), fault injection switches and their effect, the signals every
+      project must emit (OTel traces, Prometheus metrics with fixed names, JSON logs to Loki).
+- [ ] `testbed/environments.md`: DEV/QA/PROD per project, how to reach each locally (ports or
+      hostnames), what "deploy version X to env E" means for k3d and for compose.
+- [ ] The project setup files each demo repo starts from: SPEC.md, AGENTS.md, `.taskcheck`, and a
+      first board draft for `tba-*` / `tbb-*`.
+
+## Notes
+
+- D10, D21, D22, D23, D28. Lives in TFP under `testbed/` (D27).
+- Design: `docs/next-level/boards/phase-0b-test-bed.md` and `docs/next-level/decisions.md` on branch `next-level`.

@@ -1,0 +1,28 @@
+---
+title: Security findings into the inbox (Trivy)
+status: todo
+owner:
+deps: [p1-inbox]
+touches: [scan.py,templates/ci,tests/test_scan.py]
+prio: 2
+---
+## Goal
+
+D26, phase 1 part: dependency scanner results become inbox items automatically.
+
+## Acceptance criteria
+- [ ] `python scan.py import <report>` reads scanner output (Trivy JSON first, behind an adapter) and
+      proposes one inbox item per advisory and package, with signature `<advisory>:<package>`, a
+      suggested kind (`bug` for high/critical, otherwise `chore`) and an urgent mark for critical.
+- [ ] At most N new items per run (project setting, default 10). The rest are reported in the
+      summary, not dropped silently.
+- [ ] Re-running on the same report creates nothing new (dedup through `p1-inbox`).
+- [ ] CI snippets for GitHub Actions and GitLab CI that run the scan and the import (thin: they call
+      the command only).
+- [ ] Verified on both test bed projects (`tba-ci`, `tbb-ci`) with a deliberately outdated
+      dependency.
+
+## Notes
+
+- D26, D29 (Trivy first, behind an adapter). TFP has no `tfp` CLI yet: implement as a separate `scan.py` that calls `tasks.py propose`, so it doesn't touch tasks.py.
+- Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.

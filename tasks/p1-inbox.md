@@ -1,0 +1,28 @@
+---
+title: Inbox status and human confirmation
+status: todo
+owner:
+deps: [p1-kinds]
+touches: [tasks.py,board.py,dashboard,tests/test_inbox.py]
+prio: 2
+---
+## Goal
+
+New items from outside the plan wait in `inbox` until a human confirms them (D13).
+
+## Acceptance criteria
+- [ ] `tasks.py propose <id> "<title>" [--kind] [--source <text>] [--signature <s>]` creates an
+      `inbox` item. Inbox items are never offered by `next` or `claim`.
+- [ ] A proposed signature that matches an open or recently closed item does not create a new item.
+      It adds an occurrence to the existing one (dedup, D26 / 05-operations-loop "Finding floods").
+- [ ] A triage proposal is stored on the item: accept (kind, prio, deps), merge into `<id>`, or
+      close with a reason.
+- [ ] Humans run `tasks.py inbox` (list with proposals), `accept <id>` (optionally overriding the
+      proposal), `merge <id> <into>` and `close <id> --reason`. Closed items keep their reason, and
+      dedup honours it.
+- [ ] Dashboard and `BOARD.md` show the inbox separately, with its size.
+
+## Notes
+
+- D13, D26. Roles (D16) aren't enforced yet: 'human' = whoever runs the command (Q15 open).
+- Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
