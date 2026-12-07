@@ -14,9 +14,10 @@ lease_until: 2026-12-07T19:54:32Z
 One shared spec both demo projects implement, so they behave the same and differ only where intended.
 
 ## Acceptance criteria
-- [ ] `testbed/SPEC.md`: API (create, resolve, list, stats), data model, the synthetic baseline
+- [x] `testbed/SPEC.md`: API (create, resolve, list, stats), data model, the synthetic baseline
       dataset (D23: DEV is reset to it), fault injection switches and their effect, the signals every
       project must emit (OTel traces, Prometheus metrics with fixed names, JSON logs to Loki).
+  - verified (2026-12-07 20:37+0100 by dell26/agent-3): Reviewed testbed/SPEC.md: sections 2 API (create POST /api/links, resolve GET /r/{slug}, list, per-link + global stats, error codes), 3 data model (links/hits DDL), 4 baseline (50 links/12750 hits, formula + check values, seed --if-empty/--reset, DEV-only reset per D23), 5 fault switches (FAULT_ERROR_RATE/LATENCY_MS/JITTER/SLOW_QUERY_MS/ROUTES + effects), 6 signals (OTel resource/spans, fixed Prometheus metric names/labels/buckets, JSON log fields + Loki labels); grep '^## ' -> all 7 sections present
 - [ ] `testbed/environments.md`: DEV/QA/PROD per project, how to reach each locally (ports or
       hostnames), what "deploy version X to env E" means for k3d and for compose.
 - [ ] The project setup files each demo repo starts from: SPEC.md, AGENTS.md, `.taskcheck`, and a
