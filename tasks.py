@@ -1310,7 +1310,8 @@ def cmd_split(a):
             deps = ", ".join(t["deps"] + s["deps"])
             goal, _, crit = s["body"].partition("- [")  # checklist lines become the acceptance criteria
             crit = f"\n## Acceptance criteria\n- [{crit.rstrip()}\n" if crit else ""
-            write(p, f"---\ntitle: {s['title']}\nstatus: todo\nowner:\ndeps: [{deps}]\nprio: {t['prio']}\n"
+            kind = "kind: chore\n" if is_chore(t) else ""  # a split chore stays optional work
+            write(p, f"---\ntitle: {s['title']}\nstatus: todo\nowner:\ndeps: [{deps}]\n{kind}prio: {t['prio']}\n"
                      f"parent: {a.id}\n---\n## Goal\nPart of `{a.id}` ({t['title']}), which was split.\n"
                      f"{goal.strip()}\n{crit}\n## Notes\n- Work done on `{a.id}` before the split is on "
                      f"`origin/{wip_branch(a.id)}` (if it exists): merge it first if your part builds on it.\n")

@@ -63,14 +63,19 @@ class Chores(unittest.TestCase):
                 if not l.startswith("no ready")]
 
     def finish(self, tid):
-        self.tp("claim", tid, "--force", who="human")
+        # claim refuses a task someone else holds (LOST RACE, even with --force); done --force doesn't need it
+        if "\nstatus: todo\n" in (self.w / "tasks" / f"{tid}.md").read_text():
+            self.tp("claim", tid, "--force", who="human")
         self.tp("done", tid, "--force", "--skip-check", who="human")
 
-    def agent_status(self, name, state="working", age=0):
-        """Publish a live status branch for agent `name`, like agents.py does."""
-        data = json.dumps(dict(owner=f"x/{name}", state=state, updated=int(time.time() - age)))
+    def agent_status(self, name, state="working", age=0, raw=None):
+        """Publish a live status branch for agent `name`, like agents.py does (raw: status.json as given;
+        raw="" publishes a branch without status.json)."""
+        data = raw if raw is not None else json.dumps(dict(owner=f"x/{name}", state=state,
+                                                           updated=int(time.time() - age)))
         blob = sh(self.w, "git", "hash-object", "-w", "--stdin", input=data).stdout.strip()
-        tree = sh(self.w, "git", "mktree", input=f"100644 blob {blob}\tstatus.json\n").stdout.strip()
+        entry = f"100644 blob {blob}\tstatus.json\n" if raw != "" else ""
+        tree = sh(self.w, "git", "mktree", input=entry).stdout.strip()
         commit = sh(self.w, "git", "commit-tree", tree, "-m", "status").stdout.strip()
         sh(self.w, "git", "push", "-q", "-f", "origin", f"{commit}:refs/heads/status/x/{name}")
         sh(self.w, "git", "fetch", "-q", "origin")
@@ -172,8 +177,40 @@ class Chores(unittest.TestCase):
         self.assertEqual(self.py("print(tasks.chore_cap(ts))"), "(1, 0)")
         self.assertIn("CLAIMED c1 as x/agent-1 (took over", self.tp("claim", "c1").stdout)
 
+    def test_malformed_or_missing_status_data_does_not_count_as_an_agent(self):
+        self.agent_status("agent-1")
+        self.agent_status("agent-2")
+        self.agent_status("bad-json", raw="not json {")
+        self.agent_status("bad-list", raw="[1, 2]")
+        self.agent_status("bad-null", raw="null")
+        self.agent_status("bad-updated", raw='{"state": "working", "updated": "soon"}')
+        self.agent_status("no-updated", raw='{"state": "working"}')
+        self.agent_status("no-file", raw="")
+        self.assertEqual(self.py("print(tasks.active_agents(), tasks.chore_cap(ts))"), "2 (1, 0)")
+
+    def test_stale_required_task_is_ready_so_chores_wait(self):
+        env = self.env(who="x/agent-9")
+        env["TASK_LEASE"] = "1"
+        sh(self.w, sys.executable, "tasks.py", "claim", "base", env=env)
+        time.sleep(2)  # agent-9's lease expired: base can be taken over, so it is required work that is ready
+        self.assertEqual(self.ranked_ids(), ["base"])
+        p = self.tp("claim", "c2", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("required tasks are ready (base)", p.stderr)
+
+    def test_splitting_a_chore_keeps_its_subtasks_chores(self):
+        # A split chore must not turn into required work (ranked above chores, counted in required progress).
+        self.tp("claim", "c2", "--force")
+        plan = self.tmp / "split-plan.md"
+        plan.write_text("## c2-a: First half\n- [ ] tests for part a\n## c2-b: Second half\n- [ ] tests for part b\n")
+        self.tp("split", "c2", "--from", str(plan), "--note", "too big")
+        self.assertEqual(self.py("print([tasks.is_chore(ts[i]) for i in ('c2', 'c2-a', 'c2-b')])"),
+                         "[True, True, True]")
+        self.assertIn("required done: 0/2", self.tp("status").stdout)
+
     # ---- progress and sections ----
     def test_status_list_and_board_keep_chores_apart(self):
+        self.finish("base")  # 1 of the 2 required tasks done; the done chore c2 must not count
         self.finish("c2")
         st = self.tp("status").stdout
         head, _, chores = st.partition("chores (optional")
