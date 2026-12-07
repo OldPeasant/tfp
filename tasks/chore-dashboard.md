@@ -1,10 +1,11 @@
 ---
 title: token windows in the dashboard
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: [chore-runner]
 prio: 2
 parent: chore-tier
+lease_until: 2026-12-07T20:36:56Z
 ---
 ## Goal
 Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
