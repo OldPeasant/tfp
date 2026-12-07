@@ -14,7 +14,8 @@ lease_until: 2026-12-07T20:46:29Z
 Both demo repos exist, are set up as TFP projects and have their first boards.
 
 ## Acceptance criteria
-- [ ] Human prerequisite done (repos, agent tokens); otherwise hold with that note.
+- [x] Human prerequisite done (repos, agent tokens); otherwise hold with that note.
+  - verified (2026-12-07 21:30+0100 by dell26/agent-2): git ls-remote gitlab-tfp-testbed:sonensei-group/tfp-testbed-k8s.git -> main 276fea5 (GitLab initial commit); git ls-remote github-tfp-testbed:OldPeasant/tfp-testbed-compose.git -> empty; cloned both over the SSH aliases and pushed to main with the deploy keys (no refusal) -> repos and agent access are in place
 - [ ] Each repo is seeded with the setup files from `tb-spec`, its board (`tba-*` or `tbb-*`) and a
       passing `.taskcheck` on the empty skeleton.
 - [ ] `testbed/README.md` in TFP links both repos and says how to run agents on them.
