@@ -369,15 +369,15 @@ def pushed(*a, base=None):
     """git push; returns True if it worked, else remembers git's error (on one line) for push_failed().
     `base` is (remote, branch, commit our push was built on). If the branch has moved past that commit
     when the push fails, the push lost a race whatever the remote says: a protected branch answers a
-    race with GH006 ("protected branch hook declined") instead of "fetch first"."""
+    race with GH006 ("protected branch hook declined") instead of "fetch first". `base` may also be a list of
+    such tuples (an --atomic push of several branches): the push lost a race if any of them moved."""
     p = git("push", *a, check=False)
     push_moved[0] = False
     if p.returncode:
         push_error[0] = " | ".join(l.strip() for l in p.stderr.splitlines() if l.strip()) or f"exit {p.returncode}"
-        if base:
-            r, branch, sha = base
+        for r, branch, sha in ([base] if base and isinstance(base, tuple) else base or []):
             now = git("ls-remote", r, f"refs/heads/{branch}", check=False).stdout.split()
-            push_moved[0] = bool(now) and now[0] != sha
+            push_moved[0] = push_moved[0] or (bool(now) and now[0] != sha)
     return p.returncode == 0
 
 
@@ -468,6 +468,9 @@ def sync():
     every merged commit, with the very conflicts the merge resolved."""
     no_unfinished_merge()
     if not upstream():
+        loc = board_loc()  # no main to catch up with, but a board on a remote still needs fetching
+        if loc and loc[1]:
+            git("fetch", "-q", loc[1], check=False)
         return
     fetched = git("fetch", "-q", check=False).returncode == 0  # failed: the pull below reports it
     if fetched and git("merge-base", "--is-ancestor", "@{u}", "HEAD", check=False).returncode == 0:
@@ -605,8 +608,8 @@ def update(tid, msg, guard, append=None, extra=None, with_code=False, **fields):
         if line:
             write(t["path"], t["path"].read_text().rstrip("\n") + f"\n{line}\n")
         paths = [str(t["path"]), *map(str, extra(t) if extra else [])]
-        if board_loc():  # the board has its own branch: code (done) to main, the task file to `board`
-            if (not with_code or push_code()) and publish_board(paths, m):
+        if board_loc():  # the board has its own branch: code (done) to main, the task file to `board`,
+            if publish_board(paths, m, with_code=with_code):  # both in one atomic push
                 return t, None
         elif not git("status", "--porcelain", "--", *paths).stdout.strip():
             return t, None
@@ -766,11 +769,26 @@ _board_dir = []  # this process's own copy of the board's tasks/ (other tasks.py
 
 def board_loc():
     """(ref, remote) of the board when it has its own branch: ("refs/remotes/origin/board", "origin"), or
-    ("refs/heads/board", None) without a remote. None: the board is on main (not migrated)."""
-    r = remote() or "origin"
-    for ref, rem in ((f"refs/remotes/{r}/{BOARD}", r), (f"refs/heads/{BOARD}", None)):
-        if git("rev-parse", "--verify", "-q", f"{ref}:tasks", check=False).returncode == 0:
-            return ref, rem
+    ("refs/heads/board", None) in a project without any remote. None: the board is on main (not migrated).
+    Migrated means: the board branch has tasks/ AND the code branch no longer has it (`board init` moves it),
+    so a stray branch named `board` made from an unmigrated main (which still has tasks/) changes nothing."""
+    def has(rev):
+        return git("rev-parse", "--verify", "-q", rev, check=False).returncode == 0
+    u = upstream()
+    if u:
+        r, branch = u.split("/", 1)
+    else:
+        remotes = git("remote", check=False).stdout.split()
+        r = "origin" if "origin" in remotes else (remotes[0] if remotes else None)
+        branch = git("rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.strip()
+    if r:  # the remote's board; the code branch as on the remote (HEAD if it has no such branch)
+        ref, code = f"refs/remotes/{r}/{BOARD}", f"refs/remotes/{r}/{branch}"
+        if not branch or not has(f"{code}^{{commit}}"):
+            code = "HEAD"
+    else:  # no remote at all: the local branch
+        ref, code = f"refs/heads/{BOARD}", "HEAD"
+    if has(f"{ref}:tasks") and not has(f"{code}:tasks"):
+        return ref, r
     return None
 
 
@@ -810,11 +828,13 @@ def board_files(ref):
     return out
 
 
-def publish_board(paths, msg):
+def publish_board(paths, msg, with_code=False):
     """Commit the files `paths` (in this process's copy of the board) on top of the board branch and push
-    that commit without force: it lands only if nobody pushed to `board` in between. Returns False if the
-    push failed (push_error says why), True if it landed or nothing changed. Either way the copy then shows
-    the board as it is (with our commit, or the old state for the caller to re-read and retry)."""
+    that commit without force: it lands only if nobody pushed to `board` in between. `with_code` (done):
+    the code (HEAD) goes to main in the same --atomic push, a fast-forward like today, so either both land
+    or neither does. Returns False if the push failed (push_error says why), True if it landed or nothing
+    changed. Either way the copy then shows the board as it is (with our commit, or the old state for the
+    caller to re-read and retry)."""
     ref, r = board_loc()
     base = git("rev-parse", ref).stdout.strip()
     index = ROOT / git("rev-parse", "--git-path", f"tfp-board-index.{os.getpid()}").stdout.strip()
@@ -831,27 +851,29 @@ def publish_board(paths, msg):
         tree = git("write-tree", env=env).stdout.strip()
     finally:
         index.unlink(missing_ok=True)
-    ok = True
+    ok, new = True, None
     if tree != git("rev-parse", f"{base}^{{tree}}").stdout.strip():  # else: nothing to record
         new = git("commit-tree", tree, "-p", base, "-m", msg).stdout.strip()
-        if r:
-            ok = pushed("-q", r, f"{new}:refs/heads/{BOARD}", base=(r, BOARD, base))
-            if ok:
-                git("update-ref", ref, new, check=False)
-        else:  # no remote: the local branch, still a compare-and-swap
-            p = git("update-ref", ref, new, base, check=False)
-            ok = p.returncode == 0
-            push_error[0] = "" if ok else (p.stderr.strip() or "cannot lock ref: the board moved")
+    specs, bases = ([f"{new}:refs/heads/{BOARD}"], [(r, BOARD, base)]) if new else ([], [])
+    code = None  # (upstream, HEAD) when the code goes to main too
+    if with_code and r and upstream():
+        head = git("rev-parse", "HEAD").stdout.strip()
+        if head != git("rev-parse", "@{u}").stdout.strip():
+            code = (upstream(), head)
+            specs.append(f"{head}:refs/heads/{code[0].split('/', 1)[1]}")
+            bases.append(upstream_base())
+    if r and specs:  # each ref a fast-forward without force: both compare-and-swaps hold
+        ok = pushed("--atomic", "-q", r, *specs, base=bases)
+        if ok and new:
+            git("update-ref", ref, new, check=False)
+        if ok and code:
+            git("update-ref", f"refs/remotes/{code[0]}", code[1], check=False)
+    elif new and not r:  # no remote: the local branch, still a compare-and-swap
+        p = git("update-ref", ref, new, base, check=False)
+        ok = p.returncode == 0
+        push_error[0] = "" if ok else (p.stderr.strip() or "cannot lock ref: the board moved")
     board_files(ref)
     return ok
-
-
-def push_code():
-    """`done` on a migrated board: push the code (HEAD) to main, a fast-forward like today, before the status
-    change goes to `board`. True if it is there (or there is no remote)."""
-    if not upstream() or git("rev-parse", "HEAD").stdout.strip() == git("rev-parse", "@{u}").stdout.strip():
-        return True
-    return pushed(base=upstream_base())
 
 
 def cmd_board(a):
@@ -870,22 +892,34 @@ def cmd_board(a):
         sys.exit("no tasks/ folder on this branch: nothing to move")
     if upstream() and git("rev-list", "--count", "@{u}..HEAD").stdout.strip() != "0":
         sys.exit(f"REFUSED: you have unpushed commits: push or move them first (only the move goes to {upstream()})")
+    r = remote()
+    if not r and git("remote", check=False).stdout.strip():
+        sys.exit("REFUSED: this branch has no upstream: `git push -u <remote> <branch>` first")
     head, branch, who = git("rev-parse", "HEAD").stdout.strip(), code_branch(), me()
-    tree = git("mktree", input=f"040000 tree {git('rev-parse', 'HEAD:tasks').stdout.strip()}\ttasks\n").stdout.strip()
+    entry = f"040000 tree {git('rev-parse', 'HEAD:tasks').stdout.strip()}\ttasks\n".encode()
+    # as bytes: a text-mode pipe would turn \n into \r\n on Windows, and the entry would be named "tasks\r"
+    p = subprocess.run(["git", "-C", str(ROOT), "mktree"], capture_output=True, input=entry)
+    tree = p.stdout.decode().strip()
     # main's history is the board's parent: claims and dones from before the move stay readable (board.py
     # history, claimed_version); from now on only board commits follow
-    board_c = git("commit-tree", tree, "-p", head, "-m", f"board init: tasks/ moved here from {branch} by {who}").stdout.strip()
+    board_c = (git("commit-tree", tree, "-p", head, "-m", f"board init: tasks/ moved here from {branch} by {who}",
+                   check=False).stdout.strip() if p.returncode == 0 else "")
+    if not board_c or git("rev-parse", "--verify", "-q", f"{board_c}:tasks", check=False).returncode:
+        sys.exit(f"could not build the board commit (git mktree: {p.stderr.decode(errors='replace').strip()}); "
+                 "nothing changed")
     git("rm", "-r", "-q", "--", "tasks")
     git("commit", "-qm", f"board init: tasks/ moved to branch {BOARD} by {who}")
-    r = remote()
     if r:
         if not pushed("--atomic", "-q", f"--force-with-lease=refs/heads/{BOARD}:", r,
                       f"{board_c}:refs/heads/{BOARD}", f"HEAD:refs/heads/{branch}", base=(r, branch, head)):
             git("reset", "-q", "--hard", head)
             sys.exit(f"REFUSED: could not push the move ({push_error[0]}); nothing changed. Try again.")
         git("fetch", "-q", r, check=False)
-    else:
-        git("branch", BOARD, board_c)
+    else:  # create only (a `board` branch without tasks/ is not overwritten); else undo the move
+        p = git("update-ref", f"refs/heads/{BOARD}", board_c, "", check=False)
+        if p.returncode:
+            git("reset", "-q", "--hard", head)
+            sys.exit(f"REFUSED: could not create branch {BOARD} ({p.stderr.strip()}); nothing changed.")
     print(f"MIGRATED: the board is on branch {BOARD} now, {branch} holds code only. Agents, the runner and the "
           f"dashboard read it from {board_name()} after their next fetch (they need this tasks.py).")
 
@@ -1746,12 +1780,15 @@ def cmd_watch(a):
     """Live dashboard from origin: fetch every N seconds, rewrite board.html. Never touches your
     working tree or branch, so it is safe to run in any clone, even one you are working in."""
     b, me_ = board(), sys.modules[__name__]
-    ref = board_name() or upstream() or "HEAD"
-    out = ROOT / "board.html"
-    print(f"watching {ref}: open {out.as_uri()} in a browser (Ctrl-C to stop)")
-    while True:
-        if ref != "HEAD":
-            git("fetch", "-q", "--prune", remote(), check=False)
+    out, shown = ROOT / "board.html", None
+    while True:  # fetch first, then pick the ref: a migration (main -> board) shows up on the next round
+        rem = remote() or (board_loc() or (None, None))[1]
+        if rem:
+            git("fetch", "-q", "--prune", rem, check=False)
+        ref = board_name() or upstream() or "HEAD"
+        if ref != shown:
+            print(f"{'' if shown is None else chr(10)}watching {ref}: open {out.as_uri()} in a browser (Ctrl-C to stop)")
+            shown = ref
         ts = b.write(me_, out, ref, refresh=None if a.once else a.interval)
         n = {k: sum(1 for t in ts.values() if t["status"] == k) for k in STATUSES}
         print(f"\r[{time.strftime('%H:%M:%S')}] done {n['done']}/{len(ts)}, in progress {n['in_progress']}, "

@@ -86,7 +86,8 @@ what it names and record it: `python tasks.py verify <id> <n> "<what you ran> ->
 runs the project check on the result and pushes; you are finished only when it prints DONE. If you cannot finish, commit what you
 have and run `python tasks.py release <id> --note "<what is done, what blocks>"` (your commits then go
 to wip/<id>, not main)."""
-JOB_RESUME = "You already own task `{id}` (in_progress) from an earlier session: continue it, do not claim another."
+JOB_RESUME = ("You already own task `{id}` (in_progress) from an earlier session: continue it, do not claim another. "
+              "Read it with `python tasks.py show {id}` (on a board migrated to branch `board`, main has no tasks/).")
 JOB_CONFLICT = ("\nYour clone is in the middle of an unfinished {op} with conflicts in: {files}. Resolve it first "
                 "(AGENTS.md \"Merge conflicts\"): `git status` shows where you are.")
 REVIEW = """You are {name}, one of several AI agents building this project in parallel (see AGENTS.md).

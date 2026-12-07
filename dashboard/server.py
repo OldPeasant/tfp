@@ -68,11 +68,12 @@ class Board:
         return self.fixed_ref or T.board_name() or T.upstream() or "HEAD"
 
     def refresh(self, fetch=True):
-        ref = self.ref()
-        if fetch and ref != "HEAD" and T.remote():
-            p = git("fetch", "-q", "--prune", T.remote())
+        rem = T.remote()
+        if fetch and rem and self.fixed_ref != "HEAD":  # fetch first, then pick the ref: a
+            p = git("fetch", "-q", "--prune", rem)  # migration (main -> board) shows on this refresh already
             self.fetched_at = time.time()
             self.error = ("could not fetch from origin (offline?): " + p.stderr.strip()[-300:]) if p.returncode else None
+        ref = self.ref()
         try:
             data = snapshot(ref)
         except BaseException as e:  # tasks.git() calls sys.exit on errors

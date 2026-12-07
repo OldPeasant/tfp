@@ -89,6 +89,22 @@ class Unmigrated(Project):
         self.assertNotIn("board", self.remote("branch", "--list").stdout.split())
         self.assertIn("b ", self.tp(ag, "next").stdout)
 
+    def test_stray_board_branch_made_from_main_does_not_migrate(self):
+        """A branch named `board` made from an unmigrated main (so it has tasks/ too), locally and on the
+        remote: main still has tasks/, so the board stays on main and every write is pushed there."""
+        sh(self.w, "git", "branch", "board")
+        sh(self.w, "git", "push", "-q", "origin", "board")
+        board0 = self.remote("rev-parse", "board").stdout.strip()
+        ag = self.clone("ag", "agent-1")
+        sh(ag, "git", "branch", "board", "origin/board")  # the local branch too
+        self.assertIn("not migrated", self.tp(ag, "board", "where").stdout)
+        self.assertIn("CLAIMED a", self.tp(ag, "claim", "a", who="agent-1").stdout)
+        self.assertEqual(field(self.on_remote("main", "tasks/a.md"), "owner"), "agent-1")
+        self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board0)
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "todo")
+        self.assertRegex(self.tp(ag, "list").stdout, r"a\s+in_progress")
+        self.assertTrue((ag / "tasks" / "a.md").exists())  # still read from (and written to) main's tasks/
+
 
 class Migration(Project):
     def test_init_moves_tasks_in_one_commit_on_each_side(self):
@@ -313,18 +329,42 @@ class DoneOnBoard(Project):
         self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
         self.assertEqual(self.remote("log", "--format=%s", "board").stdout.count("done: a by"), 1)
 
-    def test_status_push_losing_the_board_race_is_retried_after_the_code_landed(self):
+    def test_board_push_losing_the_race_lands_neither_then_both_on_retry(self):
+        """Code and status go to main and `board` in one --atomic push: when the board side loses a race,
+        the code does not land either; the retry (on the winner's board) lands both."""
         ag = self.claimed_with_code()
+        main0 = self.remote("rev-parse", "main").stdout.strip()
         before = self.remote("rev-parse", "board").stdout.strip()
         self.tp(self.w, "new", "c", "Task C")  # another change lands on `board` during our done
         winner = self.remote("rev-parse", "board").stdout.strip()
         self.remote("update-ref", "refs/heads/board", before)
         sh(ag, "git", "fetch", "-q")
-        race_hook(self.tmp / "remote.git", "board", winner, before)
+        remote_git = self.tmp / "remote.git"
+        hook = remote_git / "hooks" / "pre-receive"
+        hook.write_text(f"""#!/bin/sh
+unset GIT_QUARANTINE_PATH
+while read old new ref; do
+  echo "$ref" >> pushed-refs
+  if [ "$ref" = refs/heads/board ]; then
+    if [ ! -f raced-board ]; then
+      touch raced-board
+      git update-ref refs/heads/board {winner} {before}
+    else
+      git rev-parse refs/heads/main > main-at-retry
+    fi
+  fi
+done
+exit 0
+""")
+        hook.chmod(0o755)
         p = self.tp(ag, "done", "a", "--skip-check", who="agent-1", check=False)
-        self.assertTrue((self.tmp / "remote.git" / "raced-board").exists())
+        self.assertTrue((remote_git / "raced-board").exists())
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("DONE a", p.stdout)
+        refs = (remote_git / "pushed-refs").read_text().split()
+        self.assertEqual(refs.count("refs/heads/main"), 2, refs)  # both attempts pushed code and status together
+        self.assertEqual(refs.count("refs/heads/board"), 2, refs)
+        self.assertEqual((remote_git / "main-at-retry").read_text().strip(), main0)  # the losing attempt landed no code
         self.assertEqual(self.remote("log", "--format=%s", "-1", "main").stdout.strip(), "code for a")
         self.assertEqual(self.remote("log", "--format=%s", "main").stdout.count("code for a"), 1)
         self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
@@ -537,6 +577,27 @@ class StaleClone(Project):
         self.assertFalse((old / "tasks").exists())
         self.assertIsNone(self.on_remote("main", "tasks/a.md"))
 
+    def test_watch_in_a_clone_that_has_not_fetched_the_migration(self):
+        """watch fetches before it picks the ref, so a clone that has not seen the migration yet shows the
+        board branch at once, not main's (now empty) tasks/."""
+        old = self.clone("old", "agent-1")
+        self.migrate()
+        self.assertIn("watching origin/board", self.tp(old, "watch", "--once").stdout)
+
+    def test_branch_without_upstream_still_fetches_the_board(self):
+        """A local branch with no upstream: writes go to origin/board, so reads and retries must fetch it,
+        or a stale copy loses every compare-and-swap (BUSY) instead of seeing the winner."""
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        sh(ag, "git", "checkout", "-q", "--no-track", "-b", "feature", "origin/main")
+        self.assertNotEqual(sh(ag, "git", "rev-parse", "--abbrev-ref", "@{u}", check=False).returncode, 0)
+        other = self.clone("other", "agent-2")
+        self.tp(other, "claim", "a", who="agent-2")  # ag's origin/board is stale now
+        p = self.tp(ag, "claim", "a", who="agent-1", check=False)
+        self.assertIn("LOST RACE: a is already in_progress (owner: agent-2)", p.stderr, p.stdout + p.stderr)
+        self.assertNotIn("BUSY", p.stderr)
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "owner"), "agent-2")
+
 
 class NoRemote(unittest.TestCase):
     """A project without a remote: `board init` makes a local branch `board`, writes are local CAS commits."""
@@ -584,6 +645,25 @@ class NoRemote(unittest.TestCase):
         self.assertEqual(sh(self.w, "git", "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "main")
         self.assertIn("created b on branch board", self.tp("new", "b", "Task B").stdout)
         self.assertEqual(sh(self.w, "git", "status", "--porcelain").stdout.strip(), "")
+
+    def test_init_with_an_existing_board_branch_without_tasks_undoes_the_move(self):
+        """A local `board` branch that is something else (no tasks/): init does not overwrite it, and main
+        gets its tasks/ back instead of being left half-migrated."""
+        head0 = sh(self.w, "git", "rev-parse", "HEAD").stdout.strip()
+        sh(self.w, "git", "checkout", "-q", "--orphan", "board")
+        sh(self.w, "git", "rm", "-rqf", ".")
+        (self.w / "x.txt").write_text("unrelated\n")
+        sh(self.w, "git", "add", "x.txt")
+        sh(self.w, "git", "commit", "-qm", "unrelated board")
+        theirs = sh(self.w, "git", "rev-parse", "HEAD").stdout.strip()
+        sh(self.w, "git", "checkout", "-qf", "main")
+        p = self.tp("board", "init", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED: could not create branch board", p.stderr)
+        self.assertEqual(sh(self.w, "git", "rev-parse", "board").stdout.strip(), theirs)
+        self.assertEqual(sh(self.w, "git", "rev-parse", "HEAD").stdout.strip(), head0)
+        self.assertTrue((self.w / "tasks" / "a.md").exists())
+        self.assertIn("not migrated", self.tp("board", "where").stdout)
 
 
 class InitRefusals(Project):
