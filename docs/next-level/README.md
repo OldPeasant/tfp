@@ -26,7 +26,7 @@ roadmap are answered, that phase becomes a task board like any other TFP project
 | Repo | Role | Branches |
 |---|---|---|
 | TFP (this repo) | the toolset; also `testbed/` (spec, harness, per-phase checklist) | `main` = released toolset, `next-level` = design notes only, others (`paper`, ...) unaffected |
-| demo repo (a) GitLab, (b) GitHub | projects that **use** TFP next-level | their own `main`, `board`, later `audit` |
+| demo repos (a) [tfp-testbed-k8s](https://gitlab.com/sonensei-group/tfp-testbed-k8s) (GitLab), (b) [tfp-testbed-compose](https://github.com/OldPeasant/tfp-testbed-compose) (GitHub) | projects that **use** TFP next-level | their own `main`, `board`, later `audit` |
 | real projects, later | the same as the demo repos | the same |
 
 - **Build** next-level on TFP's `main` in small, opt-in steps (existing projects keep working),
@@ -43,7 +43,7 @@ roadmap are answered, that phase becomes a task board like any other TFP project
   [boards/phase-0b-test-bed.md](boards/phase-0b-test-bed.md),
   [boards/phase-1-continuous-board.md](boards/phase-1-continuous-board.md).
 - Next: create the TFP-side tasks (`tb-*`, `p1-*`) on TFP's board (`tasks/` on main) with
-  `tasks.py new`. A human creates the two demo repos (GitLab (a), GitHub (b)); the `tba-*`/`tbb-*`
-  tasks go on their boards once they exist.
+  `tasks.py new`. The two demo repos exist (created empty 2026-12-07); still missing: an agent
+  token per repo. The `tba-*`/`tbb-*` tasks go on their boards in `tb-repos`.
 - To resume in a new session: "Continue the next-level discussion in docs/next-level/: read README.md,
   decisions.md, questions.md and boards/, then go on with the review."

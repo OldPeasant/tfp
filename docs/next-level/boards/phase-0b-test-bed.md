@@ -15,9 +15,12 @@ spec, harness and checklist are TFP's test equipment and live in the TFP repo un
 - `tb-*` tasks below the line "TFP repo" go on TFP's own board (`tasks/` on main) and change only
   `testbed/`, never the toolset.
 - `tba-*` tasks go on the board of demo repo (a) and `tbb-*` on demo repo (b), once those exist.
-- **Human prerequisite** (agents can't do it): create the two repos, (a) on GitLab and (b) on GitHub,
-  each with an agent token that can push branches but can't change settings. Until that is done
-  `tb-repos` stays on hold.
+- **Human prerequisite** (agents can't do it): the two repos, created empty on 2026-12-07:
+  (a) `tfp-testbed-k8s`, https://gitlab.com/sonensei-group/tfp-testbed-k8s, and
+  (b) `tfp-testbed-compose`, https://github.com/OldPeasant/tfp-testbed-compose. Names: `tfp-testbed`
+  plus the deploy target, without forge or language (D2: projects may move between forges).
+  Still missing: an agent token per repo that can push branches but can't change settings. Until it
+  exists, `tb-repos` stays on hold.
 
 Decided (D28, 2026-12-07):
 1. **The demo app is a small "short links" service:** create a link, resolve it with a redirect,
