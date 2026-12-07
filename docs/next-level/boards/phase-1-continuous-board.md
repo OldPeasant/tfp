@@ -21,7 +21,7 @@ ones. `p1-board-branch` goes first because it changes how everything else reads 
 board. `chore-tier` already introduces `kind: chore`, so `p1-kinds` builds on it instead of competing
 with it.
 
-Decisions to confirm when reviewing this draft:
+Decided (D29, 2026-12-07):
 1. **Kinds in phase 1:** `feature`, `bug`, `chore`, `infra`, `incident`, `proposal`,
    `investigation`. `release` waits for phase 3, because a promotion has no meaning before
    environments exist. Items without a `kind` count as `feature`, so existing boards keep working.

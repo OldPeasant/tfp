@@ -35,15 +35,15 @@ roadmap are answered, that phase becomes a task board like any other TFP project
   phase's checklist in `testbed/VERIFY.md` (D10). Problems found there become TFP tasks.
 
 ## Where we stopped (2026-12-07)
-- Decisions D1-D26 in [decisions.md](decisions.md) (D26: security updates of dependencies).
+- Decisions D1-D29 in [decisions.md](decisions.md). D26: security updates, D27: how we work,
+  D28/D29: the decisions in the board drafts.
 - Open in [questions.md](questions.md): Q15 (identities) and Q23 (cloud account/budget). Both are
   needed only by phase 3.
-- Board drafts written, **waiting for human review**:
-  [boards/phase-0b-test-bed.md](boards/phase-0b-test-bed.md) and
-  [boards/phase-1-continuous-board.md](boards/phase-1-continuous-board.md). Each lists the decisions
-  it makes ("Decisions to confirm"). When approved, they become tasks (`tasks.py new`; the demo repo
-  tasks go on the demo repos' own boards).
-- D27 (2026-12-07): how building and using TFP are separated, see "How we work" above.
-- Human prerequisite for phase 0b: create the two demo repos (GitLab for (a), GitHub for (b)).
+- Board drafts reviewed and their decisions confirmed:
+  [boards/phase-0b-test-bed.md](boards/phase-0b-test-bed.md),
+  [boards/phase-1-continuous-board.md](boards/phase-1-continuous-board.md).
+- Next: create the TFP-side tasks (`tb-*`, `p1-*`) on TFP's board (`tasks/` on main) with
+  `tasks.py new`. A human creates the two demo repos (GitLab (a), GitHub (b)); the `tba-*`/`tbb-*`
+  tasks go on their boards once they exist.
 - To resume in a new session: "Continue the next-level discussion in docs/next-level/: read README.md,
   decisions.md, questions.md and boards/, then go on with the review."

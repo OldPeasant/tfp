@@ -108,3 +108,16 @@ Decisions can be revised by a later entry; old entries stay.
   equipment and live in the TFP repo under `testbed/`, like `tests/`. The demo apps live in their
   own repos. *Loop:* phase N lands on TFP main -> demo repos update TFP and run the phase-N
   checklist -> problems become TFP tasks.
+- **D28** (2026-12-07, review of the phase 0b board draft): **Test bed details as drafted.**
+  The demo app is a small "short links" service (create, resolve with a redirect, list, hit stats).
+  (a) and (b) implement the same app in different stacks: (a) Python/FastAPI + Postgres on k3d with
+  Helm, (b) TypeScript/Node + **Postgres** (not SQLite: one DEV database adapter and one D23 reset
+  for now) in docker compose with a static frontend. (b) uses compose, not serverless, until Q23.
+  Fault injection (error rate, latency, slow query), switched per environment, is built in from the
+  start. *Why:* two languages test the "generic" claim (scanners, build tools, test runners); the
+  projects still differ where it matters most, deploy target and forge.
+- **D29** (2026-12-07, review of the phase 1 board draft): **Phase 1 details as drafted.**
+  Kinds: `feature`, `bug`, `chore`, `infra`, `incident`, `proposal`, `investigation`. `release`
+  comes in phase 3, and a missing kind means `feature`. Ranking: `incident` > `bug` = `feature`
+  (today's ranking inside) > `investigation` = `infra` > `chore`. A `proposal` is never claimable for
+  implementation. First scanner for D26: Trivy, behind an adapter.

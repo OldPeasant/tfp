@@ -19,13 +19,13 @@ spec, harness and checklist are TFP's test equipment and live in the TFP repo un
   each with an agent token that can push branches but can't change settings. Until that is done
   `tb-repos` stays on hold.
 
-Decisions to confirm when reviewing this draft (each would also be recorded with `tasks.py assume`):
+Decided (D28, 2026-12-07):
 1. **The demo app is a small "short links" service:** create a link, resolve it with a redirect,
   list links, count hits. It has a database, an HTTP API, a read/write mix and a natural hot path
   (resolve), so metrics, slow queries and regressions mean something. Small enough to stay
   uninteresting.
 2. **(a) and (b) are the same app, implemented twice, in different stacks.** (a) is Python
-  (FastAPI) + Postgres on k3d with Helm. (b) is TypeScript (Node) with SQLite or Postgres in docker
+  (FastAPI) + Postgres on k3d with Helm. (b) is TypeScript (Node) with Postgres in docker
   compose, plus a static frontend. Two languages keep the "different projects" claim honest
   (dependency scanners, build tools, test runners all differ) at little extra cost.
 3. **(b) uses docker compose, not serverless.** Serverless needs a cloud account (Q23). We can add a
