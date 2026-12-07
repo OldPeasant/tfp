@@ -1,10 +1,11 @@
 ---
 title: done on a chore targets the extras branch
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-3
 deps: [chore-kind]
 prio: 2
 parent: chore-tier
+lease_until: 2026-12-07T20:00:53Z
 ---
 ## Goal
 Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
