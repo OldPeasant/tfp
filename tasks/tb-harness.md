@@ -18,7 +18,8 @@ One command brings everything up or down on a developer machine, so every later 
 - [~] `testbed/deploy <project> <env> <version>` and `testbed/reset-dev <project>` (back to the
       latest main build plus the synthetic baseline).
   - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Not executed (python blocked); demo repos have no deploy files yet (tba/tbb-deploy). tests/e2e_testbed.py covers deploy/reset-dev for (b) with a fixture repo but was not run.
-- [ ] `testbed/load <project> <env>`: steady synthetic traffic, so metrics aren't empty.
+- [~] `testbed/load <project> <env>`: steady synthetic traffic, so metrics aren't empty.
+  - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Not executed (python blocked); covered by tests/e2e_testbed.py and tests/test_testbed_harness.py, both not run.
 - [ ] `down` leaves no containers, clusters or volumes behind. The documentation says what is
       needed (Docker, k3d, Helm) and how much RAM.
 
