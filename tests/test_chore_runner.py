@@ -179,6 +179,11 @@ class PaceReserveEdges(unittest.TestCase):
         self.assertEqual(agents.limits_line(lim, now=NOW), "5h reset, 7d 13% (reset in 3d12h)")
         self.assertNotIn("97%", agents.limits_line(lim, now=NOW))
 
+    def test_limits_line_reset_exactly_now_and_both_expired(self):  # CR-5: matches chore_budget's "no numbers"
+        lim = {"five_hour": {"utilization": 0.99, "resetsAt": NOW}, "seven_day": {"utilization": 0.99, "resetsAt": NOW - 1}}
+        self.assertEqual(agents.limits_line(lim, now=NOW), "5h reset, 7d reset")
+        self.assertIsNone(agents.chore_budget(lim, True, now=NOW))
+
 
 FAKE_AGENT = r'''
 import json, os, subprocess, sys
@@ -558,6 +563,38 @@ class CorruptSeededLimits(ChoreRunner):
     """CR-4/TW-1: malformed limits in logs/<agent>.status.json count as no numbers: the chore is taken."""
     mode = "finish"
     limits = {"five_hour": {"utilization": 0.99}, "seven_day": "x"}
+
+    def test_takes_the_chore_and_exits(self):
+        self.wait_exit()
+        log = self.log.read_text()
+        self.assertIn("all tasks done, exiting", log)
+        self.assertNotIn("Traceback", log)
+        self.assertEqual(self.seen(), [["c", ""]])
+        self.assertEqual(self.state("c")["status"], "done")
+
+
+class PartlyCorruptSeededLimits(ChoreRunner):
+    """CR-4: a malformed window in status.json is dropped, but the valid one beside it still gates the chore."""
+    def setUp(self):
+        type(self).limits = {"five_hour": limits_now(0.60, 0.40)["five_hour"], "seven_day": "x"}
+        super().setUp()
+
+    def test_valid_window_still_gates(self):
+        self.wait_for("waiting log", lambda: "no chore for now" in self.log.read_text())
+        log = self.log.read_text()
+        self.assertIn("over pace", log)
+        self.assertNotIn("Traceback", log)
+        self.assertIsNone(self.proc.poll())
+        self.assertEqual(self.seen(), [])
+        self.assertEqual(self.state("c")["status"], "todo")
+
+
+class NonDictSeededStatus(ChoreRunner):
+    """CR-4: a status.json that is valid JSON but not an object counts as no numbers at runner startup."""
+    mode = "finish"
+
+    def before_start(self):
+        (self.clone.parent / "logs" / "agent-1.status.json").write_text("[1, 2]")
 
     def test_takes_the_chore_and_exits(self):
         self.wait_exit()

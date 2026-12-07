@@ -4,29 +4,64 @@ Date: 2026-12-07
 
 Task: chore-runner - runner token budget and exit logic for chores
 
-Scope: `git diff 30aab8a 12aad10` (agents.py, tests/test_chore_runner.py, .taskcheck), read against the chore helpers in tasks.py from the finished task chore-kind (is_chore, no_chores, required_ready, chore_cap, chore_refusal, ranked, offered, skipped)
+Scope: `git diff 30aab8a ddaee38 -- agents.py tests .taskcheck` (agents.py, tests/test_chore_runner.py, tests/test_overbudget.py, .taskcheck). The chore helpers in tasks.py from the finished task chore-kind were read for context: is_chore, skipped, ranked, chore_refusal, offered and analyze. Reviewed revision: ddaee38. This is a re-review after the test-writer commit (7f19406) and the fixer commit (ddaee38), which addressed CR-1..CR-5 of the earlier review at 12aad10.
 
 Requirements:
-- tasks/chore-runner.md acceptance criteria 1-4 and recorded assumptions
-- tasks/chore-tier.md "Token budget" criteria and Notes (rate_limit_event format)
-- AGENTS.md (task protocol, chores, evidence)
-- Parent worker instructions (focus: main-loop control flow, stream-json parsing robustness, test quality)
+- tasks/chore-runner.md acceptance criteria 1-4 and the recorded assumptions
+- tasks/chore-tier.md (parent): "Token budget" criteria and Notes (rate_limit_event format)
+- AGENTS.md (task protocol, chores, evidence, quality gate)
+- Parent worker instructions: verify the fixes and look for new issues
+- reviews/chore-runner/fixes.md (the fixer's claims, checked against the code)
 
 Git range:
 - Branch: main
-- HEAD: 12aad10
+- HEAD: ddaee38
 - Base/start: 30aab8a7b31afda5d4ac651f9576a4465a076de3
-- Commits reviewed: 1 (12aad10)
+- Commits reviewed: 3 (12aad10, 7f19406, ddaee38)
 
-Summary: 0 P0, 0 P1, 2 P2, 3 P3
+Summary: 0 P0, 0 P1, 0 P2, 0 P3
 
-Verification note: the reviewer could not run `.taskcheck` or the tests in this sandbox, because Bash permission was denied for the run. The findings below come from reading the code. `python tasks.py verify chore-runner` currently shows all four criteria unverified. The parent must record the evidence before `done`.
+Verification note: the sandbox denied this reviewer permission to run `sh .taskcheck`, so the findings below come from reading the code and tests. `python tasks.py verify chore-runner` still shows all four criteria unverified. The parent worker must run `.taskcheck` and record the evidence before `done`.
 
-Criteria assessment (from the code):
-- #1 Met. `rate_limits()` parses the event. `drain()` merges each window into `status["limits"]`. `publish()` writes the limits into the status, and `cmd_status` prints a `tokens:` line.
-- #2 Met. `chore_budget()` implements the elapsed/pace/reserve rule and is applied only when `mine` is empty. TASK_NO_CHORES only removes chores from `ranked()`. When there are no numbers, the result is None.
-- #3 Met for the normal cases. The exit check, hold check and blocked check now use required tasks only, and a ready chore keeps the runner from waiting for deps. See CR-1 for a case where the runner never exits.
-- #4 Met. The three named data points are covered by PaceReserve and RequiredNeverGated, and the exit logic by ChoreAfterRequiredDone and OnlyChoresBlocked. See CR-2 for the gaps.
+## Earlier findings: verification of the fixes
+
+- **CR-1 (skipped-only chores kept the runner waiting): fixed.**
+  - At `agents.py:754-755`, `chores_left` now counts a chore only if it is `ready and not tasks.skipped(t)`, or if it is `in_progress`. This matches what `tasks.ranked()` (tasks.py:326) can offer.
+  - A chore in progress elsewhere still keeps the runner waiting. Criterion 3 requires this ("exits when no chore is ready or in progress").
+  - The `OnlySkippedChoreLeft` test (tests/test_chore_runner.py:538) sets `TASK_SKIP_TOUCHES` through the new `Runner.env_extra` hook (tests/test_overbudget.py:141,153). The hook is applied after the TASK* variables are stripped. The test asserts the exit, the absence of the wait message, no session, and that c stays todo.
+  - The frontmatter edit in the test, which inserts `touches: [android]` after `deps: []`, matches the format `tasks.py new` writes (tasks.py:751).
+- **CR-2 (missing control-flow tests): resolved by the test-writer's tests.** All four cases are covered by runner-level tests that assert real behavior:
+  - (a) `BlockedRequiredWhileChoreRuns` (line 513): blocked exit while another agent's chore runs. It asserts the state `blocked` and the absence of "waiting for others".
+  - (b) `WaitsForChoreInProgressElsewhere` (line 495): the runner waits, then exits after the chore is completed and pushed.
+  - (c) `HeldChoreResumedOverBudget` (line 385): with over-pace numbers seeded, the session resumes and `TASK_NO_CHORES` is empty.
+  - (d) `ChoreCapacityReached` (line 433): the runner waits without starting a session, and the reason is "chore capacity reached".
+- **CR-3 (OverflowError / NaN in rate_limits): fixed.**
+  - `limit_window()` (`agents.py:201-207`) catches KeyError, ValueError, TypeError and OverflowError, and rejects non-finite values with `math.isfinite`.
+  - Windows are parsed one by one, so a bad window no longer discards a valid other window.
+  - `test_parse_ignores_non_finite_numbers_per_window` covers 1e400, Infinity, NaN, non-numeric values, list values and non-dict windows.
+- **CR-4 (malformed persisted limits): fixed.**
+  - At startup, the loaded value goes through `clean_limits` (`agents.py:575`). The AttributeError from a top-level non-dict is still caught.
+  - `limits_line` formats only `clean_limits(limits)` (`agents.py:253`).
+  - `cmd_status` replaces a status JSON that is not a dict with `{}` (`agents.py:434`).
+  - Because `status["limits"]` is always clean or None, the merge in drain (`agents.py:869`) and `chore_budget` only ever see well-formed windows.
+  - Tests: the unit test `test_clean_limits_keeps_only_well_formed_windows`, the runner test `CorruptSeededLimits`, and the extended `test_status_survives_missing_or_unreadable_numbers`.
+- **CR-5 (expired windows shown with old usage): fixed.**
+  - A window whose `resetsAt <= now` is shown as "5h reset" / "7d reset" (`agents.py:251`), which matches how `chore_budget` treats it.
+  - Covered by `test_limits_line_expired_window_shows_reset`.
+
+## Criteria assessment (from the code at ddaee38)
+
+- #1 Met. `rate_limits()` parses the event, and `drain()` merges each window into `status["limits"]` and adds a timestamp `at`. `publish()` persists the limits, and `cmd_status` prints `tokens:` with the utilization and the time to reset. Tests: `ChoreAfterRequiredDone`, `LimitsMergedAcrossEvents` and `StatusShowsLimits`.
+- #2 Met. `chore_budget()` implements the elapsed, pace and reserve rule, with a 25%/5% reserve. It is applied only when this agent holds no task (`mine` is empty), so a running chore is not interrupted. Required tasks are never gated: `TASK_NO_CHORES` only removes chores in `ranked()`. With no numbers, the chore is allowed.
+- #3 Met. The exit, hold and blocked checks consider only required tasks. A ready chore is taken instead of waiting for dependencies (`ChoreWhileWaitingForDeps`). After all required tasks are done, the runner waits and re-checks (300 s or 60 s). It exits when no chore it could take is ready and none is in progress.
+- #4 Met. `PaceReserve` covers the three named data points (0.02 at 10% allowed, 0.60 at 40% not allowed, 0.80 with required tasks open not allowed). The exit logic is covered by `ChoreAfterRequiredDone`, `OnlyChoresBlocked`, `OnlySkippedChoreLeft`, `WaitsForChoreInProgressElsewhere` and `BlockedRequiredWhileChoreRuns`. `.taskcheck` now includes tests/test_chore_runner.py.
+
+No new issues were found in the fix commit. In particular:
+- the new helpers are pure;
+- the `math` import is used;
+- `limits_line`'s `now` default works for `cmd_status`;
+- the dropped `at` key on reload is not read anywhere;
+- `env_extra` defaults to an empty dict, so the other Runner tests are unchanged.
 
 ## P0 Critical
 
@@ -38,50 +73,12 @@ None.
 
 ## P2 Medium
 
-- [ ] **CR-1 | Runner never exits when the only ready chores are skipped on this machine (TASK_SKIP_TOUCHES)**
-    - File: `agents.py:738`, `agents.py:792`
-    - Category: Correctness
-    - Problem: `chores_left` uses `t["ready"]`, which ignores `tasks.skipped()`. `ranked()` (tasks.py:326) leaves out tasks that touch TASK_SKIP_TOUCHES paths. Take a machine where all required tasks are done and every remaining chore touches a skipped path. Then `chores_left` is True, `ready` is `[]` and `no_chore` is None. The runner logs "no chore ready, waiting for the ones in progress" and runs `idle(60)` forever, even though no chore is in progress and none can ever be taken here. Before this change, the same board ended in the "blocked" exit.
-    - Why it matters: Criterion 3 says the runner "exits when no chore is ready or in progress". On a machine with TASK_SKIP_TOUCHES, the runner never finishes, and the status keeps showing a misleading message.
-    - Suggested fix: Compute `chores_left` from chores this machine can take: `t["ready"] and not tasks.skipped(t)`, or `status == "in_progress"`. A chore that is in progress elsewhere can still keep the runner waiting. Add a runner test with TASK_SKIP_TOUCHES set and a skipped-only chore.
-
-- [ ] **CR-2 | Missing tests for the new blocked-exit and not-interrupted paths**
-    - File: `tests/test_chore_runner.py:263` (closest existing case); behavior at `agents.py:798-811`, `agents.py:745`
-    - Category: Tests
-    - Problem: These changed paths have no test:
-        - (a) The "blocked" exit when required work is left, none of it is ready or running, nothing is on hold, and another agent's chore is in progress. The old code waited in this case; the new code must exit "blocked". Only the hold variant is tested (RequiredBlockedChoreRunning).
-        - (b) All required tasks are done, budget allows, a chore is in progress elsewhere, and no chore is ready. The runner should wait ("waiting for the ones in progress") and exit once that chore is done.
-        - (c) "A running chore is not interrupted". This would be a runner that already holds a chore and has over-pace numbers seeded. It should still resume the chore, with TASK_NO_CHORES empty in the session.
-        - (d) A ready chore refused for capacity (`chore_refusal`) leads to a wait, not to a session.
-    - Why it matters: Criterion 3 explicitly changes the blocked detection, and criterion 2 requires non-interruption. A regression in these branches would go unnoticed. (a) is a direct behavior change from the previous code.
-    - Suggested fix: Add ChoreRunner subclasses for (a)-(c), and if practical (d). Reuse the existing `before_start` claim/hold helpers. For (c), assert on the `seen.txt` row of the resumed chore.
+None.
 
 ## P3 Low
 
-- [ ] **CR-3 | rate_limits() can raise on an out-of-range resetsAt**
-    - File: `agents.py:200`, `agents.py:202`
-    - Category: Quality
-    - Problem: `json.loads` accepts `1e400` and `Infinity`, and `int(float("inf"))` raises OverflowError. That exception is not in the caught tuple `(ValueError, TypeError, AttributeError)`. It would escape from `drain()` and end `cmd_run` while the session child is still running. A NaN utilization is accepted and then compares as "allowed".
-    - Why it matters: The function is documented as tolerant of other output. In practice the line comes from the CLI, so the risk is low, but this is untrusted input.
-    - Suggested fix: Add OverflowError to the caught exceptions. Optionally, accept only finite numbers (`math.isfinite`).
-
-- [ ] **CR-4 | Persisted limits of the wrong shape crash the loop or status**
-    - File: `agents.py:559`, `agents.py:216`, `agents.py:237`, `agents.py:852`, `agents.py:415-419`
-    - Category: Quality
-    - Problem: Startup accepts any truthy `limits` value from `logs/<agent>.status.json`. Some valid-JSON values would then crash the runner:
-        - a list: `.get` in `chore_budget` raises AttributeError, and `{**list}` in drain raises TypeError;
-        - a window dict without `resetsAt` or `utilization`: KeyError.
-      This crash happens on every restart, because the file is read again. `cmd_status` has the same problem for `limits_line`, and for a top-level non-dict (`sj.get`).
-    - Why it matters: Stored state read back must not break startup. The runner writes this file itself, so this only happens after manual edits or a future format change.
-    - Suggested fix: When loading, keep only `LIMIT_WINDOWS` entries that are dicts with numeric `utilization` and `resetsAt`. Otherwise use None.
-
-- [ ] **CR-5 | `status` shows expired windows as "reset in 0h00m" with the old utilization**
-    - File: `agents.py:234-238`
-    - Category: Quality
-    - Problem: `limits_line` prints windows whose `resetsAt` has passed, for example a stopped agent's "5h 97% (reset in 0h00m)". `chore_budget` treats such a window as having no numbers.
-    - Why it matters: The display contradicts the gating rule and suggests that the account is exhausted.
-    - Suggested fix: Skip expired windows in `limits_line`, or mark them, for example "5h reset (no numbers yet)".
+None.
 
 ## Review conclusion
 
-Material issues found; fix before completing the task. CR-1 is a case where criterion 3 is not met on machines with TASK_SKIP_TOUCHES, and CR-2 is a test gap in the changed control flow. The P3 items are optional hardening.
+No material issues found. Before running `done`, the parent worker must still run `.taskcheck` (this reviewer was not allowed to run it) and record the evidence for each criterion with `tasks.py verify`.
