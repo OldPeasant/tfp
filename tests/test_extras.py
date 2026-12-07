@@ -262,6 +262,35 @@ class Extras(unittest.TestCase):
         self.assertNotIn("back on", p.stderr)
         self.assertFalse(mark.exists())
 
+    def test_a_clone_that_cannot_go_back_stops_every_command_and_keeps_the_marker(self):
+        mark = self.w / sh(self.w, "git", "rev-parse", "--git-path", "tfp-extras-branch").stdout.strip()
+        mark.write_text("no-such-branch\n")
+        sh(self.w, "git", "checkout", "-q", "--detach", "HEAD")
+        p = self.tp("status", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("ERROR", p.stderr)
+        self.assertIn("git checkout -f no-such-branch", p.stderr)
+        self.assertNotIn("required done:", p.stdout)  # the command itself did not run
+        self.assertTrue(mark.exists())  # the next command tries again
+        self.assertNotEqual(sh(self.w, "git", "symbolic-ref", "-q", "HEAD", check=False).returncode, 0)
+
+    @unittest.skipIf(os.name == "nt", "SIGTERM to the parent from sh: POSIX only")
+    def test_done_terminated_during_the_check_goes_back_to_its_branch(self):
+        # the runner (or a shell-tool timeout) sends SIGTERM to done while the check runs in the detached clone
+        self.tp("claim", "c1", "--force")
+        main_before = self.ref("main")
+        self.commit("test_c1.txt")
+        p = self.tp("done", "c1", check=False, TASK_CHECK='kill -TERM "$PPID"; sleep 3', TASK_CHORE_CHECKS="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("stopped by signal", p.stderr)
+        self.assertEqual(sh(self.w, "git", "symbolic-ref", "--short", "HEAD").stdout.strip(), "main")
+        mark = sh(self.w, "git", "rev-parse", "--git-path", "tfp-extras-branch").stdout.strip()
+        self.assertFalse((self.w / mark).exists())
+        self.assertIsNone(self.ref("extras"))  # stopped before the push
+        self.assertEqual(self.ref("main"), main_before)
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c1.md").stdout)
+        self.assertTrue((self.w / "test_c1.txt").exists())
+
     def test_required_task_still_goes_to_main(self):
         self.tp("claim", "req")
         self.commit("feature.txt")
