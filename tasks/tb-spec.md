@@ -21,8 +21,9 @@ One shared spec both demo projects implement, so they behave the same and differ
 - [x] `testbed/environments.md`: DEV/QA/PROD per project, how to reach each locally (ports or
       hostnames), what "deploy version X to env E" means for k3d and for compose.
   - verified (2026-12-07 20:37+0100 by dell26/agent-3): Reviewed testbed/environments.md: section 2 port table for DEV/QA/PROD of (a) 8081-8083/5471-5473 and (b) 8181-8183, web 8191-8193, db 5481-5483 plus shared Grafana/Prometheus/Loki/OTel/registry; section 5 deploy version X to env E for k3d (helm upgrade --install with hook Jobs) and compose (docker compose -p tfp-testbed-b-<env> up -d --wait); sections 6-7 faults and reset-dev
-- [ ] The project setup files each demo repo starts from: SPEC.md, AGENTS.md, `.taskcheck`, and a
+- [x] The project setup files each demo repo starts from: SPEC.md, AGENTS.md, `.taskcheck`, and a
       first board draft for `tba-*` / `tbb-*`.
+  - verified (2026-12-07 20:37+0100 by dell26/agent-3): testbed/project/{a,b}/ has SPEC.md, AGENTS.md (TFP AGENTS.md verbatim + Project notes), .taskcheck -> scripts/check.sh, tasks/ (6 tba-*, 7 tbb-*) + README.md seeding steps. Seeded scratch repos (git read-tree of testbed/project/<p> + tasks.py, board.py, docs/testbed-*.md copies, committed): sh .taskcheck -> 'check: skeleton ok (no app yet)', exit 0 for a and b. Board deps/touches checked by hand (no cycles, no overlapping touches without a dep path); tasks.py check against the demo boards themselves not run: TASKS_ROOT is fixed by the runner here and overriding it was denied
 
 ## Notes
 
