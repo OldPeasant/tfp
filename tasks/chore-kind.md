@@ -1,0 +1,26 @@
+---
+title: Chore kind, tier ranking, capacity cap, board sections, AGENTS.md
+status: todo
+owner:
+deps: []
+prio: 2
+parent: chore-tier
+---
+## Goal
+Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
+Goal: tasks can be chores; chores never rank above required work and at most half the active agents hold one.
+Interface for the other subtasks: `tasks.is_chore(t)` (front matter `kind: chore`); the env var `TASK_NO_CHORES=<reason>`
+(set by the runner when its token budget forbids chores) makes `offered()`/`next`/`claim` without id offer no chore;
+`tasks.chore_cap(ts)` -> (cap, held) with active agents counted from the live `status/*` branches (updated within ~10 min,
+state not stopped/finished; none known counts as 1). See the parent task `chore-tier` for the full design and Notes.
+
+## Acceptance criteria
+- [ ] Tasks can be marked as chores (`kind: chore` in the front matter; `tasks.py new <id> "<title>" --chore`).
+- [ ] `ranked()` / `next` / `claim` without id offer a chore only when no required (non-chore) task is ready; a required task always ranks above every chore, whatever their `dependents`/`prio`. `TASK_NO_CHORES` set -> no chore offered.
+- [ ] Capacity: claiming a chore (without id; with an id unless --force) is refused when at most half of the active agents (rounded down, at least 1) already hold a chore, or when a required task is ready. No human setting needed.
+- [ ] Required progress in `status`, `list` and `BOARD.md` excludes chores; chores are listed in their own section.
+- [ ] `AGENTS.md` gets a short "Chores" section: chores never before required work; behaviour-preserving only; no public API/signature changes; small diffs with concrete acceptance criteria (no "improve module X"); if a new test reveals a bug, don't fix it in the chore: file a task (or record it with `assume`); while on a real task, write noticed improvements down as chores (`new --chore`) instead of doing them.
+- [ ] Tests (new tests/test_chores.py, added to .taskcheck) for the tier ranking, TASK_NO_CHORES and the capacity cap.
+
+## Notes
+- Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.

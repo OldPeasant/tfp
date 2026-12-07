@@ -1,0 +1,21 @@
+---
+title: runner token budget and exit logic for chores
+status: todo
+owner:
+deps: [chore-kind]
+prio: 2
+parent: chore-tier
+---
+## Goal
+Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
+Goal: agents.py takes chores only with spare capacity and spare tokens (see parent `chore-tier`, Notes for the
+`rate_limit_event` format). The runner passes its verdict to sessions as `TASK_NO_CHORES=<reason>`.
+
+## Acceptance criteria
+- [ ] The runner records the latest `rate_limit_event` of each session's stream-json output (`rate_limit_info.unifiedWindows.{five_hour,seven_day}.{utilization,resetsAt}`) and publishes it with its status (key `limits`), so `agents.py status` shows per agent the utilization of each window and the time to reset.
+- [ ] Pace/reserve rule before taking a new chore: per window `elapsed = 1 - time_to_reset / window_length`; allowed only if in both windows utilization <= elapsed and utilization <= 1 - reserve (25% while required tasks are open, 5% once all are done). Required tasks are never gated. No numbers yet -> allowed (still under the cap). A running chore is not interrupted.
+- [ ] Chores are ignored by the "all tasks done, exiting" check and the "blocked" detection; chores may be taken while the agent would otherwise wait for dependencies. Once all required tasks are done, a runner that may not take a chore waits and re-checks; it exits when no chore is ready or in progress.
+- [ ] Tests fed with recorded `rate_limit_event` lines (0.02 at 10% elapsed -> allowed, 0.60 at 40% -> not, 0.80 with required tasks open -> not) and for the exit logic ignoring chores.
+
+## Notes
+- Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.

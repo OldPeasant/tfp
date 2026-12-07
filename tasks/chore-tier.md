@@ -1,10 +1,13 @@
 ---
 title: Chore tier: optional tests/refactors on an extras branch
-status: in_progress
-owner: dell26/agent-1
-deps: []
+status: todo
+owner: 
+deps: [chore-kind, chore-extras, chore-runner, chore-dashboard]
 prio: 2
-lease_until: 2026-12-07T19:45:00Z
+lease_until: 
+subtasks: chore-kind, chore-extras, chore-runner, chore-dashboard
+releases: 0
+extended: 
 ---
 ## Goal
 
@@ -78,3 +81,4 @@ Agent guidance
   Other agent CLIs (`--cmd`) may not emit it: treat that as "no numbers".
 - Open for humans: whether `extras` should also be published to the original repos, and whether refactors
   should be allowed at all or only tests to begin with.
+- split by dell26/agent-1: into chore-kind, chore-extras, chore-runner, chore-dashboard. No code yet: surveyed tasks.py/agents.py/board.py/dashboard; the task (tier ranking, capacity cap, runner token budget, done->extras, status/board/dashboard, AGENTS.md, tests) is several hours of work, so it is split along the tasks.py / done / runner / dashboard seams with an interface contract (is_chore, TASK_NO_CHORES, chore_cap) in the subtask goals. Once they are done, this task is only integration: merge what is left on wip/chore-tier (if anything), verify the acceptance criteria end to end, done.

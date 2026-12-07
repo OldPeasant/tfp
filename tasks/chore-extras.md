@@ -1,0 +1,26 @@
+---
+title: done on a chore targets the extras branch
+status: todo
+owner:
+deps: [chore-kind]
+prio: 2
+parent: chore-tier
+---
+## Goal
+Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
+Goal: a chore's code lands on the long-lived `extras` branch, never on `main` (see parent `chore-tier`).
+Suggested design: build the merge in a temporary `git worktree` (detached at origin/extras, else origin/main), merge
+origin/main, then `git merge --no-ff` the chore's commits with message `chore: <id>: <title>`; run the check there N
+times; push extras (plain push = compare-and-swap, retry on a lost race); then mark the task done on main with
+`update()` publishing only the task file, and reset the clone to @{u} so the chore commits never reach main.
+
+## Acceptance criteria
+- [ ] `done` on a chore targets `extras`, not `main`: it creates `extras` from `main` if it does not exist, merges the latest `origin/main` into `extras`, then merges the chore as one merge commit per chore (revertable / cherry-pickable on its own), runs `.taskcheck` on the result and pushes `extras`. Only main -> extras merging, never back.
+- [ ] Before marking a chore done, `done` runs the check several times (default 3, configurable) and refuses if any run fails.
+- [ ] A chore's work never reaches `main`: `done` for chores never pushes `main`; the task-file status change still goes to `main` like any board change.
+- [ ] `tasks.py status` shows how far `extras` is ahead of `main` (number of chores, changed files) and how many chores have been merged into `extras`.
+- [ ] `repos sync` publishes `main` only (unchanged behaviour): shown by a test or by reading repos.py.
+- [ ] Tests for `done` targeting `extras` including the one-merge-commit-per-chore shape, the repeated check, and main untouched.
+
+## Notes
+- Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
