@@ -371,6 +371,31 @@ exit 0
         self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "title"), "Task C")  # the winner's change stays
         self.assertEqual(self.remote("rev-parse", "board~1").stdout.strip(), winner)
 
+    def test_done_whose_push_is_refused_lands_no_code_and_works_once_allowed(self):
+        """The remote refuses the push (a hook declines it): with code and status in one --atomic push, main
+        gets no code without the status, the task stays in_progress and `done` says nothing changed. Once the
+        remote accepts pushes again, done lands both."""
+        ag = self.claimed_with_code()
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        board0 = self.remote("rev-parse", "board").stdout.strip()
+        hook = self.tmp / "remote.git" / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'board is closed' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        p = self.tp(ag, "done", "a", "--skip-check", who="agent-1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("PUSH FAILED", p.stderr, p.stdout + p.stderr)
+        self.assertIn("Nothing changed on the board", p.stderr)
+        self.assertNotIn("DONE a", p.stdout)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board0)
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "in_progress")
+        hook.unlink()
+        p = self.tp(ag, "done", "a", "--skip-check", who="agent-1", check=False)
+        self.assertIn("DONE a", p.stdout, p.stdout + p.stderr)
+        self.assertEqual(self.remote("log", "--format=%s", "-1", "main").stdout.strip(), "code for a")
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
+        self.assertEqual(self.remote("log", "--format=%s", "board").stdout.count("done: a by"), 1)
+
     def test_done_by_someone_else_is_refused_and_pushes_no_code(self):
         ag = self.claimed_with_code()
         main0 = self.remote("rev-parse", "main").stdout.strip()
@@ -722,6 +747,34 @@ class InitRefusals(Project):
         self.assertTrue((self.w / "tasks" / "a.md").exists())
         self.assertEqual(sh(self.w, "git", "rev-parse", "HEAD").stdout.strip(), main0)
 
+    def test_main_moving_during_the_push_lands_neither_ref_then_retry_migrates(self):
+        """Someone pushes to main while the move is being pushed (a hook makes it happen on the push itself):
+        the --atomic push lands neither `board` nor main's move, the local main is restored, and running
+        init again (on the new main) migrates."""
+        o = self.clone("o", "agent-9")
+        (o / "other.txt").write_text("other\n")
+        sh(o, "git", "add", "other.txt")
+        sh(o, "git", "commit", "-qm", "code of other")
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        sh(o, "git", "push", "-q", "origin", "main")
+        winner = self.remote("rev-parse", "main").stdout.strip()
+        self.remote("update-ref", "refs/heads/main", main0)
+        race_hook(self.tmp / "remote.git", "main", winner, main0)
+        p = self.tp(self.w, "board", "init", check=False)
+        self.assertTrue((self.tmp / "remote.git" / "raced-main").exists())
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED: could not push the move", p.stderr)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), winner)  # only the other push landed
+        self.assertNotIn("board", self.remote("branch", "--list").stdout.split())
+        self.assertIsNotNone(self.on_remote("main", "tasks/a.md"))
+        self.assertEqual(sh(self.w, "git", "rev-parse", "HEAD").stdout.strip(), main0)  # local main restored
+        self.assertTrue((self.w / "tasks" / "a.md").exists())
+        self.assertIn("not migrated", self.tp(self.w, "board", "where").stdout)
+        self.migrate()  # the retry catches up with main first
+        self.assertEqual(self.remote("rev-parse", "main~1").stdout.strip(), winner)
+        self.assertIsNone(self.on_remote("main", "tasks/a.md"))
+        self.assertIsNotNone(self.on_remote("board", "tasks/a.md"))
+
 
 class RunnerDetection(Project):
     def test_agents_on_board_branch(self):
@@ -731,6 +784,13 @@ class RunnerDetection(Project):
         self.migrate()
         ag = self.clone("ag", "agent-1")
         self.assertEqual(sh(ag, PY, "-c", code, env=self.env(ag)).stdout.strip(), "True")
+
+    def test_stray_board_branch_is_not_a_migrated_board_for_the_runner(self):
+        """Same rule as tasks.py (CR-2): origin/board made from an unmigrated main (main still has tasks/)."""
+        code = ("import sys; from pathlib import Path; sys.path.insert(0, '.'); import agents; "
+                "print(agents.on_board_branch(Path('.').resolve()))")
+        sh(self.w, "git", "push", "-q", "origin", "main:refs/heads/board")
+        self.assertEqual(sh(self.w, PY, "-c", code, env=self.env(self.w)).stdout.strip(), "False")
 
 
 if __name__ == "__main__":

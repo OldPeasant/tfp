@@ -403,9 +403,12 @@ def cmd_stop(a):
 
 # ---------- per-agent loop ----------
 def on_board_branch(root):
-    """True if the board lives on its own branch origin/board (tasks.py board init), not in tasks/ on main."""
+    """True if the board lives on its own branch origin/board (tasks.py board init), not in tasks/ on main.
+    As tasks.py's board_loc(): origin/board has tasks/ and the upstream (main) no longer has, so a stray
+    branch `board` made from an unmigrated main does not count."""
     sh("git", "fetch", "-q", "origin", cwd=root)
-    return sh("git", "rev-parse", "--verify", "-q", "refs/remotes/origin/board:tasks", cwd=root).returncode == 0
+    has = lambda rev: sh("git", "rev-parse", "--verify", "-q", rev, cwd=root).returncode == 0
+    return has("refs/remotes/origin/board:tasks") and not has("@{u}:tasks")
 
 
 def import_tasks(clone):
