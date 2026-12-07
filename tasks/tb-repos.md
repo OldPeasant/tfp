@@ -1,12 +1,13 @@
 ---
 title: Create and seed the two demo repos
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: [tb-spec]
 touches: [testbed/README.md]
 quality: exempt
 quality_reason: seeds other repos; TFP side is a README
 prio: 2
+lease_until: 2026-12-07T20:46:29Z
 ---
 ## Goal
 
