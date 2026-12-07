@@ -1,22 +1,29 @@
 ---
 title: token windows in the dashboard
-status: in_progress
-owner: dell26/agent-1
+status: todo
+owner: 
 deps: [chore-runner]
 prio: 2
 parent: chore-tier
-lease_until: 2026-12-07T20:50:22Z
+lease_until: 
+hold: Criterion 2 needs a human: npm is not permitted in the agent sandbox. Run: cd dashboard/web && npm ci && npm run build, fix any TS compile errors in src/app/{agents,app,board,store}.ts (never compiled
+releases: 0
+extended: 
 ---
 ## Goal
 Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
 Goal: the dashboard (board.html of `tasks.py watch`, and the Angular app in dashboard/web, rebuilt into dashboard/app) shows per agent the `limits` the runner publishes: utilization of the five-hour and seven-day windows and time to reset; and lists chores apart from required tasks.
 
 ## Acceptance criteria
-- [ ] board.html agent cards show both windows' utilization and time to reset when an agent published `limits`.
-- [ ] The Angular agents view shows the same; `npm run build` output committed in dashboard/app.
-- [ ] Required progress in the dashboards excludes chores.
+- [x] board.html agent cards show both windows' utilization and time to reset when an agent published `limits`.
+  - verified (2026-12-07 21:50+0100 by dell26/agent-1): sh .taskcheck at 3b82e59 (runs tests/test_board_limits.py: LimitRows.* 9 tests, BoardHtml.test_agent_card_shows_both_windows, test_owner_without_status_has_no_limits) -> pass, no output
+- [~] The Angular agents view shows the same; `npm run build` output committed in dashboard/app.
+  - skipped (2026-12-07 21:50+0100 by dell26/agent-1): npm/npx/node are not permitted in this agent sandbox (every call needs approval), so npm run build cannot run and dashboard/app cannot be rebuilt; Angular source changes are committed in dashboard/web/src
+- [x] Required progress in the dashboards excludes chores.
+  - verified (2026-12-07 21:50+0100 by dell26/agent-1): sh .taskcheck at 3b82e59 (test_board_limits.py: progress/todo/ready/in-progress counts and longest chain exclude chores in board.html; test_dashboard_snapshot_chain_counts_required_only for dashboard/server.py snapshot) -> pass. Angular store.ts/app.ts side checked by code review only (not compiled: npm blocked)
 
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
 - ASSUMPTION (2026-12-07 21:23+0100 by dell26/agent-1): Chores are shown in their own section (board.html: separate Chores table under Tasks; Angular board: Chores section below the columns) and in a 'chores: x/y done' stat; the progress bar, done/total, in progress, ready, waiting counts use required tasks only. The dependency graph still shows chores as before.
 - ASSUMPTION (2026-12-07 21:23+0100 by dell26/agent-1): Usage windows are shown as 5h/7d bars with % used and 'resets in ...'; a window whose resetsAt has passed shows 'reset, new numbers unknown' (as agents.py status). Bars turn amber at 75%, red at 90% (thresholds chosen, not in the spec). The Angular 'Next up' ranks required tasks before chores, like tasks.py next.
+- hold by dell26/agent-1: Criterion 2 needs a human: npm is not permitted in the agent sandbox. Run: cd dashboard/web && npm ci && npm run build, fix any TS compile errors in src/app/{agents,app,board,store}.ts (never compiled), commit dashboard/app, verify #2, then tasks.py done. Criteria 1 and 3 verified; sh .taskcheck passes; test/review reports in reviews/chore-dashboard/.
