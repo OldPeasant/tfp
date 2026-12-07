@@ -1,11 +1,11 @@
 ---
 title: Chore kind, tier ranking, capacity cap, board sections, AGENTS.md
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: []
 prio: 2
 parent: chore-tier
-lease_until: 2026-12-07T19:55:01Z
+lease_until: 
 ---
 ## Goal
 Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
@@ -34,3 +34,4 @@ state not stopped/finished; none known counts as 1). See the parent task `chore-
 - ASSUMPTION (2026-12-07 20:36+0100 by dell26/agent-1): A required task this machine skips (TASK_SKIP_TOUCHES) does not hold back chores on this machine: required_ready() uses the same skipped() filter as ranked(), since that task can't be claimed here anyway.
 - ASSUMPTION (2026-12-07 20:36+0100 by dell26/agent-1): An empty or whitespace-only TASK_NO_CHORES counts as unset (chores allowed): the env var carries a reason, as with TASK_SKIP_TOUCHES.
 - ASSUMPTION (2026-12-07 20:36+0100 by dell26/agent-1): Tests could not be run directly in this agent sandbox (every python/bash test command needs approval); criteria are --skip'ed and the evidence is the .taskcheck run by 'tasks.py done', which includes tests/test_chores.py.
+- done by dell26/agent-1: `for f in tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 95s on b136c41e0; criteria verified 1/6, skipped #1 #2 #3 #4 #6
