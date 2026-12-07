@@ -290,6 +290,36 @@ class Extras(unittest.TestCase):
         self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c1.md").stdout)
         self.assertTrue((self.w / "test_c1.txt").exists())
 
+    def test_task_files_committed_by_a_chore_go_to_main_not_only_extras(self):
+        # AGENTS.md step 7: a missing task is created with `tasks.py new` and committed with the chore's code
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.tp("new", "found", "Found while on c1", *EXEMPT)
+        sh(self.w, "git", "add", "tasks/found.md")
+        sh(self.w, "git", "commit", "-qm", "new task: found")
+        out = self.tp("done", "c1").stdout
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        self.assertIn("title: Found while on c1", self.rgit("show", "main:tasks/found.md").stdout)
+        main_files = self.rgit("ls-tree", "-r", "--name-only", "main").stdout.split()
+        self.assertNotIn("test_c1.txt", main_files)  # main keeps none of the chore's code
+        self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
+        subjects = self.rgit("log", "--format=%s", "extras").stdout.splitlines()
+        self.assertEqual(sum(s.startswith("chore: c1: ") for s in subjects), 1)
+        self.assertIn("test_c1.txt", self.rgit("ls-tree", "--name-only", "extras").stdout.split())
+        # the task file reached extras through main, not as the chore's change
+        chore_merge = self.rgit("log", "-1", "--format=%H", "--grep=^chore: c1: ", "extras").stdout.strip()
+        changed = self.rgit("diff", "--name-only", f"{chore_merge}^1", chore_merge).stdout.split()
+        self.assertEqual(changed, ["test_c1.txt"])
+        # main changes that task file later: it still merges cleanly into extras on the next chore
+        self.tp("claim", "found")
+        self.tp("release", "found", "--note", "edited on main after c1")
+        self.tp("claim", "c2", "--force")
+        self.commit("test_c2.txt")
+        self.assertIn("DONE c2 (on extras, not main)", self.tp("done", "c2").stdout)
+        self.assertEqual(self.rgit("show", "extras:tasks/found.md").stdout,
+                         self.rgit("show", "main~1:tasks/found.md").stdout)
+        self.assertIn("edited on main after c1", self.rgit("show", "extras:tasks/found.md").stdout)
+
     def test_required_task_still_goes_to_main(self):
         self.tp("claim", "req")
         self.commit("feature.txt")

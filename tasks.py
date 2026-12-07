@@ -1291,7 +1291,8 @@ def checked_ok(cmd, tid, cwd=None, what="your work merged with the latest main",
 # created from main, main is merged into it first (only main -> extras, never back), then the chore as one
 # merge commit `chore: <id>: <title>` (revertable / cherry-pickable on its own). The check runs several
 # times on that result, extras is pushed (a plain push: compare-and-swap), and only the task file's status
-# change goes to main. Humans decide what of extras to take into main.
+# change goes to main (plus task files the chore's commits changed, published first). Humans decide what of
+# extras to take into main.
 EXTRAS = "extras"
 CHORE_MERGE = "chore: "  # subject prefix of the one merge commit per chore on extras
 EXTRAS_RETURN = "tfp-extras-branch"  # in the git dir while done checks extras detached: the branch to go back to
@@ -1422,6 +1423,20 @@ def build_extras(t, chore, main, old, runs, skip_check):
         mark.unlink(missing_ok=True)
 
 
+def publish_chore_board(tid, up):
+    """The chore's own commits may change task files (`tasks.py new` output committed as AGENTS.md says, a
+    hand-edited task). Those are board changes: publish them to main (like every status change) before
+    extras is built, so they are on main's board and reach extras only through "merge main into extras"
+    (never as the chore's own change, which would conflict with later board edits on main). Returns False
+    if the push failed (lost race or refused: the caller re-syncs and retries)."""
+    files = git("diff", "--name-only", "--no-renames", up, "HEAD", "--", DIR.relative_to(ROOT).as_posix())
+    files = [f for f in files.stdout.splitlines() if f.strip()]
+    if not files:
+        return True
+    print(f"publishing {len(files)} task file(s) changed by {tid} to main: {' '.join(files)}", flush=True)
+    return publish([ROOT / f for f in files], f"board: task files from chore {tid}")
+
+
 def done_chore(a, t):
     """`done` for a chore: its code goes to extras (see above), only the task file to main, and this clone
     is reset to main afterwards, so the chore's commits never reach main from here either."""
@@ -1437,6 +1452,12 @@ def done_chore(a, t):
         err = quality_gate(a.id) or (None if a.force else owned_by_me(load()[a.id]))
         if err:
             sys.exit(err if err.startswith("REFUSED") else f"REFUSED: {err}")
+        if not publish_chore_board(a.id, up):
+            if refused():
+                push_failed(a.id, f"The remote refuses pushes to main (auth, permissions, a protected branch, a "
+                            f"hook?): the task files {a.id} changed could not be published. {a.id} is not done.")
+            print(f"publishing {a.id}'s task files lost a race; trying again", flush=True)
+            continue
         chore, main = (git("rev-parse", x).stdout.strip() for x in ("HEAD", up))
         old = fetch_extras(r)
         if old is None:
