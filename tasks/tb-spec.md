@@ -26,3 +26,4 @@ One shared spec both demo projects implement, so they behave the same and differ
 
 - D10, D21, D22, D23, D28. Lives in TFP under `testbed/` (D27).
 - Design: `docs/next-level/boards/phase-0b-test-bed.md` and `docs/next-level/decisions.md` on branch `next-level`.
+- ASSUMPTION (2026-12-07 20:36+0100 by dell26/agent-3): tba-app/tbb-app from the phase-0b draft are split into scaffold, api, signals, faults (+ web for b): one app task was well over 90 min; deploy and ci tasks kept as drafted
