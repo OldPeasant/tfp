@@ -25,3 +25,4 @@ state not stopped/finished; none known counts as 1). See the parent task `chore-
 
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
+- ASSUMPTION (2026-12-07 20:36+0100 by dell26/agent-1): A required task this machine skips (TASK_SKIP_TOUCHES) does not hold back chores on this machine: required_ready() uses the same skipped() filter as ranked(), since that task can't be claimed here anyway.
