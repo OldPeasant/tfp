@@ -1,11 +1,11 @@
 ---
 title: runner token budget and exit logic for chores
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [chore-kind]
 prio: 2
 parent: chore-tier
-lease_until: 2026-12-07T20:35:18Z
+lease_until: 
 ---
 ## Goal
 Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
@@ -27,3 +27,4 @@ Goal: agents.py takes chores only with spare capacity and spare tokens (see pare
 - ASSUMPTION (2026-12-07 20:47+0100 by dell26/agent-1): A window whose resetsAt has passed is treated as 'no numbers' (doesn't restrict chores): the new window's utilization is unknown until the next rate_limit_event, and it starts near 0.
 - ASSUMPTION (2026-12-07 20:47+0100 by dell26/agent-1): Recorded limits are merged per window (an event may name only one window) and persisted in logs/<agent>.status.json, so a restarted runner keeps gating by its last numbers until they reset. Capacity refusals are not put into TASK_NO_CHORES (tasks.py checks capacity itself); TASK_NO_CHORES carries only the token-budget verdict.
 - ASSUMPTION (2026-12-07 20:47+0100 by dell26/agent-1): After all required tasks are done, a runner that may not take a chore re-checks every 300 s (token budget/capacity) or 60 s (chores only in progress elsewhere).
+- done by dell26/agent-1: `for f in tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 188s on f03ed7835; criteria verified 4/4
