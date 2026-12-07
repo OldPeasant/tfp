@@ -20,7 +20,8 @@ times; push extras (plain push = compare-and-swap, retry on a lost race); then m
 - [ ] Before marking a chore done, `done` runs the check several times (default 3, configurable) and refuses if any run fails.
 - [ ] A chore's work never reaches `main`: `done` for chores never pushes `main`; the task-file status change still goes to `main` like any board change.
 - [ ] `tasks.py status` shows how far `extras` is ahead of `main` (number of chores, changed files) and how many chores have been merged into `extras`.
-- [ ] `repos sync` publishes `main` only (unchanged behaviour): shown by a test or by reading repos.py.
+- [x] `repos sync` publishes `main` only (unchanged behaviour): shown by a test or by reading repos.py.
+  - verified (2026-12-07 21:02+0100 by dell26/agent-3): Read repos.py (git diff of this task leaves it untouched): sync_round resets the clone to @{u} (main, lines 80/183), splits folders from that HEAD and pushes only those splits and main (lines 249-262); 'extras' appears nowhere in repos.py -> repos sync publishes main only. Also asserted by test_repos_sync_publishes_main_only in tests/test_extras.py
 - [ ] Tests for `done` targeting `extras` including the one-merge-commit-per-chore shape, the repeated check, and main untouched.
 
 ## Notes
