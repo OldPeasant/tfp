@@ -1,11 +1,11 @@
 ---
 title: Board on its own branch
-status: todo
-owner: 
+status: in_progress
+owner: dell26/agent-3
 deps: []
 touches: [tasks.py,agents.py,board.py,dashboard,tests/test_board_branch.py]
 prio: 2
-lease_until: 
+lease_until: 2026-12-07T20:52:33Z
 extended: 
 releases: 1
 ---
