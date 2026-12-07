@@ -18,8 +18,9 @@ The board lives on branch `board` (D12). `tasks.py` reads and writes it without 
       All writes (`claim`, `verify`, `assume`, `done`, ...) commit to `board` with git plumbing
       (no checkout) and push without force, keeping today's compare-and-swap and LOST RACE behaviour.
   - verified (2026-12-07 21:51+0100 by dell26/agent-3): sh .taskcheck at 741625e (runs python3 -I tests/test_board_branch.py) -> exit 0; covers Migration.test_round_trip_claim_verify_done_on_migrated_board, GiveBackOnBoard.test_graph_and_status_read_the_board_branch, Migration.test_board_writes_leave_the_agents_branch_index_and_working_tree_alone (plumbing, no checkout), ConcurrentClaims.* (CAS/LOST RACE), MainCommandsOnBoard.*
-- [ ] `done` still merges and pushes the code to main as today. Only the status change goes to
+- [x] `done` still merges and pushes the code to main as today. Only the status change goes to
       `board`.
+  - verified (2026-12-07 21:51+0100 by dell26/agent-3): sh .taskcheck at 741625e -> exit 0; DoneOnBoard.* (code to main via fast-forward CAS, only status to board, retest on main moving, atomic retry), MainCommandsOnBoard.test_done_of_a_chore_puts_code_on_extras_and_status_on_board
 - [ ] `tasks.py board init` moves an existing project's `tasks/` from main to a new `board` branch
       in one commit on each side. The runner, `board.py` and the dashboard read from `board`.
 - [ ] Projects that haven't migrated keep working unchanged (board on main), detected
