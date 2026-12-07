@@ -191,6 +191,143 @@ class Extras(unittest.TestCase):
         self.assertIn("extras: 2 chore(s) ahead of main, 3 file(s) changed; 2 chore(s) merged into extras in total",
                       out)
 
+    def other_clone(self, name, *args):
+        sh(self.tmp, "git", "clone", "-q", *args, "remote.git", name)
+        o = self.tmp / name
+        sh(o, "git", "config", "user.email", "o@t")
+        sh(o, "git", "config", "user.name", "other")
+        return o
+
+    def test_lost_push_race_on_extras_is_retried_on_top_of_the_winner(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.tp("done", "c1")
+        # another chore lands on extras while c2's check runs: c2's push loses and is rebuilt on top of it
+        o = self.other_clone("o", "-b", "extras")
+        (o / "other_chore.txt").write_text("other\n")
+        sh(o, "git", "add", "other_chore.txt")
+        sh(o, "git", "commit", "-qm", "chore: cx: another chore")
+        winner = sh(o, "git", "rev-parse", "HEAD").stdout.strip()
+        self.tp("claim", "c2", "--force")
+        self.commit("test_c2.txt")
+        flag = self.tmp / "raced"
+        race = f'if [ ! -e "{flag}" ]; then touch "{flag}"; git -C "{o}" push -q origin HEAD:refs/heads/extras; fi'
+        out = self.tp("done", "c2", TASK_CHECK=race, TASK_CHORE_CHECKS="1").stdout
+        self.assertIn("extras changed while checking; merging again", out)
+        self.assertIn("DONE c2 (on extras, not main)", out)
+        self.assertEqual(self.rgit("merge-base", "--is-ancestor", winner, "extras", check=False).returncode, 0)
+        self.assertEqual(self.rgit("log", "-1", "--format=%s", "extras").stdout.strip(), "chore: c2: Chore two")
+        files = self.rgit("ls-tree", "--name-only", "extras").stdout.split()
+        for f in ("test_c1.txt", "other_chore.txt", "test_c2.txt"):
+            self.assertIn(f, files)
+        self.assertNotIn("test_c2.txt", self.rgit("ls-tree", "--name-only", "main").stdout.split())
+        self.assertIn("status: done", self.rgit("show", "main:tasks/c2.md").stdout)
+
+    def test_remote_refusing_extras_push_fails_without_marking_done(self):
+        hook = self.tmp / "remote.git" / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = refs/heads/extras ]; then '
+                        'echo "extras is protected" >&2; exit 1; fi\ndone\nexit 0\n')
+        hook.chmod(0o755)
+        self.tp("claim", "c1", "--force")
+        main_before = self.ref("main")
+        self.commit("test_c1.txt")
+        p = self.tp("done", "c1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("PUSH FAILED", p.stderr)
+        self.assertIn("refuses pushes to extras", p.stderr)
+        self.assertIsNone(self.ref("extras"))
+        self.assertEqual(self.ref("main"), main_before)
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c1.md").stdout)
+        self.assertTrue((self.w / "test_c1.txt").exists())  # the work stays in the clone
+
+    def test_chore_without_code_commits_marks_done_and_merges_nothing(self):
+        self.tp("claim", "c1", "--force")
+        main_before = self.ref("main")
+        out = self.tp("done", "c1").stdout
+        self.assertIn("c1 has no code commits", out)
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        self.assertEqual(self.ref("extras"), main_before)  # created from main, no empty chore merge
+        self.assertNotIn("chore: c1", self.rgit("log", "--format=%s", "extras").stdout)
+        self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
+
+    def test_chore_no_longer_owned_is_refused_before_touching_extras(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.tp("drop", "c1", "--note", "not wanted any more", "--force", who="human")
+        p = self.tp("done", "c1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED", p.stderr)
+        self.assertIn("not owned by agent-1", p.stderr)
+        self.assertIsNone(self.ref("extras"))
+        self.assertIn("status: dropped", self.rgit("show", "main:tasks/c1.md").stdout)
+        self.assertTrue((self.w / "test_c1.txt").exists())
+
+    def test_ownership_lost_during_check_is_refused_and_says_work_is_on_extras(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        o = self.other_clone("o")
+        drop = (f'cd "{o}" && TASK_OWNER=human "{sys.executable}" tasks.py drop c1 --note taken-away --force '
+                '>/dev/null 2>&1; true')
+        p = self.tp("done", "c1", check=False, TASK_CHECK=drop, TASK_CHORE_CHECKS="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no longer yours", p.stderr)
+        self.assertIn("on extras", p.stderr)
+        self.assertIn("test_c1.txt", self.rgit("ls-tree", "--name-only", "extras").stdout.split())
+        self.assertIn("status: dropped", self.rgit("show", "main:tasks/c1.md").stdout)
+        self.assertNotIn("test_c1.txt", self.rgit("ls-tree", "--name-only", "main").stdout.split())
+
+    def test_main_conflicting_with_extras_is_refused_with_hold_hint(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("shared.txt", "chore version\n")
+        self.tp("done", "c1")
+        extras = self.ref("extras")
+        self.push_to_main_from_other_clone("shared.txt")  # main adds the same file differently
+        self.tp("claim", "c2", "--force")
+        self.commit("test_c2.txt")
+        p = self.tp("done", "c2", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("merging main into extras conflicts in: shared.txt", p.stderr)
+        self.assertIn("hold c2", p.stderr)
+        self.assertEqual(self.ref("extras"), extras)
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c2.md").stdout)
+        self.assertEqual(sh(self.w, "git", "worktree", "list").stdout.count("\n"), 1)  # temp worktree gone
+
+    def test_status_and_done_without_a_remote(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.tp("done", "c1")
+        self.assertIn("extras: 1 chore(s) ahead of main", self.tp("status").stdout)
+        # unreachable remote: status still works, just without the extras line
+        sh(self.w, "git", "remote", "set-url", "origin", str(self.tmp / "missing.git"))
+        p = self.tp("status")
+        self.assertNotIn("extras:", p.stdout)
+        # no remote at all: status works; done on a chore refuses (extras lives on the remote)
+        sh(self.w, "git", "remote", "remove", "origin")
+        p = self.tp("status")
+        self.assertIn("required done:", p.stdout)
+        self.assertNotIn("extras:", p.stdout)
+        self.tp("claim", "c2", "--force")
+        self.commit("test_c2.txt")
+        p = self.tp("done", "c2", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("is a chore", p.stderr)
+        self.assertIn("no upstream", p.stderr)
+
+    def test_chore_checks_setting(self):
+        def runs(value):
+            e = {k: v for k, v in os.environ.items() if not k.startswith(("TASK_", "TASKS_"))}
+            if value is not None:
+                e["TASK_CHORE_CHECKS"] = value
+            return sh(self.w, sys.executable, "-c", "import tasks; print(tasks.chore_checks())", env=e).stdout.strip()
+        self.assertEqual(runs(None), "3")
+        self.assertEqual(runs(""), "3")
+        self.assertEqual(runs("5"), "5")
+        self.assertEqual(runs("1"), "1")
+        self.assertEqual(runs("0"), "1")  # always at least once
+        self.assertEqual(runs("-2"), "1")
+        self.assertEqual(runs("abc"), "3")
+
     def test_repos_sync_publishes_main_only(self):
         # repos.py pushes what it split from HEAD after resetting the clone to its upstream (main)
         src = (SRC / "repos.py").read_text()
