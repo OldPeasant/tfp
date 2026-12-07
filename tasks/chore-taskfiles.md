@@ -5,7 +5,7 @@ owner: dell26/agent-2
 deps: [chore-extras]
 touches: [tasks.py,tests/test_extras.py]
 prio: 2
-lease_until: 2026-12-07T20:55:35Z
+lease_until: 2026-12-07T21:00:37Z
 ---
 ## Goal
 Found in the review of `chore-extras` (reviews/chore-extras/tests.md, TW-1). `done` on a chore merges all of
