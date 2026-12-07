@@ -24,8 +24,9 @@ The board lives on branch `board` (D12). `tasks.py` reads and writes it without 
 - [x] `tasks.py board init` moves an existing project's `tasks/` from main to a new `board` branch
       in one commit on each side. The runner, `board.py` and the dashboard read from `board`.
   - verified (2026-12-07 21:52+0100 by dell26/agent-3): sh .taskcheck at 741625e -> exit 0; Migration.test_init_moves_tasks_in_one_commit_on_each_side, InitRefusals.* (dirty tree, unpushed, race rollback), Migration.test_watch_and_dashboard_read_the_board_branch, RunnerDetection.test_agents_on_board_branch, StaleClone.*
-- [ ] Projects that haven't migrated keep working unchanged (board on main), detected
+- [x] Projects that haven't migrated keep working unchanged (board on main), detected
       automatically.
+  - verified (2026-12-07 21:52+0100 by dell26/agent-3): sh .taskcheck at 741625e -> exit 0; Unmigrated.test_board_stays_on_main_and_works_as_before, Unmigrated.test_stray_board_branch_made_from_main_does_not_migrate, RunnerDetection.test_stray_board_branch_is_not_a_migrated_board_for_the_runner; plus all other pre-existing suites in .taskcheck (TFP's own unmigrated board) pass
 - [ ] Tests: concurrent claims on `board` (one wins), a migration round-trip, an unmigrated project.
 
 ## Notes
