@@ -21,3 +21,4 @@ only on `extras`: a new task never reaches main's board, and a hand-edited task 
   after done; extras still gets one `chore: <id>:` merge and main keeps none of the chore's code.
 
 ## Notes
+- ASSUMPTION (2026-12-07 21:40+0100 by dell26/agent-2): done on a chore publishes the task files its commits changed (diff main..HEAD under tasks/) to main BEFORE building extras, so they reach extras only via 'merge main into extras'; if the extras build/check then fails, those board changes stay on main (harmless: AGENTS.md step 7 wants new tasks pushed anyway)
