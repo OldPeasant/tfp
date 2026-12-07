@@ -21,8 +21,9 @@ The board lives on branch `board` (D12). `tasks.py` reads and writes it without 
 - [x] `done` still merges and pushes the code to main as today. Only the status change goes to
       `board`.
   - verified (2026-12-07 21:51+0100 by dell26/agent-3): sh .taskcheck at 741625e -> exit 0; DoneOnBoard.* (code to main via fast-forward CAS, only status to board, retest on main moving, atomic retry), MainCommandsOnBoard.test_done_of_a_chore_puts_code_on_extras_and_status_on_board
-- [ ] `tasks.py board init` moves an existing project's `tasks/` from main to a new `board` branch
+- [x] `tasks.py board init` moves an existing project's `tasks/` from main to a new `board` branch
       in one commit on each side. The runner, `board.py` and the dashboard read from `board`.
+  - verified (2026-12-07 21:52+0100 by dell26/agent-3): sh .taskcheck at 741625e -> exit 0; Migration.test_init_moves_tasks_in_one_commit_on_each_side, InitRefusals.* (dirty tree, unpushed, race rollback), Migration.test_watch_and_dashboard_read_the_board_branch, RunnerDetection.test_agents_on_board_branch, StaleClone.*
 - [ ] Projects that haven't migrated keep working unchanged (board on main), detected
       automatically.
 - [ ] Tests: concurrent claims on `board` (one wins), a migration round-trip, an unmigrated project.
