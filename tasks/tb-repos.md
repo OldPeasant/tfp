@@ -32,3 +32,4 @@ Both demo repos exist, are set up as TFP projects and have their first boards.
     is refused, that is the branch protection: hold the task with that note, a human has to allow it.
 - Design: `docs/next-level/boards/phase-0b-test-bed.md` and `docs/next-level/decisions.md` on branch `next-level`.
 - ASSUMPTION (2026-12-07 21:30+0100 by dell26/agent-2): Demo repos seeded without .claude/settings.json and .claude/agents/: writing .claude/ needs an approval a headless agent can't get here. testbed/README.md step 1 asks a human to commit them before agents run on the demo repos.
+- ASSUMPTION (2026-12-07 21:30+0100 by dell26/agent-2): Rebuilt testbed/project/{a,b}/AGENTS.md from current TFP AGENTS.md (it gained the Chores section after tb-spec) before seeding, as testbed/project/README.md says; this touches files outside the task's declared touches (testbed/README.md).
