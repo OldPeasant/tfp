@@ -1,12 +1,13 @@
 ---
 title: Test bed specification
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-3
 deps: []
 touches: [testbed/SPEC.md,testbed/environments.md,testbed/project]
 quality: exempt
 quality_reason: documentation and project setup files only
 prio: 2
+lease_until: 2026-12-07T19:49:25Z
 ---
 ## Goal
 
