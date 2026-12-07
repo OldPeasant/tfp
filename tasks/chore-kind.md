@@ -18,7 +18,8 @@ state not stopped/finished; none known counts as 1). See the parent task `chore-
 ## Acceptance criteria
 - [~] Tasks can be marked as chores (`kind: chore` in the front matter; `tasks.py new <id> "<title>" --chore`).
   - skipped (2026-12-07 20:37+0100 by dell26/agent-1): sandbox refuses running tests/scratch boards; kind: chore written by new --chore and parsed in parse_text, covered by test_new_chore_writes_kind_and_is_chore_reads_it, run by .taskcheck in done
-- [ ] `ranked()` / `next` / `claim` without id offer a chore only when no required (non-chore) task is ready; a required task always ranks above every chore, whatever their `dependents`/`prio`. `TASK_NO_CHORES` set -> no chore offered.
+- [~] `ranked()` / `next` / `claim` without id offer a chore only when no required (non-chore) task is ready; a required task always ranks above every chore, whatever their `dependents`/`prio`. `TASK_NO_CHORES` set -> no chore offered.
+  - skipped (2026-12-07 20:37+0100 by dell26/agent-1): sandbox refuses running tests; covered by tier/TASK_NO_CHORES tests in tests/test_chores.py, run by .taskcheck in done
 - [ ] Capacity: claiming a chore (without id; with an id unless --force) is refused when at most half of the active agents (rounded down, at least 1) already hold a chore, or when a required task is ready. No human setting needed.
 - [ ] Required progress in `status`, `list` and `BOARD.md` excludes chores; chores are listed in their own section.
 - [x] `AGENTS.md` gets a short "Chores" section: chores never before required work; behaviour-preserving only; no public API/signature changes; small diffs with concrete acceptance criteria (no "improve module X"); if a new test reveals a bug, don't fix it in the chore: file a task (or record it with `assume`); while on a real task, write noticed improvements down as chores (`new --chore`) instead of doing them.
