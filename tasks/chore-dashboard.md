@@ -18,3 +18,4 @@ Goal: the dashboard (board.html of `tasks.py watch`, and the Angular app in dash
 
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
+- ASSUMPTION (2026-12-07 21:23+0100 by dell26/agent-1): Chores are shown in their own section (board.html: separate Chores table under Tasks; Angular board: Chores section below the columns) and in a 'chores: x/y done' stat; the progress bar, done/total, in progress, ready, waiting counts use required tasks only. The dependency graph still shows chores as before.
