@@ -10,7 +10,7 @@ Leases: with TASK_LEASE=<seconds> set (agents.py does this), a claim records
 lease has expired is "stale" and can be claimed again (a takeover), so a crashed
 machine cannot block the board. Claims without TASK_LEASE (humans) never expire.
 """
-import argparse, calendar, json, os, re, subprocess, sys, time
+import argparse, calendar, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 if __name__ == "__main__" and os.name == "nt" and not sys.flags.utf8_mode:  # Windows: UTF-8 for files,
@@ -474,11 +474,12 @@ def sync():
         git("pull", how, "--no-edit", "--autostash")  # not a conflict: fail with git's own message
 
 
-def check_cmd():
-    """The project's validation command: $TASK_CHECK, else the first line of .taskcheck, else None."""
+def check_cmd(root=None):
+    """The project's validation command: $TASK_CHECK, else the first line of .taskcheck (in `root`,
+    default ROOT), else None."""
     if os.environ.get("TASK_CHECK"):
         return os.environ["TASK_CHECK"]
-    f = ROOT / ".taskcheck"
+    f = Path(root or ROOT) / ".taskcheck"
     lines = [l.strip() for l in f.read_text().splitlines() if l.strip() and not l.startswith("#")] if f.exists() else []
     return lines[0] if lines else None
 
@@ -489,7 +490,7 @@ def check_limits():
     return (int(os.environ.get("TASK_CHECK_TIMEOUT") or 900), int(os.environ.get("TASK_CHECK_SLOW") or 120))
 
 
-def run_check(cmd, timeout=None):
+def run_check(cmd, timeout=None, cwd=None):
     """Run .taskcheck in sh on every OS (on Windows: Git for Windows' bash), so one command line works
     for the whole team. Output is decoded as UTF-8 and never fails on bytes that aren't (a tool printing
     in the console's code page must not hide the failure). After `timeout` seconds the check and
@@ -499,7 +500,7 @@ def run_check(cmd, timeout=None):
         git_root = Path(git("--exec-path").stdout.strip()).parents[2]  # <Git>/mingw64/libexec/git-core
         bash = [b for b in (git_root / "bin" / "bash.exe", git_root / "usr" / "bin" / "bash.exe") if b.exists()]
         argv = [str(bash[0]), "-c", cmd] if bash else ["cmd", "/c", cmd]
-    p = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    p = subprocess.Popen(argv, cwd=cwd or ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          encoding="utf-8", errors="replace", start_new_session=os.name != "nt")
     timed_out = False
     try:
@@ -1029,6 +1030,165 @@ def quality_gate(tid):
         "--force and --skip-check do not bypass this.")
 
 
+def checked_ok(cmd, tid, cwd=None, what="your work merged with the latest main", run=""):
+    """Run the check (in `cwd`, default ROOT); exit with REFUSED if it fails or times out, else return
+    how many seconds it took (warning if that is slow). `run` (e.g. " (run 2/3)") goes into messages."""
+    timeout, slow = check_limits()
+    t0 = time.time()
+    p = run_check(cmd, timeout, cwd=cwd)
+    secs = round(time.time() - t0)
+    tail = "\n".join((p.stdout + p.stderr).strip().splitlines()[-40:])
+    if p.timed_out:
+        sys.exit(f"{tail}\n\nREFUSED: `{cmd}`{run} did not finish within {timeout}s (TASK_CHECK_TIMEOUT), so "
+                 "nothing was verified. If your change made it hang or slow (a server left running, a "
+                 "test waiting for input), fix that and run done again. Otherwise the check itself is too "
+                 f"slow for every done: python tasks.py hold {tid} \"the check takes over {timeout}s: "
+                 "make .taskcheck faster\".")
+    if p.returncode:
+        sys.exit(f"{tail}\n\nREFUSED: `{cmd}`{run} fails on {what} "
+                 f"(exit {p.returncode}). Fix it (another task may have changed what you depend on), "
+                 f"commit, and run done again. If you cannot, see AGENTS.md \"Merge conflicts\" (c)/(d).")
+    if secs > slow:
+        print(f"warning: the check took {secs}s (aim for < {slow}s, TASK_CHECK_SLOW): it runs on every "
+              "done and every sync; move slow suites (e2e, full builds) out of .taskcheck", flush=True)
+    return secs
+
+
+# ---------- chores: the extras branch ----------
+# A chore's code never reaches main. `done` merges it into the long-lived `extras` branch instead: extras is
+# created from main, main is merged into it first (only main -> extras, never back), then the chore as one
+# merge commit `chore: <id>: <title>` (revertable / cherry-pickable on its own). The check runs several
+# times on that result, extras is pushed (a plain push: compare-and-swap), and only the task file's status
+# change goes to main. Humans decide what of extras to take into main.
+EXTRAS = "extras"
+CHORE_MERGE = "chore: "  # subject prefix of the one merge commit per chore on extras
+
+
+def chore_checks():
+    """How often `done` runs the check on a chore before it may reach extras: TASK_CHORE_CHECKS, default 3
+    (a flaky test must not reach extras)."""
+    try:
+        return max(1, int(os.environ.get("TASK_CHORE_CHECKS") or 3))
+    except ValueError:
+        return 3
+
+
+def fetch_extras(r):
+    """Update refs/remotes/<r>/extras from the remote. Returns its commit, '' if there is no extras branch
+    yet, None if the remote can't be read (push_error says why)."""
+    p = git("ls-remote", "--heads", r, f"refs/heads/{EXTRAS}", check=False)
+    if p.returncode:
+        push_error[0] = " | ".join(l.strip() for l in p.stderr.splitlines() if l.strip()) or "ls-remote failed"
+        return None
+    sha = p.stdout.split()[0] if p.stdout.split() else ""
+    if sha:
+        git("fetch", "-q", r, f"+refs/heads/{EXTRAS}:refs/remotes/{r}/{EXTRAS}")
+    else:
+        git("update-ref", "-d", f"refs/remotes/{r}/{EXTRAS}", check=False)
+    return sha
+
+
+def extras_summary():
+    """One line for `status`: how far extras is ahead of main, or None (no remote, no extras branch)."""
+    r, up = remote(), upstream()
+    if not r or not fetch_extras(r):
+        return None
+    ref = f"refs/remotes/{r}/{EXTRAS}"
+
+    def chores(rng):
+        return sum(s.startswith(CHORE_MERGE) for s in git("log", "--merges", "--format=%s", rng).stdout.splitlines())
+    files = git("diff", "--name-only", f"{up}...{ref}").stdout.split()  # what the chores changed, not main's news
+    return (f"extras: {chores(f'{up}..{ref}')} chore(s) ahead of main, {len(files)} file(s) changed; "
+            f"{chores(ref)} chore(s) merged into extras in total")
+
+
+def build_extras(t, chore, main, old, runs, skip_check):
+    """In a temporary worktree: extras (`old`, else `main`) + main + the chore as one merge commit, checked
+    `runs` times. Returns (commit to push, what was checked); exits with REFUSED on a conflict or failure."""
+    tid = t["id"]
+    wt = Path(tempfile.mkdtemp(prefix=f"tfp-extras-{tid}-"))
+    try:
+        git("worktree", "add", "-q", "--detach", str(wt), old or main)
+
+        def wgit(*a):
+            return git("-C", str(wt), *a, check=False)
+        if wgit("merge-base", "--is-ancestor", main, "HEAD").returncode:
+            if wgit("merge", "-q", "--no-ff", "--no-edit", "-m", f"Merge main into {EXTRAS}", main).returncode:
+                files = wgit("diff", "--name-only", "--diff-filter=U").stdout.split()
+                sys.exit(f"REFUSED: merging main into {EXTRAS} conflicts in: {' '.join(files)}. That is not "
+                         f"your chore's fault: a human must merge main into {EXTRAS} by hand. Run: python tasks.py "
+                         f"hold {tid} \"main no longer merges cleanly into {EXTRAS}\"")
+        if git("rev-list", "--count", f"{main}..{chore}").stdout.strip() != "0":
+            if wgit("merge", "-q", "--no-ff", "-m", f"{CHORE_MERGE}{tid}: {t['title']}", chore).returncode:
+                files = wgit("diff", "--name-only", "--diff-filter=U").stdout.split()
+                sys.exit(f"REFUSED: your chore conflicts with {EXTRAS} (another chore changed the same lines) in: "
+                         f"{' '.join(files)}. Your work is safe. Either adapt it: `git fetch {remote()} {EXTRAS}` and "
+                         f"`git merge {remote()}/{EXTRAS}`, resolve, commit, run done again; or start over on top of "
+                         f"it: python tasks.py redo {tid}")
+        else:
+            print(f"note: {tid} has no code commits: nothing of it to merge into {EXTRAS}", flush=True)
+        cmd = None if skip_check else check_cmd(wt)
+        checked = "check skipped (--skip-check)" if skip_check else "no check configured"
+        if cmd:
+            total = 0
+            for i in range(1, runs + 1):
+                print(f"checking {EXTRAS} with {tid} merged ({i}/{runs}): {cmd}", flush=True)
+                total += checked_ok(cmd, tid, cwd=wt, what=f"{EXTRAS} with your chore merged",
+                                    run=f" (run {i}/{runs})")
+            checked = f"`{cmd}` passed {runs}x in {total}s"
+        return wgit("rev-parse", "HEAD").stdout.strip(), checked
+    finally:
+        git("worktree", "remove", "--force", str(wt), check=False)
+        shutil.rmtree(wt, ignore_errors=True)
+        git("worktree", "prune", check=False)
+
+
+def done_chore(a, t):
+    """`done` for a chore: its code goes to extras (see above), only the task file to main, and this clone
+    is reset to main afterwards, so the chore's commits never reach main from here either."""
+    r, up = remote(), upstream()
+    if not up:
+        sys.exit(f"REFUSED: {a.id} is a chore: its work goes to the {EXTRAS} branch of the remote, and this "
+                 "clone has no upstream (git push -u origin main)")
+    runs = chore_checks()
+    if not a.skip_check and not check_cmd():
+        print(f"warning: no check configured (.taskcheck or TASK_CHECK); merging into {EXTRAS} untested")
+    for _ in range(5):
+        sync()
+        err = quality_gate(a.id) or (None if a.force else owned_by_me(load()[a.id]))
+        if err:
+            sys.exit(err if err.startswith("REFUSED") else f"REFUSED: {err}")
+        chore, main = (git("rev-parse", x).stdout.strip() for x in ("HEAD", up))
+        old = fetch_extras(r)
+        if old is None:
+            push_failed(a.id, f"Could not read the {EXTRAS} branch of {r}: nothing changed. Try done again.")
+        new, checked = build_extras(load()[a.id], chore, main, old, runs, a.skip_check)
+        if new == old or pushed("-q", r, f"{new}:refs/heads/{EXTRAS}", base=(r, EXTRAS, old)):
+            break
+        if refused():
+            push_failed(a.id, f"The remote refuses pushes to {EXTRAS} (auth, permissions, a protected branch, a "
+                        f"hook?): retrying won't help. {a.id} is not done; only a human can fix it.")
+        print(f"{EXTRAS} changed while checking; merging again", flush=True)
+    else:
+        sys.exit(f"BUSY: {EXTRAS} kept changing (other chores were merged); {a.id} is not done. Run done again.")
+    git("update-ref", f"refs/remotes/{r}/{EXTRAS}", new)
+    print(f"merged {a.id} into {EXTRAS} ({new[:9]})", flush=True)
+
+    def note(t):
+        cs = criteria(t["path"].read_text())
+        skipped = [f"#{n}" for n, (_, mark, _) in enumerate(cs, 1) if mark == "~"]
+        return (f"- done by {me()} (chore, merged into {EXTRAS} as {new[:9]}): {checked}; criteria verified "
+                f"{sum(m == 'x' for _, m, _ in cs)}/{len(cs)}" + (f", skipped {' '.join(skipped)}" if skipped else ""))
+    _, err = update(a.id, f"done: {a.id} by {me()}", lambda t: None if a.force else owned_by_me(t),
+                    append=note, status="done", lease_until="")  # only the task file goes to main
+    if err:
+        sys.exit(f"REFUSED: {err}. The task is no longer yours: stop working on it. (Its work is on {EXTRAS} "
+                 f"as {new[:9]} already: a human may revert it there.)")
+    git("reset", "-q", "--hard", "@{u}")  # the chore's commits are on extras: never let them reach main
+    delete_wip(a.id, src=new)
+    print(f"DONE {a.id} (on {EXTRAS}, not main)")
+
+
 def cmd_done(a):
     """Catch up with main, check every acceptance criterion was verified and the review evidence is
     complete and current, run the project check on the merged result, then mark done and push, with a
@@ -1040,10 +1200,12 @@ def cmd_done(a):
     err = None if a.force else open_criteria(a.id)
     if err:
         sys.exit(err)
+    t = load().get(a.id)
+    if t and is_chore(t):
+        return done_chore(a, t)
     cmd = None if a.skip_check else check_cmd()
     if not cmd and not a.skip_check:
         print("warning: no check configured (.taskcheck or TASK_CHECK); marking done without testing the merge")
-    timeout, slow = check_limits()
     for _ in range(3):
         sync()
         tested = git("rev-parse", "HEAD").stdout.strip()
@@ -1053,23 +1215,7 @@ def cmd_done(a):
         checked = "check skipped (--skip-check)" if a.skip_check else "no check configured"
         if cmd:
             print(f"checking merged result: {cmd}", flush=True)
-            t0 = time.time()
-            p = run_check(cmd, timeout)
-            secs = round(time.time() - t0)
-            tail = "\n".join((p.stdout + p.stderr).strip().splitlines()[-40:])
-            if p.timed_out:
-                sys.exit(f"{tail}\n\nREFUSED: `{cmd}` did not finish within {timeout}s (TASK_CHECK_TIMEOUT), so "
-                         "nothing was verified. If your change made it hang or slow (a server left running, a "
-                         "test waiting for input), fix that and run done again. Otherwise the check itself is too "
-                         f"slow for every done: python tasks.py hold {a.id} \"the check takes over {timeout}s: "
-                         "make .taskcheck faster\".")
-            if p.returncode:
-                sys.exit(f"{tail}\n\nREFUSED: `{cmd}` fails on your work merged with the latest main "
-                         f"(exit {p.returncode}). Fix it (another task may have changed what you depend on), "
-                         f"commit, and run done again. If you cannot, see AGENTS.md \"Merge conflicts\" (c)/(d).")
-            if secs > slow:
-                print(f"warning: the check took {secs}s (aim for < {slow}s, TASK_CHECK_SLOW): it runs on every "
-                      "done and every sync; move slow suites (e2e, full builds) out of .taskcheck", flush=True)
+            secs = checked_ok(cmd, a.id)
             checked = f"`{cmd}` passed in {secs}s on {tested[:9]}"
 
         def guard(t):
@@ -1601,6 +1747,9 @@ def cmd_status(a):
             items = [t for t in chores if t["status"] == k]
             if items:
                 print(f"  {k} ({len(items)}): " + ", ".join(map(show, items)))
+    ex = extras_summary()
+    if ex:
+        print(("" if chores else "\n") + ex)
     if frozen():
         print(f"\nFROZEN (no new claims): {frozen()}   (python tasks.py unfreeze)")
     held = [t for t in ts.values() if t["hold"]]
