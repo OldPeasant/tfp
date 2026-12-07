@@ -29,6 +29,19 @@ Work is tracked in `tasks/*.md`, one file per task. Git is the only source of tr
    expired) or a human changed the plan (dropped it or put it on hold): stop working on it immediately.
 9. If `next` or `claim` prints `FROZEN`, humans are changing the plan: finish a task you already own,
    but claim nothing new. Stop.
+
+## Chores
+Chores (`kind: chore`, created with `python tasks.py new <id> "<title>" --chore`) are optional extras:
+more tests, small refactors. `next`/`claim` offer one only when no required task is ready, and only to
+some of the agents at once, so required work always comes first.
+- **Behaviour-preserving only**: no new features, no public API or signature changes.
+- **Small diffs with concrete acceptance criteria** ("cover `parse_date` with invalid input tests"), never
+  "improve module X".
+- **A new test reveals a bug?** Don't fix it in the chore: file a task for it (`new`), or record it with
+  `assume`, and keep the test out of the way (e.g. marked as expected failure).
+- **While on a required task**, don't do improvements you notice: write them down as chores
+  (`new --chore`) and stay on the task.
+
 ## Evidence
 A criterion is met only when you saw it work. `verify` records what you ran and what came out, so a
 human can trust a done task without redoing it:
