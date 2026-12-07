@@ -26,7 +26,8 @@ state not stopped/finished; none known counts as 1). See the parent task `chore-
   - skipped (2026-12-07 20:37+0100 by dell26/agent-1): partial: python tasks.py status on the real board -> prints 'required done: 0/19' (no chores on board yet); chore sections covered by test_status_list_and_board_keep_chores_apart, run by .taskcheck in done
 - [x] `AGENTS.md` gets a short "Chores" section: chores never before required work; behaviour-preserving only; no public API/signature changes; small diffs with concrete acceptance criteria (no "improve module X"); if a new test reveals a bug, don't fix it in the chore: file a task (or record it with `assume`); while on a real task, write noticed improvements down as chores (`new --chore`) instead of doing them.
   - verified (2026-12-07 20:36+0100 by dell26/agent-1): Read AGENTS.md '## Chores' section (lines 33-44) -> covers never-before-required, behaviour-preserving, no API/signature changes, small diffs w/ concrete criteria, bug->new task/assume, noticed improvements -> new --chore
-- [ ] Tests (new tests/test_chores.py, added to .taskcheck) for the tier ranking, TASK_NO_CHORES and the capacity cap.
+- [~] Tests (new tests/test_chores.py, added to .taskcheck) for the tier ranking, TASK_NO_CHORES and the capacity cap.
+  - skipped (2026-12-07 20:37+0100 by dell26/agent-1): tests/test_chores.py (18 tests) exists and is listed in .taskcheck, but the sandbox refuses running it directly; it runs in done's .taskcheck
 
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
