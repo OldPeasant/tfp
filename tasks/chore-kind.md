@@ -20,7 +20,8 @@ state not stopped/finished; none known counts as 1). See the parent task `chore-
 - [ ] `ranked()` / `next` / `claim` without id offer a chore only when no required (non-chore) task is ready; a required task always ranks above every chore, whatever their `dependents`/`prio`. `TASK_NO_CHORES` set -> no chore offered.
 - [ ] Capacity: claiming a chore (without id; with an id unless --force) is refused when at most half of the active agents (rounded down, at least 1) already hold a chore, or when a required task is ready. No human setting needed.
 - [ ] Required progress in `status`, `list` and `BOARD.md` excludes chores; chores are listed in their own section.
-- [ ] `AGENTS.md` gets a short "Chores" section: chores never before required work; behaviour-preserving only; no public API/signature changes; small diffs with concrete acceptance criteria (no "improve module X"); if a new test reveals a bug, don't fix it in the chore: file a task (or record it with `assume`); while on a real task, write noticed improvements down as chores (`new --chore`) instead of doing them.
+- [x] `AGENTS.md` gets a short "Chores" section: chores never before required work; behaviour-preserving only; no public API/signature changes; small diffs with concrete acceptance criteria (no "improve module X"); if a new test reveals a bug, don't fix it in the chore: file a task (or record it with `assume`); while on a real task, write noticed improvements down as chores (`new --chore`) instead of doing them.
+  - verified (2026-12-07 20:36+0100 by dell26/agent-1): Read AGENTS.md '## Chores' section (lines 33-44) -> covers never-before-required, behaviour-preserving, no API/signature changes, small diffs w/ concrete criteria, bug->new task/assume, noticed improvements -> new --chore
 - [ ] Tests (new tests/test_chores.py, added to .taskcheck) for the tier ranking, TASK_NO_CHORES and the capacity cap.
 
 ## Notes
