@@ -19,7 +19,8 @@ Goal: agents.py takes chores only with spare capacity and spare tokens (see pare
   - verified (2026-12-07 21:13+0100 by dell26/agent-1): sh .taskcheck at fba2841 (tests/test_chore_runner.py PaceReserve.*, PaceReserveEdges.*, SeededOverPace, RequiredNeverGated, HeldChoreResumedOverBudget, CorruptSeededLimits) -> exit 0, no FAIL
 - [x] Chores are ignored by the "all tasks done, exiting" check and the "blocked" detection; chores may be taken while the agent would otherwise wait for dependencies. Once all required tasks are done, a runner that may not take a chore waits and re-checks; it exits when no chore is ready or in progress.
   - verified (2026-12-07 21:13+0100 by dell26/agent-1): sh .taskcheck at fba2841 (real agents.py runner tests: ChoreWhileWaitingForDeps, OnlyChoresBlocked, WaitsForChoreInProgressElsewhere, ChoreWithMoreLeft, OnlySkippedChoreLeft, FinishWhileWaitingForBudget) -> exit 0, no FAIL
-- [ ] Tests fed with recorded `rate_limit_event` lines (0.02 at 10% elapsed -> allowed, 0.60 at 40% -> not, 0.80 with required tasks open -> not) and for the exit logic ignoring chores.
+- [x] Tests fed with recorded `rate_limit_event` lines (0.02 at 10% elapsed -> allowed, 0.60 at 40% -> not, 0.80 with required tasks open -> not) and for the exit logic ignoring chores.
+  - verified (2026-12-07 21:13+0100 by dell26/agent-1): sh .taskcheck at fba2841 (test_under_pace_is_allowed 0.02@10%, test_over_pace_is_not 0.60@40%, test_reserve_while_required_open 0.80, plus exit-logic runner tests) -> exit 0, no FAIL
 
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
