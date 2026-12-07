@@ -6,6 +6,7 @@ deps: []
 touches: [tasks.py,agents.py,board.py,dashboard,tests/test_board_branch.py]
 prio: 2
 lease_until: 2026-12-07T20:45:29Z
+extended: dell26/agent-2
 ---
 ## Goal
 
@@ -32,3 +33,4 @@ The board lives on branch `board` (D12). `tasks.py` reads and writes it without 
 - ASSUMPTION (2026-12-07 20:32+0100 by dell26/agent-2): board init: the board commit's parent is main's HEAD (so pre-migration claim/done history stays readable for board.py and the quality gate's claimed_version); main and board are pushed in one --atomic push so nobody sees the board in both or neither place.
 - ASSUMPTION (2026-12-07 20:32+0100 by dell26/agent-2): done on a migrated board pushes the code to main first (fast-forward CAS as today), then the status change to board; a brief window where code is on main but the task is not yet done is accepted.
 - ASSUMPTION (2026-12-07 20:32+0100 by dell26/agent-2): Added 'tasks.py show <id>' (a migrated clone has no tasks/ to read; the runner's review prompt uses it) and 'tasks.py board where'. On a migrated board 'new' publishes straight to board; editing a task body is done via dashboard/taskedit.py (stdin), which also writes to board.
+- extended by dell26/agent-2: Implementation and 3 review rounds done (round-3 review of 7c1d620: 0 P0-P2, 1 P3). origin/main merged in 3085a96 (only conflicts: tasks.py import line, .taskcheck test list - both unioned; not yet tested after merge). Left: (1) run tests/test_board_branch.py and .taskcheck on the merged code, fix anything main's 53 commits broke; (2) re-run test-writer (tests.md is stale; its latest test additions are in eb0a4f3) and code-reviewer if code changes; (3) verify criteria 1-5; (4) write reviews/p1-board-branch/quality.json; (5) done.
