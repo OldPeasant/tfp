@@ -31,6 +31,11 @@ library only). Every command exits non-zero on failure.
 Podman with `podman-compose` works for the shared stack and project (b) (that is how the harness was
 tested); k3d on rootless Podman is not supported by k3d itself, use Docker for (a).
 
+**Linux is the tested platform.** Prometheus, Grafana and the log agent of the shared stack use
+host networking (`network_mode: host`), which works as expected only on Linux. Docker Desktop
+(macOS) needs its host-networking feature enabled for them to be reachable on `localhost`; that
+setup is untested.
+
 **Resources** (measured 2026-12-07 on Fedora/Podman): the shared stack (collector, Tempo, Loki,
 Prometheus, Grafana, log agent, registry) uses about **300 MB RAM** idle and **1.7 GB** of images.
 k3d (one k3s node) adds about 600 MB, and each environment (app + Postgres) about 100-150 MB, so
@@ -39,7 +44,8 @@ the registry, six Postgres volumes). These are estimates until the demo apps exi
 `tbb-app`); `tb-verify` records the real numbers.
 
 Ports (all on 127.0.0.1): 3000 Grafana, 9090 Prometheus, 3100 Loki, 3200 Tempo, 4317/4318 OTLP,
-5001 registry, 8081-8083 / 8181-8183 / 8191-8193 the apps, 5471-5473 / 5481-5483 Postgres.
+5001 registry, 6550 Kubernetes API of the k3d cluster, 8081-8083 / 8181-8183 / 8191-8193 the apps,
+5471-5473 / 5481-5483 Postgres.
 
 ## What each command does
 
@@ -87,6 +93,7 @@ request was sent.
 
 **status**: the shared stack's health, whether the cluster runs, and for each of the six environments
 the version and readiness it reports (and (b)'s frontend). The harness keeps no record of its own.
+Informational only: it changes nothing and always exits 0, also when something is down.
 
 **down**: deletes the k3d cluster, the compose projects `tfp-testbed-b-dev|qa|prod` and
 `tfp-testbed-obs` with their volumes (removed by compose label, so no compose file is needed), the

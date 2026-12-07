@@ -161,7 +161,10 @@ PROD are never reset; `seed --reset` refuses there.
 
 ## 8. What a machine needs
 
-Linux or macOS, Docker (Engine 27+ or Docker Desktop), k3d 5.x, kubectl, Helm 3, curl, Python 3.
+Linux (the tested platform), Docker Engine 27+, k3d 5.x, kubectl, Helm 3, curl, Python 3. The
+shared stack uses Linux host networking (Prometheus, Grafana and the log agent run with
+`network_mode: host`); Docker Desktop on macOS needs its host-networking feature enabled and is
+untested.
 About 4 GB free RAM with everything up (six small apps and Postgres instances, k3d, the
 observability stack) and 10 GB disk; the measured numbers and how to use the harness are in
 [bin/README.md](bin/README.md). `testbed/down` removes all of it: the cluster, the compose projects,

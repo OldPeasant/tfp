@@ -4,7 +4,7 @@ testbed/environments.md section 2 and observability/prometheus.yml, version vali
 checkouts, FAULT_* pass-through, the load mix and `load` against a local stub server, `status`,
 `down`/leftovers with a fake `docker`, CLI errors, port bindings of the shared stack and the sh
 wrappers. No Docker, k3d or network access needed. Run: python3 tests/test_testbed_harness.py"""
-import contextlib, io, json, os, random, re, shutil, socket, subprocess, sys, tempfile, threading
+import contextlib, io, json, os, random, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.machinery import SourceFileLoader
@@ -107,6 +107,21 @@ class Ports(unittest.TestCase):
         self.assertEqual(sorted(maps), sorted(
             [f"127.0.0.1:{p}:{30000 + p % 1000}@server:0" for p in (8081, 8082, 8083, 5471, 5472, 5473)]))
         self.assertIn(tb.OBS_NETWORK, create)
+        # the Kubernetes API is published on localhost only (CR-2)
+        self.assertEqual(create[create.index("--api-port") + 1], "127.0.0.1:6550")
+
+    def test_up_b_keeps_the_k3d_gateway_ports_while_the_cluster_exists(self):
+        # CR-1: `up b` after `up a` must not recreate the shared stack without compose.k3d.yaml
+        for exists, want in ((True, True), (False, False)):
+            with self.subTest(cluster_exists=exists), \
+                    mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"]), \
+                    mock.patch.object(tb, "cluster_exists", return_value=exists), \
+                    mock.patch.object(tb, "cluster_up") as cluster_up, \
+                    mock.patch.object(tb, "obs_up") as obs_up, \
+                    mock.patch.object(tb, "status", return_value=0), quiet():
+                tb.up(["b"], no_deploy=True)
+            obs_up.assert_called_once_with(with_k3d=want)
+            cluster_up.assert_not_called()
 
 
 # ---------------------------------------------------------------- versions and checkouts
@@ -177,6 +192,63 @@ class DemoRepo(unittest.TestCase):
             again = tb.checkout("b", self.v1)
         self.assertFalse((again / "marker").exists())
         self.assertEqual((again / "app.txt").read_text(), "v1\n")
+
+    def test_failing_git_archive_is_a_clean_fail(self):
+        # CR-6: a Fail with a message, not a CalledProcessError traceback
+        unknown = "0123456789ab" * 3 + "0123"
+        with quiet(), self.assertRaisesRegex(tb.Fail, "git archive"):
+            tb.checkout("b", unknown)
+
+
+class SafeMembers(unittest.TestCase):
+    """CR-5: the extraction fallback for interpreters without tarfile.data_filter."""
+
+    def setUp(self):
+        self.dest = Path(tempfile.mkdtemp(prefix="tb-tar-"))
+        self.addCleanup(shutil.rmtree, self.dest, True)
+
+    def tar(self, *entries):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            for name, kind, target in entries:
+                info = tarfile.TarInfo(name)
+                if kind == "file":
+                    info.size = 1
+                    t.addfile(info, io.BytesIO(b"x"))
+                    continue
+                if kind == "dir":
+                    info.type = tarfile.DIRTYPE
+                elif kind == "sym":
+                    info.type, info.linkname = tarfile.SYMTYPE, target
+                elif kind == "hard":
+                    info.type, info.linkname = tarfile.LNKTYPE, target
+                elif kind == "fifo":
+                    info.type = tarfile.FIFOTYPE
+                t.addfile(info)
+        buf.seek(0)
+        return tarfile.open(fileobj=buf)
+
+    def test_a_normal_archive_passes(self):
+        with self.tar(("src", "dir", None), ("src/app.py", "file", None),
+                      ("link", "sym", "src/app.py"), ("src/up", "sym", "../link"),
+                      ("hard", "hard", "src/app.py")) as t:
+            self.assertEqual(len(tb.safe_members(t, self.dest)), 5)
+
+    def test_entries_escaping_dest_are_rejected(self):
+        cases = {
+            "absolute path": [("/etc/x", "file", None)],
+            "dotdot": [("a/../../x", "file", None)],
+            "symlink out": [("l", "sym", "../outside")],
+            "absolute symlink": [("l", "sym", "/etc/passwd")],
+            "hardlink out": [("h", "hard", "../outside")],
+            "write through a symlink": [("d", "sym", "."), ("d/e", "sym", "..")],
+            "file through a symlink": [("d", "sym", "src"), ("d/x", "file", None)],
+            "special file": [("p", "fifo", None)],
+        }
+        for case, entries in cases.items():
+            with self.subTest(case=case), self.tar(*entries) as t, \
+                    self.assertRaisesRegex(tb.Fail, "unsafe entry"):
+                tb.safe_members(t, self.dest)
 
 
 # ---------------------------------------------------------------- deploy settings and faults

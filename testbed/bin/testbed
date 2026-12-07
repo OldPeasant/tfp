@@ -38,6 +38,7 @@ OBS_PROJECT = "tfp-testbed-obs"
 OBS_NETWORK = "tfp-testbed-obs"
 CLUSTER = "tfp-testbed-a"
 KUBE_CONTEXT = f"k3d-{CLUSTER}"
+K3D_API_PORT = "127.0.0.1:6550"  # Kubernetes API of the cluster, localhost only (k3d 5.x [HOST:]PORT)
 REGISTRY_CONTAINER = "k3d-tfp-testbed-registry"
 REGISTRY = "localhost:5001"
 REGISTRY_URL = "http://127.0.0.1:5001"
@@ -331,7 +332,7 @@ def cluster_up() -> None:
             ports += ["-p", f"127.0.0.1:{api_port('a', env)}:{30000 + api_port('a', env) % 1000}@server:0",
                       "-p", f"127.0.0.1:{db_port('a', env)}:{30000 + db_port('a', env) % 1000}@server:0"]
         run(["k3d", "cluster", "create", CLUSTER, "--servers", "1", "--agents", "0",
-             "--network", OBS_NETWORK,
+             "--api-port", K3D_API_PORT, "--network", OBS_NETWORK,
              "--registry-config", str(OBS_DIR / "k3d-registries.yaml"),
              "--k3s-arg", "--disable=traefik@server:0",
              "--kubeconfig-update-default", "--kubeconfig-switch-context=false",
@@ -391,16 +392,55 @@ def checkout(project: str, sha: str) -> Path:
     dest.mkdir(parents=True)
     mirror = repo_mirror(project)
     with tempfile.TemporaryFile() as tmp:
-        subprocess.run(["git", "-C", str(mirror), "archive", "--format=tar", sha], stdout=tmp,
-                       check=True)
+        p = subprocess.run(["git", "-C", str(mirror), "archive", "--format=tar", sha], stdout=tmp,
+                           stderr=subprocess.PIPE, text=False, check=False)
+        if p.returncode != 0:
+            shutil.rmtree(dest, ignore_errors=True)
+            err = (p.stderr or b"").decode("utf-8", "replace").strip()
+            raise Fail(f"git archive of {sha[:12]} ({project}) failed: {err or 'exit %d' % p.returncode}")
         tmp.seek(0)
         with tarfile.open(fileobj=tmp) as tar:
-            if sys.version_info >= (3, 12):
+            if hasattr(tarfile, "data_filter"):  # 3.12+, and backported to 3.9.17/3.10.12/3.11.4
                 tar.extractall(dest, filter="data")
             else:
-                tar.extractall(dest)
+                tar.extractall(dest, members=safe_members(tar, dest))
     (dest / ".complete").write_text(sha + "\n")
     return dest
+
+
+def safe_members(tar: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
+    """The archive's members, or Fail if one would land outside dest: absolute paths, `..`
+    components, links pointing outside dest, paths through a link, special files."""
+    root = os.path.realpath(dest)
+
+    def inside(path: str) -> bool:
+        path = os.path.normpath(path)
+        return path == root or path.startswith(root + os.sep)
+
+    links: set[str] = set()
+
+    def through_link(name: str) -> bool:
+        return any(name == l or name.startswith(l + "/") for l in links)
+
+    members = []
+    for m in tar.getmembers():
+        name = m.name
+        norm = os.path.normpath(name)
+        bad = (os.path.isabs(name) or ".." in name.replace("\\", "/").split("/")
+               or not inside(os.path.join(root, name)) or through_link(norm))
+        if not bad and m.issym():
+            bad = (os.path.isabs(m.linkname)
+                   or not inside(os.path.join(root, os.path.dirname(norm), m.linkname)))
+            links.add(norm)
+        elif not bad and m.islnk():
+            bad = (os.path.isabs(m.linkname) or not inside(os.path.join(root, m.linkname))
+                   or through_link(os.path.normpath(m.linkname)))
+        elif not bad and not (m.isfile() or m.isdir()):
+            bad = True
+        if bad:
+            raise Fail(f"unsafe entry in the demo repo archive: {name!r}")
+        members.append(m)
+    return members
 
 
 def image_ref(project: str, name: str, version: str) -> str:
@@ -719,7 +759,8 @@ def up(projects: list[str], no_deploy: bool) -> None:
         raise Fail(f"project a needs {', '.join(k3d_tools())} (testbed/bin/README.md); "
                    "`testbed up b` starts only the compose side")
     compose_cmd()
-    obs_up(with_k3d="a" in projects)
+    # keep the k3d gateway ports while a cluster exists, also for `up b` after `up a`
+    obs_up(with_k3d="a" in projects or cluster_exists())
     if "a" in projects:
         cluster_up()
     if no_deploy:
@@ -775,7 +816,7 @@ def down() -> None:
 
 
 def status() -> int:
-    """Print what runs; 0 if every environment that should run answers. Never changes anything."""
+    """Print what runs (informational only); never changes anything; always exits 0."""
     print("shared stack:")
     for name, url in OBS_CHECKS.items():
         st, _ = http_get(url)

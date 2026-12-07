@@ -293,9 +293,10 @@ class HarnessE2E(unittest.TestCase):
         # down removes everything
         p = self.tb("down")
         self.assertIn("no test bed containers", p.stdout)
-        left = sh(ROOT, "docker", "ps", "-a", "--format", "{{.Names}}").stdout
+        docker = os.environ.get("TESTBED_DOCKER", "docker")  # the engine the harness drove
+        left = sh(ROOT, docker, "ps", "-a", "--format", "{{.Names}}").stdout
         self.assertNotIn("tfp-testbed", left)
-        vols = sh(ROOT, "docker", "volume", "ls", "--format", "{{.Name}}").stdout
+        vols = sh(ROOT, docker, "volume", "ls", "--format", "{{.Name}}").stdout
         self.assertNotIn("tfp-testbed", vols)
 
 
