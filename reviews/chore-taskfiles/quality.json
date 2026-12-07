@@ -1,0 +1,21 @@
+{
+  "task_id": "chore-taskfiles",
+  "reviewed_revision": "2196060",
+  "base_commit": "b58cab1a1b8f4536ab9bc7f644d7e0f81fad4c3e",
+  "helpers": {
+    "test-writer": {"result": "completed (final run could not execute tests: sandbox denied; earlier run found TW-1)", "report": "reviews/chore-taskfiles/tests.md"},
+    "code-reviewer": {"result": "completed, 0 P0/P1/P2, 1 P3", "report": "reviews/chore-taskfiles/review.md"},
+    "fixer": {"result": "completed: CR-1 (ce442e7), TW-1 (2196060)", "report": "reviews/chore-taskfiles/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1 (first review)", "severity": "P3", "disposition": "fixed in ce442e7"},
+    {"id": "CR-2 (first review)", "severity": "P3", "disposition": "fixed in b341365 (tests for refused, lost race, busy, transient and persistent GH006 publish failures)"},
+    {"id": "TW-1", "severity": "high", "disposition": "fixed in 2196060 (skip publish on a migrated board; diff literal tasks path)"},
+    {"id": "CR-1 (final review)", "severity": "P3", "disposition": "not fixed: docstring wording only ('refused' retried); behaviour is correct and tested, a change would only touch a comment"}
+  ],
+  "validation": [
+    {"command": "sh .taskcheck (parent worker, at 2196060)", "result": "pass: no FAIL line; all 11 python suites incl. tests/test_board_branch.py and tests/test_extras.py plus tests/test_publish.sh"},
+    {"command": "sh .taskcheck (fixer, after TW-1 fix)", "result": "pass"}
+  ]
+}
