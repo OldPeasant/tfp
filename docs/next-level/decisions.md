@@ -97,3 +97,14 @@ Decisions can be revised by a later entry; old entries stay.
   triaged first. The fix is a normal task (update, full check, normal promotion), no special path.
   *Phasing:* CI scanner -> inbox items in phase 1 (it needs only kinds and the inbox); forge
   advisories as a signal source of the ops loop in phase 5.
+- **D27** (2026-12-07): **Building TFP and using TFP stay separate.** The TFP repo is the generic
+  toolset. Its branches are unaffected by next-level: `main` holds the released toolset,
+  `next-level` holds design notes and board drafts only (no code), and other branches (`paper`, ...)
+  go on as before. Next-level features are built on TFP's `main` in small, opt-in steps, so existing
+  projects keep working. They are tracked on TFP's own board (`tasks/` on main, unmigrated) or built
+  interactively. They are **used** only in project repos: the two demo repos first, real projects
+  later. Each installs TFP as SETUP.md describes and has its own board, `board`/`audit` branches
+  (D12, D15) and environments. The test bed's spec, harness and per-phase checklist are TFP's test
+  equipment and live in the TFP repo under `testbed/`, like `tests/`. The demo apps live in their
+  own repos. *Loop:* phase N lands on TFP main -> demo repos update TFP and run the phase-N
+  checklist -> problems become TFP tasks.

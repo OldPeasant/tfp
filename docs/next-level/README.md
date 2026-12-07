@@ -22,6 +22,18 @@ How we work on it: answer or challenge a question in `questions.md` (in chat is 
 moves to `decisions.md` and is folded into the topic file. When the open questions of a phase in the
 roadmap are answered, that phase becomes a task board like any other TFP project.
 
+## How we work (D27)
+| Repo | Role | Branches |
+|---|---|---|
+| TFP (this repo) | the toolset; also `testbed/` (spec, harness, per-phase checklist) | `main` = released toolset, `next-level` = design notes only, others (`paper`, ...) unaffected |
+| demo repo (a) GitLab, (b) GitHub | projects that **use** TFP next-level | their own `main`, `board`, later `audit` |
+| real projects, later | the same as the demo repos | the same |
+
+- **Build** next-level on TFP's `main` in small, opt-in steps (existing projects keep working),
+  tracked on TFP's own board (`tasks/` on main) or built interactively. No code on `next-level`.
+- **Use** it only in the project repos. When a phase lands, the demo repos update TFP and run the
+  phase's checklist in `testbed/VERIFY.md` (D10). Problems found there become TFP tasks.
+
 ## Where we stopped (2026-12-07)
 - Decisions D1-D26 in [decisions.md](decisions.md) (D26: security updates of dependencies).
 - Open in [questions.md](questions.md): Q15 (identities) and Q23 (cloud account/budget). Both are
@@ -31,6 +43,7 @@ roadmap are answered, that phase becomes a task board like any other TFP project
   [boards/phase-1-continuous-board.md](boards/phase-1-continuous-board.md). Each lists the decisions
   it makes ("Decisions to confirm"). When approved, they become tasks (`tasks.py new`; the demo repo
   tasks go on the demo repos' own boards).
+- D27 (2026-12-07): how building and using TFP are separated, see "How we work" above.
 - Human prerequisite for phase 0b: create the two demo repos (GitLab for (a), GitHub for (b)).
 - To resume in a new session: "Continue the next-level discussion in docs/next-level/: read README.md,
   decisions.md, questions.md and boards/, then go on with the review."

@@ -10,8 +10,10 @@ matters to TFP: the deploy target and the forge. Each has DEV/QA/PROD, runs **lo
 environments up. Gates, evidence and promotion are phase 3, so for now a version is deployed to an
 environment by a plain script.
 
-Where the work happens. D22 says each demo project is its own repo and is built with TFP itself. So:
-- `tb-*` tasks below the line "TFP repo" go on TFP's own board (shared spec, harness, verification).
+Where the work happens (D22, D27). Each demo project is its own repo that uses TFP. The test bed's
+spec, harness and checklist are TFP's test equipment and live in the TFP repo under `testbed/`. So:
+- `tb-*` tasks below the line "TFP repo" go on TFP's own board (`tasks/` on main) and change only
+  `testbed/`, never the toolset.
 - `tba-*` tasks go on the board of demo repo (a) and `tbb-*` on demo repo (b), once those exist.
 - **Human prerequisite** (agents can't do it): create the two repos, (a) on GitLab and (b) on GitHub,
   each with an agent token that can push branches but can't change settings. Until that is done

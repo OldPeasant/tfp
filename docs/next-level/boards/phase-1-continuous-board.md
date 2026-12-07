@@ -1,7 +1,12 @@
 # Board draft: phase 1, continuous board
 
-**Status: draft for review.** When approved, these become tasks on TFP's own board, next to the
-existing `chore-tier` and `model-aware-picking`. They use the `tasks.py split` file format.
+**Status: draft for review.** When approved, these become tasks on TFP's own board (`tasks/` on
+main), next to the existing `chore-tier` and `model-aware-picking`. They use the `tasks.py split` file
+format.
+
+Building versus using (D27): every task here changes the toolset on TFP's `main`, in opt-in steps.
+TFP's own board stays on main (unmigrated). The new features are used and verified only in the demo
+repos (`p1-verify`).
 
 Goal of the phase (06-roadmap): TFP works for a project that never ends. That takes work item kinds,
 an inbox with triage (D13), the board on its own branch (D12), an archive, priorities across kinds,
