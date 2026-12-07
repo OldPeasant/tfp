@@ -2,8 +2,8 @@
 title: Docs and agent templates for the board on its own branch
 status: todo
 owner:
-deps: [p1-board-branch]
-touches: [AGENTS.md,templates,README.md,SETUP.md]
+deps: [p1-board-branch, p1-living-spec]
+touches: [AGENTS.md,templates/claude-agents/code-reviewer.md,templates/claude-agents/test-writer.md,templates/claude-agents/fixer.md,README.md,SETUP.md]
 prio: 2
 ---
 ## Goal
