@@ -16,3 +16,9 @@ Q24 (D24), Q25 (D25).
   budget? *Suggestion:* start local only (k3d for (a), docker compose for (b)), which is enough for
   phases 0b-2; decide on the cloud part before phase 3, with a hard budget cap and everything torn
   down by script when idle.
+
+## Maintenance
+- **Q26. Security updates of dependencies.** How do we deal with necessary security updates of the
+  libraries a project uses? Can detection of security issues be automated (dependency and
+  vulnerability scanners in CI, advisories from the forge), with tasks to fix them created on the
+  board automatically, e.g. as `chore` or `bug` items through the operations loop?
