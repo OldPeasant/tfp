@@ -1456,8 +1456,14 @@ def done_chore(a, t):
             if refused():
                 push_failed(a.id, f"The remote refuses pushes to main (auth, permissions, a protected branch, a "
                             f"hook?): the task files {a.id} changed could not be published. {a.id} is not done.")
-            print(f"publishing {a.id}'s task files lost a race; trying again", flush=True)
+            failed = "main"
+            if lost_race():
+                print(f"publishing {a.id}'s task files lost a race; trying again", flush=True)
+            else:
+                print(f"publishing {a.id}'s task files to main failed ({push_error[0]}); trying again", flush=True)
+                time.sleep(RETRY_PAUSE)  # as for extras below: give the remote a moment
             continue
+        failed = EXTRAS
         chore, main = (git("rev-parse", x).stdout.strip() for x in ("HEAD", up))
         old = fetch_extras(r)
         if old is None:
@@ -1475,9 +1481,9 @@ def done_chore(a, t):
             time.sleep(RETRY_PAUSE)  # e.g. GH006 for a valid push: give the remote a moment
     else:
         if not lost_race():
-            push_failed(a.id, f"Could not push {EXTRAS} 5 times (not a lost race): {a.id} is not done. Run done "
+            push_failed(a.id, f"Could not push {failed} 5 times (not a lost race): {a.id} is not done. Run done "
                         "again later; if it keeps failing, a human must look at the remote.")
-        sys.exit(f"BUSY: {EXTRAS} kept changing (other chores were merged): {RACE_HINT} 5 times; {a.id} is not "
+        sys.exit(f"BUSY: {failed} kept changing (other agents pushed): {RACE_HINT} 5 times; {a.id} is not "
                  "done. Run done again.")
     git("update-ref", f"refs/remotes/{r}/{EXTRAS}", new)
     print(f"merged {a.id} into {EXTRAS} ({new[:9]})", flush=True)
