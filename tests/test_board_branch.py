@@ -1012,6 +1012,66 @@ class InitRefusals(Project):
         self.assertIsNotNone(self.on_remote("board", "tasks/a.md"))
 
 
+class MainCommandsOnBoard(Project):
+    """Board writes that main gained while this task was in progress (extend, confirm/reject, done of a
+    chore to `extras`) also go to `board` on a migrated project, never to a tasks/ folder on main."""
+
+    def test_extend_confirm_and_reject_write_to_board_only(self):
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.tp(ag, "claim", "a", who="agent-1")
+        self.tp(ag, "assume", "a", "first choice", who="agent-1")
+        self.tp(ag, "assume", "a", "second choice", who="agent-1")
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        self.assertIn("EXTENDED a", self.tp(ag, "extend", "a", "--note", "almost there", who="agent-1").stdout)
+        board = self.on_remote("board", "tasks/a.md")
+        self.assertEqual(field(board, "extended"), "agent-1")
+        self.assertIn("extended by agent-1: almost there", board)
+        p = self.tp(ag, "extend", "a", "--note", "again", who="agent-1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("extended for you already", p.stderr)  # judged on the board's state
+        self.assertIn("CONFIRMED a #1", self.tp(self.w, "confirm", "a", "1", who="Erika Muster").stdout)
+        self.assertIn("REJECTED a #2", self.tp(self.w, "reject", "a", "2", "--note", "use the other one",
+                                               who="Erika Muster").stdout)
+        board = self.on_remote("board", "tasks/a.md")
+        self.assertRegex(board, r"\[confirmed \S+ \S+ by Erika Muster\]: first choice")
+        self.assertRegex(board, r"\[rejected \S+ \S+ by Erika Muster: use the other one\]: second choice")
+        self.assertIn("0 assumption(s) to review", self.tp(self.w, "assumptions", "--pull").stdout)
+        log = self.remote("log", "--format=%s", "-3", "board").stdout.split("\n")
+        self.assertEqual(log[:3], ["reject: a by Erika Muster", "confirm: a by Erika Muster", "extend: a by agent-1"])
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)  # main holds code only
+        self.assertIsNone(self.on_remote("main", "tasks/a.md"))
+        self.assertFalse((self.w / "tasks").exists())
+
+    def test_done_of_a_chore_puts_code_on_extras_and_status_on_board(self):
+        """A chore's code goes to `extras` as on an unmigrated board; its status goes to `board`, and main
+        gets neither the chore's code nor a tasks/ folder."""
+        self.migrate()
+        self.assertIn("created c", self.tp(self.w, "new", "c", "Chore C", "--chore", "--quality-exempt",
+                                           "fixture: test chore").stdout)
+        ag = self.clone("ag", "agent-1")
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        self.assertIn("CLAIMED c", self.tp(ag, "claim", "c", "--force", who="agent-1").stdout)
+        (ag / "test_c.txt").write_text("more tests\n")
+        sh(ag, "git", "add", "test_c.txt")
+        sh(ag, "git", "commit", "-qm", "chore c: more tests")
+        p = self.tp(ag, "done", "c", "--skip-check", who="agent-1", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("DONE c (on extras, not main)", p.stdout)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)  # neither code nor status
+        self.assertIsNone(self.on_remote("main", "test_c.txt"))
+        self.assertIsNone(self.on_remote("main", "tasks/c.md"))
+        self.assertEqual(self.on_remote("extras", "test_c.txt"), "more tests\n")
+        self.assertIsNone(self.on_remote("extras", "tasks/c.md"))  # extras is built from main: no board there
+        self.assertEqual(self.remote("log", "-1", "--format=%s", "extras").stdout.strip(), "chore: c: Chore C")
+        board = self.on_remote("board", "tasks/c.md")
+        self.assertEqual(field(board, "status"), "done")
+        self.assertIn("merged into extras as", board)
+        self.assertEqual(self.remote("log", "-1", "--format=%s", "board").stdout.strip(), "done: c by agent-1")
+        self.assertEqual(sh(ag, "git", "rev-parse", "HEAD").stdout.strip(), main0)  # clone back on main
+        self.assertIn("extras: 1 chore(s) ahead of main", self.tp(ag, "status", who="agent-1").stdout)
+
+
 class RunnerDetection(Project):
     def test_agents_on_board_branch(self):
         code = ("import sys; from pathlib import Path; sys.path.insert(0, '.'); import agents; "
