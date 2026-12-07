@@ -111,7 +111,8 @@ class Extras(unittest.TestCase):
         files = self.rgit("ls-tree", "--name-only", "extras").stdout.split()
         for f in ("test_c1.txt", "test_c1b.txt", "test_c2.txt", "main_news.txt"):
             self.assertIn(f, files)
-        self.assertTrue(self.rgit("merge-base", "--is-ancestor", "main", "extras", check=False).returncode == 0)
+        # main as c2's done found it (before its own task-file commit) is merged into extras
+        self.assertEqual(self.rgit("merge-base", "--is-ancestor", "main~1", "extras", check=False).returncode, 0)
         main_files = self.rgit("ls-tree", "--name-only", "main").stdout.split()
         self.assertNotIn("test_c2.txt", main_files)
         # revert one chore on its own: the other stays
@@ -123,8 +124,7 @@ class Extras(unittest.TestCase):
         self.assertTrue((x / "test_c2.txt").exists())
 
     def test_check_runs_three_times_by_default_and_is_configurable(self):
-        (self.w / "count.sh").write_text('echo run >> "$COUNT_FILE"\n')
-        self.commit("count.sh")
+        self.commit("count.sh", 'echo run >> "$COUNT_FILE"\n')
         sh(self.w, "git", "push", "-q")
         count = self.tmp / "count"
         self.tp("claim", "c1", "--force")
@@ -141,8 +141,7 @@ class Extras(unittest.TestCase):
     def test_a_flaky_check_refuses_and_nothing_moves(self):
         # passes the first time, fails the second: refused, extras not created, main unchanged
         script = 'if [ -e "$FLAG" ]; then exit 1; fi; touch "$FLAG"\n'
-        (self.w / "flaky.sh").write_text(script)
-        self.commit("flaky.sh")
+        self.commit("flaky.sh", script)
         sh(self.w, "git", "push", "-q")
         self.tp("claim", "c1", "--force")
         main_before = self.ref("main")
