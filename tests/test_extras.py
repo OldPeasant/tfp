@@ -320,6 +320,136 @@ class Extras(unittest.TestCase):
                          self.rgit("show", "main~1:tasks/found.md").stdout)
         self.assertIn("edited on main after c1", self.rgit("show", "extras:tasks/found.md").stdout)
 
+    def chore_merge_changes(self, tid):
+        merge = self.rgit("log", "-1", "--format=%H", f"--grep=^chore: {tid}: ", "extras").stdout.strip()
+        self.assertTrue(merge, f"no chore merge for {tid} on extras")
+        return sorted(self.rgit("diff", "--name-only", f"{merge}^1", merge).stdout.split())
+
+    def test_a_hand_edited_task_file_goes_to_main_and_later_main_edits_merge_into_extras(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        req = self.w / "tasks" / "req.md"
+        req.write_text(req.read_text().rstrip("\n") + "\n- hand-edited by the c1 chore (fictitious note)\n")
+        sh(self.w, "git", "commit", "-qam", "edit req by hand")
+        out = self.tp("done", "c1").stdout
+        self.assertIn("publishing 1 task file(s) changed by c1 to main: tasks/req.md", out)
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        self.assertIn("hand-edited by the c1 chore", self.rgit("show", "main:tasks/req.md").stdout)
+        self.assertIn("board: task files from chore c1", self.rgit("log", "--format=%s", "main").stdout)
+        self.assertNotIn("test_c1.txt", self.rgit("ls-tree", "-r", "--name-only", "main").stdout.split())
+        self.assertEqual(self.chore_merge_changes("c1"), ["test_c1.txt"])  # not the task file
+        # main edits that same task file afterwards: the next chore's "merge main into extras" is clean
+        self.tp("claim", "req")
+        self.tp("release", "req", "--note", "released on main after c1")
+        self.tp("claim", "c2", "--force")
+        self.commit("test_c2.txt")
+        self.assertIn("DONE c2 (on extras, not main)", self.tp("done", "c2").stdout)
+        on_extras = self.rgit("show", "extras:tasks/req.md").stdout
+        self.assertIn("hand-edited by the c1 chore", on_extras)
+        self.assertIn("released on main after c1", on_extras)
+        self.assertEqual(self.chore_merge_changes("c2"), ["test_c2.txt"])
+
+    def test_a_task_file_deleted_by_a_chore_is_deleted_on_main(self):
+        self.tp("new", "obsolete", "Obsolete task (fictitious)", *EXEMPT)
+        sh(self.w, "git", "add", "tasks/obsolete.md")
+        sh(self.w, "git", "commit", "-qm", "new task: obsolete")
+        sh(self.w, "git", "push", "-q")
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        sh(self.w, "git", "rm", "-q", "tasks/obsolete.md")
+        sh(self.w, "git", "commit", "-qm", "remove obsolete task")
+        out = self.tp("done", "c1").stdout
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        main_files = self.rgit("ls-tree", "-r", "--name-only", "main").stdout.split()
+        self.assertNotIn("tasks/obsolete.md", main_files)
+        self.assertIn("tasks/req.md", main_files)  # only that file went
+        self.assertNotIn("test_c1.txt", main_files)
+        self.assertNotIn("tasks/obsolete.md", self.rgit("ls-tree", "-r", "--name-only", "extras").stdout.split())
+        self.assertEqual(self.chore_merge_changes("c1"), ["test_c1.txt"])
+        self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
+
+    def test_a_chore_without_task_file_changes_publishes_no_board_commit(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        out = self.tp("done", "c1").stdout
+        self.assertNotIn("publishing", out)
+        self.assertNotIn("board: task files from chore", self.rgit("log", "--format=%s", "main").stdout)
+        self.assertIn("DONE c1 (on extras, not main)", out)
+
+    def test_a_chore_whose_only_commits_are_task_files_merges_no_code_into_extras(self):
+        self.tp("claim", "c1", "--force")
+        self.tp("new", "found", "Found while on c1", *EXEMPT)
+        sh(self.w, "git", "add", "tasks/found.md")
+        sh(self.w, "git", "commit", "-qm", "new task: found")
+        main_before = self.ref("main")
+        out = self.tp("done", "c1").stdout
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        self.assertIn("c1 has no code commits", out)
+        self.assertIn("title: Found while on c1", self.rgit("show", "main:tasks/found.md").stdout)
+        self.assertNotIn("chore: c1", self.rgit("log", "--format=%s", "extras").stdout)
+        # extras was created from main after the task file was published
+        self.assertEqual(self.rgit("merge-base", "--is-ancestor", main_before, "extras", check=False).returncode, 0)
+        self.assertIn("tasks/found.md", self.rgit("ls-tree", "-r", "--name-only", "extras").stdout.split())
+
+    def install_main_hook(self, body):
+        hook = self.tmp / "remote.git" / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nwhile read old new ref; do\n"
+                        '  if [ "$ref" = refs/heads/main ] && '
+                        'git log -1 --format=%s "$new" | grep -q "^board: task files from chore"; then\n'
+                        f"{body}\n  fi\ndone\nexit 0\n")
+        hook.chmod(0o755)
+
+    def test_remote_refusing_the_task_file_push_fails_without_touching_extras(self):
+        self.install_main_hook('    echo "main is protected" >&2; exit 1')
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.tp("new", "found", "Found while on c1", *EXEMPT)
+        sh(self.w, "git", "add", "tasks/found.md")
+        sh(self.w, "git", "commit", "-qm", "new task: found")
+        main_before = self.ref("main")
+        p = self.tp("done", "c1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("PUSH FAILED", p.stderr)
+        self.assertIn("could not be published", p.stderr)
+        self.assertEqual(self.ref("main"), main_before)
+        self.assertIsNone(self.ref("extras"))
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c1.md").stdout)
+        # the chore's work stays in the clone, task file included
+        self.assertTrue((self.w / "test_c1.txt").exists())
+        self.assertTrue((self.w / "tasks" / "found.md").exists())
+        self.assertEqual(sh(self.w, "git", "status", "--porcelain", "--untracked-files=no").stdout.strip(), "")
+
+    def test_lost_race_publishing_task_files_is_retried_on_top_of_the_winner(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.tp("new", "found", "Found while on c1", *EXEMPT)
+        sh(self.w, "git", "add", "tasks/found.md")
+        sh(self.w, "git", "commit", "-qm", "new task: found")
+        o = self.other_clone("o")
+        (o / "main_work.txt").write_text("main work\n")
+        sh(o, "git", "add", "main_work.txt")
+        sh(o, "git", "commit", "-qm", "main: main_work.txt")
+        winner = sh(o, "git", "rev-parse", "HEAD").stdout.strip()
+        flag = self.tmp / "raced"
+        # the first publish attempt: another agent's push lands on main just before ours is accepted
+        self.install_main_hook(
+            f'    if [ ! -e "{flag}" ]; then touch "{flag}"\n'
+            "      unset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n"
+            f'      git -C "{o}" push -q origin HEAD:refs/heads/main || exit 2\n'
+            '      echo "raced" >&2; exit 1\n    fi')
+        out = self.tp("done", "c1").stdout
+        self.assertTrue(flag.exists())
+        self.assertIn("publishing c1's task files lost a race; trying again", out)
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        self.assertEqual(self.rgit("merge-base", "--is-ancestor", winner, "main", check=False).returncode, 0)
+        self.assertIn("title: Found while on c1", self.rgit("show", "main:tasks/found.md").stdout)
+        self.assertEqual(self.rgit("log", "--format=%s", "main").stdout.count("board: task files from chore c1"), 1)
+        main_files = self.rgit("ls-tree", "-r", "--name-only", "main").stdout.split()
+        self.assertIn("main_work.txt", main_files)
+        self.assertNotIn("test_c1.txt", main_files)
+        self.assertEqual(self.chore_merge_changes("c1"), ["test_c1.txt"])
+        self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
     def test_required_task_still_goes_to_main(self):
         self.tp("claim", "req")
         self.commit("feature.txt")
