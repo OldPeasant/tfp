@@ -1,10 +1,11 @@
 ---
 title: Local test bed harness (up/down/deploy/reset/load)
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-3
 deps: [tb-spec]
 touches: [testbed/bin,testbed/observability]
 prio: 2
+lease_until: 2026-12-07T20:30:55Z
 ---
 ## Goal
 
