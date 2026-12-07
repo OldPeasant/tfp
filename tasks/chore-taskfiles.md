@@ -1,0 +1,22 @@
+---
+title: done on a chore: task-file changes in the chore's commits go to main, not only extras
+status: todo
+owner:
+deps: [chore-extras]
+touches: [tasks.py,tests/test_extras.py]
+prio: 2
+---
+## Goal
+Found in the review of `chore-extras` (reviews/chore-extras/tests.md, TW-1). `done` on a chore merges all of
+the chore's local commits into `extras`, including changes under `tasks/` (a task created with `tasks.py new`
+and committed locally, as AGENTS.md step 7 says, or a hand-edited task file). Those board changes then exist
+only on `extras`: a new task never reaches main's board, and a hand-edited task file can make every later
+"merge main into extras" conflict.
+
+## Acceptance criteria
+- [ ] `done` on a chore publishes the chore's `tasks/` changes to main (as board changes, like `publish()`),
+  so they are on main's board and merge cleanly into `extras` afterwards.
+- [ ] Test in tests/test_extras.py: a chore that commits `tasks.py new` output -> the new task is on main
+  after done; extras still gets one `chore: <id>:` merge and main keeps none of the chore's code.
+
+## Notes
