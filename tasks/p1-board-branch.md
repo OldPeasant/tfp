@@ -27,7 +27,8 @@ The board lives on branch `board` (D12). `tasks.py` reads and writes it without 
 - [x] Projects that haven't migrated keep working unchanged (board on main), detected
       automatically.
   - verified (2026-12-07 21:52+0100 by dell26/agent-3): sh .taskcheck at 741625e -> exit 0; Unmigrated.test_board_stays_on_main_and_works_as_before, Unmigrated.test_stray_board_branch_made_from_main_does_not_migrate, RunnerDetection.test_stray_board_branch_is_not_a_migrated_board_for_the_runner; plus all other pre-existing suites in .taskcheck (TFP's own unmigrated board) pass
-- [ ] Tests: concurrent claims on `board` (one wins), a migration round-trip, an unmigrated project.
+- [x] Tests: concurrent claims on `board` (one wins), a migration round-trip, an unmigrated project.
+  - verified (2026-12-07 21:52+0100 by dell26/agent-3): sh .taskcheck at 741625e -> exit 0 (49 tests in tests/test_board_branch.py): ConcurrentClaims.test_concurrent_claims_on_board_one_wins, Migration.test_round_trip_claim_verify_done_on_migrated_board, NoRemote.test_local_board_branch_round_trip, Unmigrated.test_board_stays_on_main_and_works_as_before
 
 ## Notes
 
