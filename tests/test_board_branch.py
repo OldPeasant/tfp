@@ -183,6 +183,30 @@ class Migration(Project):
         self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "title"), "Task B edited")
         self.assertIsNone(self.on_remote("main", "tasks/b.md"))
 
+    def test_board_writes_leave_the_agents_branch_index_and_working_tree_alone(self):
+        """Writes are plumbing commits on `board` (no checkout, a private index): the agent's staged and
+        unstaged work, its branch and its HEAD are exactly as before, and main gets nothing."""
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.tp(ag, "claim", "a", who="agent-1")
+        head0 = sh(ag, "git", "rev-parse", "HEAD").stdout.strip()
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        (ag / "staged.txt").write_text("staged work\n")
+        sh(ag, "git", "add", "staged.txt")
+        (ag / "loose.txt").write_text("not staged\n")
+        self.tp(ag, "verify", "a", "1", "ran it -> ok", who="agent-1")
+        self.tp(ag, "assume", "a", "picked the simple option", who="agent-1")
+        self.assertIn("- [x] a works", self.on_remote("board", "tasks/a.md"))
+        self.assertIn("ASSUMPTION", self.on_remote("board", "tasks/a.md"))
+        self.assertEqual(sh(ag, "git", "diff", "--cached", "--name-only").stdout.split(), ["staged.txt"])
+        self.assertEqual(sh(ag, "git", "rev-parse", "HEAD").stdout.strip(), head0)
+        self.assertEqual(sh(ag, "git", "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "main")
+        self.assertEqual((ag / "loose.txt").read_text(), "not staged\n")
+        self.assertFalse((ag / "tasks").exists())  # the board is never checked out into the clone
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        leftovers = list((ag / ".git").glob("tfp-board-index*"))
+        self.assertEqual(leftovers, [])  # the private index is removed after each write
+
     def test_watch_and_dashboard_read_the_board_branch(self):
         self.migrate()
         ag = self.clone("ag", "agent-1")
@@ -216,6 +240,23 @@ class ConcurrentClaims(Project):
         claims = self.remote("log", "--format=%s", "board").stdout.count("claim: a by")
         self.assertEqual(claims, 1)
         self.assertIsNone(self.on_remote("main", "tasks/a.md"))
+
+    def test_concurrent_claims_of_different_tasks_all_land(self):
+        """Compare-and-swap without losing writes: claims of different tasks race on `board`, a loser of
+        the push race retries on the winner's state and still gets its own task; every claim is kept."""
+        self.migrate()
+        self.tp(self.w, "new", "c", "Task C")
+        self.tp(self.w, "new", "d", "Task D")
+        wanted = ["a", "c", "d"]
+        clones = [self.clone(f"ag{i}", f"agent-{i}") for i in range(len(wanted))]
+        with ThreadPoolExecutor(len(clones)) as ex:
+            res = list(ex.map(lambda i: self.tp(clones[i], "claim", wanted[i], who=f"agent-{i}", check=False),
+                              range(len(clones))))
+        for i, p in enumerate(res):
+            self.assertIn(f"CLAIMED {wanted[i]}", p.stdout, p.stdout + p.stderr)
+            self.assertEqual(field(self.on_remote("board", f"tasks/{wanted[i]}.md"), "owner"), f"agent-{i}")
+        log = self.remote("log", "--format=%s", "board").stdout
+        self.assertEqual(sum(log.count(f"claim: {t} by") for t in wanted), 3)
 
     def test_claim_that_loses_the_push_race_is_rejudged_on_the_winners_state(self):
         """Another agent's claim lands on `board` while ours is being pushed (a remote hook makes the race
@@ -395,6 +436,19 @@ exit 0
         self.assertEqual(self.remote("log", "--format=%s", "-1", "main").stdout.strip(), "code for a")
         self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
         self.assertEqual(self.remote("log", "--format=%s", "board").stdout.count("done: a by"), 1)
+
+    def test_done_without_new_code_changes_only_the_board(self):
+        """Nothing to push to main (HEAD is main): done lands the status on `board` alone, main stays."""
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        self.tp(ag, "claim", "a", who="agent-1")
+        self.tp(ag, "verify", "a", "1", "ran it -> ok", who="agent-1")
+        main0 = self.remote("rev-parse", "main").stdout.strip()
+        p = self.tp(ag, "done", "a", "--skip-check", who="agent-1", check=False)
+        self.assertIn("DONE a", p.stdout, p.stdout + p.stderr)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "done")
+        self.assertIsNone(self.on_remote("main", "tasks/a.md"))
 
     def test_done_by_someone_else_is_refused_and_pushes_no_code(self):
         ag = self.claimed_with_code()
@@ -608,6 +662,20 @@ class StaleClone(Project):
         old = self.clone("old", "agent-1")
         self.migrate()
         self.assertIn("watching origin/board", self.tp(old, "watch", "--once").stdout)
+
+    def test_dashboard_in_a_clone_that_has_not_fetched_the_migration(self):
+        """The dashboard server fetches before it picks the ref (CR-7): its first refresh in a clone from
+        before `board init` shows the board branch with every task, not main's emptied tasks/."""
+        old = self.clone("old", "agent-1")
+        self.migrate()
+        self.tp(self.w, "claim", "a", who="human")
+        code = ("import sys; from pathlib import Path; sys.path.insert(0, 'dashboard'); import server; "
+                "server.load_modules(Path('.').resolve()); b = server.Board(20); b.refresh(); "
+                "print(b.ref(), b.error); print(sorted((t['id'], t['status']) for t in b.data['tasks']))")
+        p = sh(old, PY, "-c", code, env=self.env(old), check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("origin/board None", p.stdout)
+        self.assertIn("[('a', 'in_progress'), ('b', 'todo')]", p.stdout)
 
     def test_branch_without_upstream_still_fetches_the_board(self):
         """A local branch with no upstream: writes go to origin/board, so reads and retries must fetch it,

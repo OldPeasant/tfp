@@ -4,12 +4,13 @@ Date: 2026-12-07
 
 Task: p1-board-branch (Board on its own branch)
 
-Scope: task commits 7069d7403ecd493409699988179c9cf045547bda..e1bc9356261d5654c1af0c3c10577d837626ba6f (base supplied by the parent worker). Measured HEAD a4eb5394ee86313daa761ec46fd5b8bd0dad5a4c is the rebased task commit. `git diff e1bc935 HEAD` only differs in `tasks/p1-board-branch.md`, so the code is identical. Production files in scope: `tasks.py`, `agents.py`, `board.py`, `dashboard/server.py`, `dashboard/taskedit.py`, `.taskcheck`. Uncommitted at test time: only `tests/test_board_branch.py` (this report's tests) and `reviews/`.
+Scope: task commits 8f11da74471a58a162eca7bcab2cdb0772b33f9e..2d2b81dbb265fa869dcf4ea768e0c4b38a4e2192 (base and range supplied by the parent worker): ee80f38 (implementation), 0d96bf8 (tests), 7e3b165 and cb6ac1e (fixes for review CR-1..CR-8), 2d2b81d (fix report). 98ec449 and 33f592a in the same range only add/edit `tasks/p1-board-docs.md` (board bookkeeping, not this task's code) and are excluded. Production files in scope: `tasks.py`, `agents.py`, `board.py`, `dashboard/server.py`, `dashboard/taskedit.py`; `.taskcheck` (one-line test-list change, configuration only). This report replaces the earlier one, which described the code before the review fixes. Uncommitted at test time: only `tests/test_board_branch.py` (this report's 4 new tests).
 
 Requirements:
-- Acceptance criteria of `tasks/p1-board-branch.md` (`python tasks.py show p1-board-branch`) and its recorded assumptions
-- AGENTS.md (task protocol, quality gate), `templates/quality/QUALITY.md` (gate contract used in the sandbox)
-- Parent worker's instructions (suggested gaps)
+- Acceptance criteria and recorded assumptions of `p1-board-branch` (`python tasks.py show p1-board-branch`)
+- `reviews/p1-board-branch/review.md` (CR-1..CR-8) and `reviews/p1-board-branch/fixes.md` (the changed behaviour to re-check)
+- AGENTS.md (task protocol, quality gate); `templates/quality/QUALITY.md` (gate contract used by the quality-gate tests)
+- Parent worker's instructions (atomic done push, stricter board detection, init rollback, no-upstream fetch, watch/dashboard refetch)
 
 ## Test files changed
 
@@ -17,94 +18,83 @@ Requirements:
 
 ## Tests added or updated
 
-Count: 20 new tests (the file now has 27; the 7 existing tests are unchanged). I also fixed the test helper `field()`: its regex used `^name:\s*(.*)$`, and `\s*` crossed the newline, so an empty field (e.g. `hold:`) read the next line. It now uses `[ \t]*`. All earlier assertions compare non-empty fields, so none of them is weakened.
+Count: 4 new tests (the file now has 38; no existing test was changed, weakened or skipped).
 
 New tests:
-- `DoneOnBoard.test_main_moving_during_the_check_triggers_a_retest`: another agent's code lands on main while `.taskcheck` runs. `done` prints "main changed while checking; checking again" and runs the check twice. main is `code for a` on top of the other code (fast-forward). The done note on the board names the final main hash, and main has no tasks/.
-- `DoneOnBoard.test_code_push_losing_the_race_is_retested_not_pushed_unchecked`: a pre-receive hook moves main while our code push is in flight. The push is refused (no force), `done` catches up and runs the check again before pushing. There is exactly one `done:` commit on the board.
-- `DoneOnBoard.test_status_push_losing_the_board_race_is_retried_after_the_code_landed`: the code lands on main and the board push loses to another change. The board push is retried on top of the winner (the winner's task c is kept, `board~1` is the winner), and the code is on main exactly once.
-- `DoneOnBoard.test_done_by_someone_else_is_refused_and_pushes_no_code`
-- `QualityGateOnBoard.test_evidence_is_required_and_then_accepted` (docs/QUALITY.md on main, evidence committed with the code)
-- `QualityGateOnBoard.test_planned_exemption_is_read_from_the_claim_on_the_board`
-- `QualityGateOnBoard.test_exemption_claimed_before_the_migration_still_counts`: the board commit's parent is main, so a claim made before `board init` stays readable for `claimed_version`.
-- `QualityGateOnBoard.test_exemption_added_after_the_claim_does_not_count`: the worker hand-edits `quality: exempt` onto `board` after its claim, and `done` refuses with no code pushed.
-- `GiveBackOnBoard.test_redo_saves_the_attempt_and_keeps_the_task`
-- `GiveBackOnBoard.test_redo_of_a_task_owned_by_another_agent_is_refused`
-- `GiveBackOnBoard.test_split_writes_subtasks_to_the_board_and_work_to_wip` (one board commit with a, a1 and a2; work on wip/a; nothing on main)
-- `GiveBackOnBoard.test_hold_unhold_drop_undrop` (todo hold, claimed hold with work to wip/, drop, double drop refused, undrop; main never moves)
-- `GiveBackOnBoard.test_graph_and_status_read_the_board_branch` (graph BOARD.md/board.html, list, `show` of an unknown id)
-- `StaleClone.test_clone_made_before_the_migration_follows_the_board`
-- `NoRemote.test_local_board_branch_round_trip` (no remote: `board init` makes a local `board` branch; claim/verify/done/new as local CAS commits; HEAD stays on main; clean tree)
-- `InitRefusals.test_dirty_tree_is_refused`
-- `InitRefusals.test_unpushed_commits_are_refused`
-- `InitRefusals.test_no_tasks_folder_is_refused`
-- `InitRefusals.test_existing_remote_board_branch_without_tasks_is_not_overwritten` (the atomic push with force-with-lease refuses; the local move is undone; main is unchanged on both sides)
-- `RunnerDetection.test_agents_on_board_branch` (`agents.on_board_branch` is False before the migration and True after it)
+- `Migration.test_board_writes_leave_the_agents_branch_index_and_working_tree_alone` (AC1 "plumbing, no checkout"): after a claim, the agent stages one file and leaves another untracked, then runs `verify` and `assume`. Both changes land on `origin/board`. The agent's staged set, HEAD, branch (`main`) and untracked file are unchanged, no `tasks/` appears in the clone, main on the remote does not move, and no `tfp-board-index*` file is left in `.git`.
+- `ConcurrentClaims.test_concurrent_claims_of_different_tasks_all_land` (AC1 CAS without lost writes): three clones claim three different tasks at once on the migrated board. Every claim reports CLAIMED, every owner is right on `board`, and the board log has exactly the three claim commits. The losers of the push race re-read the winner's state and retry, so none of the writes is lost.
+- `DoneOnBoard.test_done_without_new_code_changes_only_the_board` (AC2, `publish_board(with_code=True)` with HEAD == upstream): `done` with no code commits lands the status on `board` alone. main is unchanged and gets no `tasks/`.
+- `StaleClone.test_dashboard_in_a_clone_that_has_not_fetched_the_migration` (AC3, CR-7 for `dashboard/server.py`): in a clone made before `board init`, the first `server.Board.refresh()` fetches and then picks the ref. It shows `origin/board` with no error and both tasks with their board status (a in_progress, b todo), not main's emptied `tasks/`. The existing test only covered `watch` for this case.
+
+Changed behaviour after the review, and where it is tested (existing tests in the task commits, re-checked against the final code):
+- `done` pushes code and board status in one `--atomic` push (CR-3): `DoneOnBoard.test_board_push_losing_the_race_lands_neither_then_both_on_retry` (a hook records that the losing attempt landed no code on main), `test_code_push_losing_the_race_is_retested_not_pushed_unchecked`, `test_done_whose_push_is_refused_lands_no_code_and_works_once_allowed`, `test_main_moving_during_the_check_triggers_a_retest`; new `test_done_without_new_code_changes_only_the_board`.
+- `board_loc` needs `tasks/` on board and none on the code branch (CR-2): `Unmigrated.test_stray_board_branch_made_from_main_does_not_migrate` (local and remote stray branch), `RunnerDetection.test_stray_board_branch_is_not_a_migrated_board_for_the_runner`, `StaleClone.test_branch_without_upstream_still_fetches_the_board` (code ref falls back to HEAD).
+- init rollback (CR-1, CR-8): `InitRefusals.test_existing_remote_board_branch_without_tasks_is_not_overwritten`, `InitRefusals.test_main_moving_during_the_push_lands_neither_ref_then_retry_migrates`, `NoRemote.test_init_with_an_existing_board_branch_without_tasks_undoes_the_move`. The mktree-failure branch (Windows `tasks\r`) is not reachable on Linux.
+- no-upstream fetch (CR-4): `StaleClone.test_branch_without_upstream_still_fetches_the_board`.
+- watch/dashboard refetch (CR-7): `StaleClone.test_watch_in_a_clone_that_has_not_fetched_the_migration`; new `StaleClone.test_dashboard_in_a_clone_that_has_not_fetched_the_migration`.
 
 ## Requirement coverage
 
 | Requirement | Tests | Command | Result |
 |---|---|---|---|
-| AC1: reads come from origin/board; writes are plumbing commits pushed without force (CAS, LOST RACE) | existing: `test_round_trip_claim_verify_done_on_migrated_board`, `test_new_freeze_heartbeat_release_and_dashboard_edit_write_to_board`, `test_claim_that_loses_the_push_race_is_rejudged_on_the_winners_state`; new: `GiveBackOnBoard.*`, `StaleClone.*`, `test_status_push_losing_the_board_race_is_retried_after_the_code_landed` | `sh .taskcheck` | Pass |
-| AC2: `done` merges and pushes code to main as today; only the status goes to board | existing round trip; new `DoneOnBoard.*` (retest when main moves during the check, code push race, board push race, refusal) and `QualityGateOnBoard.*` | `sh .taskcheck` | Pass |
-| AC3: `board init` moves tasks/ in one commit per side; runner, board.py and dashboard read board | existing `test_init_moves_tasks_in_one_commit_on_each_side`, `test_watch_and_dashboard_read_the_board_branch`; new `InitRefusals.*`, `NoRemote.*`, `RunnerDetection.*`, `test_graph_and_status_read_the_board_branch` | `sh .taskcheck` | Pass |
-| AC4: unmigrated projects keep working, detected automatically | existing `Unmigrated.test_board_stays_on_main_and_works_as_before`; new `RunnerDetection` (False before migration); the other suites in `.taskcheck` all run unmigrated | `sh .taskcheck` | Pass |
-| AC5: tests for concurrent claims (one wins), migration round trip, unmigrated project | existing `ConcurrentClaims.*`, `Migration.*`, `Unmigrated.*` | `sh .taskcheck` | Pass |
-| Dashboard server/taskedit regression (dashboard/test_dashboard.py) | existing suite | `python3 -I dashboard/test_dashboard.py` | Not run: the sandbox denied permission for this command |
-| Push race / push failure regressions | `tests/test_push_race.py`, `tests/test_push_failure.py` | `python3 -I tests/test_push_race.py`, `python3 -I tests/test_push_failure.py` | Not run: the sandbox denied permission for these commands |
+| AC1: all reads from origin/board; all writes are plumbing commits pushed to `board` without force, CAS and LOST RACE kept | `Migration.test_round_trip_claim_verify_done_on_migrated_board`, `Migration.test_new_freeze_heartbeat_release_and_dashboard_edit_write_to_board`, new `Migration.test_board_writes_leave_the_agents_branch_index_and_working_tree_alone`, `ConcurrentClaims.*` (incl. new `test_concurrent_claims_of_different_tasks_all_land`), `GiveBackOnBoard.*`, `StaleClone.*`, `NoRemote.test_local_board_branch_round_trip` | `sh .taskcheck` | Pass |
+| AC2: `done` merges and pushes code to main as today; only the status change goes to `board` (now in one atomic push) | `DoneOnBoard.*` (6 tests incl. new `test_done_without_new_code_changes_only_the_board`), `QualityGateOnBoard.*`, round trip | `sh .taskcheck` | Pass |
+| AC3: `board init` moves tasks/ in one commit on each side; runner, board.py and dashboard read `board` | `Migration.test_init_moves_tasks_in_one_commit_on_each_side`, `Migration.test_watch_and_dashboard_read_the_board_branch`, `InitRefusals.*` (5), `NoRemote.*` (2), `RunnerDetection.*` (2), `GiveBackOnBoard.test_graph_and_status_read_the_board_branch`, `StaleClone.test_watch_in_a_clone_that_has_not_fetched_the_migration`, new `StaleClone.test_dashboard_in_a_clone_that_has_not_fetched_the_migration` | `sh .taskcheck` | Pass |
+| AC4: unmigrated projects keep working unchanged, detected automatically | `Unmigrated.*` (2), `RunnerDetection.*` (False before the migration and for a stray branch); every other suite in `.taskcheck` runs on an unmigrated board | `sh .taskcheck` | Pass |
+| AC5: tests for concurrent claims (one wins), a migration round trip, an unmigrated project | `ConcurrentClaims.test_concurrent_claims_on_board_one_wins`, `Migration.test_round_trip_claim_verify_done_on_migrated_board`, `Unmigrated.test_board_stays_on_main_and_works_as_before` | `sh .taskcheck` | Pass |
+| Dashboard regression suite | `dashboard/test_dashboard.py` | `python3 -I dashboard/test_dashboard.py` | Not run: direct `python3` is denied in this sandbox |
+| Push race / push failure regressions (unmigrated paths in `pushed()`/`update()`, which this task changed) | `tests/test_push_race.py`, `tests/test_push_failure.py` | `python3 -I tests/test_push_race.py`, `python3 -I tests/test_push_failure.py` | Not run: direct `python3` is denied in this sandbox, and neither file is in `.taskcheck` |
 
 ## Focused test execution
 
 Command:
 
-`python3 -I tests/test_board_branch.py`: the sandbox refused permission, so the file was run via `sh .taskcheck`, which runs it first with the same command.
+`sh .taskcheck`. Direct `python3 -I tests/test_board_branch.py` is denied in this sandbox. `.taskcheck` runs that file first with the same command and prints its tail on failure.
 
 Result:
 
-Pass (27 tests). The first `.taskcheck` run showed 2 failures, both test-side and fixed: the `field()` regex bug, and a test that used `dashboard/taskedit.py`, which correctly refuses to edit an in-progress task. That test now hand-edits the board branch instead. The second run passed all 27 tests in about 18 s.
+Pass (38 tests in tests/test_board_branch.py, including the 4 new ones, on the first run).
 
 ## Full test execution
 
 Command:
 
-`sh .taskcheck` (test_board_branch, test_skip_touches, test_sync_merge, test_assumptions, test_done_gate, test_wip_backup, test_quality_gate, test_overbudget, test_publish.sh)
+`sh .taskcheck` (tests/test_board_branch.py, test_skip_touches, test_sync_merge, test_assumptions, test_done_gate, test_wip_backup, test_quality_gate, test_overbudget, test_chores, tests/test_publish.sh)
 
 Result:
 
-Pass on the final snapshot. Note: on the run before it, `tests/test_overbudget.py` failed the first time and passed (9 tests OK) when `.taskcheck` re-ran it for the tail output. The next full run passed. This looks like a pre-existing flake in that suite, unrelated to this task's code or tests. It was not investigated further.
+Pass (exit 0, no output). It ran on the snapshot listed under Coverage, after the last test edit.
 
-Not run (permission denied in this sandbox): `dashboard/test_dashboard.py`, `tests/test_push_race.py`, `tests/test_push_failure.py`. These should be run by the parent worker or a human.
+Not run (direct `python3` denied): `dashboard/test_dashboard.py`, `tests/test_push_race.py`, `tests/test_push_failure.py`. The parent worker or a human should run them. They cover code this task changed (`dashboard/server.py`, `pushed()` with a list of bases, `update()`).
 
 ## .taskcheck
 
 Result:
 
-Pass (final run on test-file sha256 f61f3b4da5d35d18799ffde470f810369a3ee2d987ec76cdecbb29d098c30ef8)
+Pass (same run as above).
 
 ## Bugs found
 
-None. No production defect was found. Every new test passed against the unmodified production code.
+None. No production defect was found, and all 4 new tests passed against the unmodified production code.
 
-Observations (not defects, for the parent to judge):
-- `agents.on_board_branch` hard-codes the remote `origin`. `cmd_start` already requires an upstream and agents clone from `origin`, so this has no effect today.
-- After a successful code push, `done` leaves a short window in which the code is on main but the task is not yet `done` on the board (an accepted, recorded assumption). If every board push then fails, the code stays on main and the task stays in_progress. No test forces that persistent failure.
+Observation (not a defect, for the parent to judge): `agents.on_board_branch` still hard-codes the remote `origin`, while `tasks.board_loc` uses the upstream's remote. Agents always clone from `origin` (`cmd_start`), so this has no effect today.
 
 ## Coverage
 
-Status: unavailable. The project has no coverage tooling configured: no coverage.py config, no coverage command in `.taskcheck`, and the suites are stdlib `unittest` scripts that run `tasks.py` as subprocesses. Measuring subprocess coverage would need coverage.py installed plus subprocess configuration (`COVERAGE_PROCESS_START`/sitecustomize), which is outside a test-writer's authority (no installs, no config changes).
+Status: unavailable. No coverage tooling is configured in this project: there is no coverage config, `.taskcheck` has no coverage command, and the suites are stdlib `unittest` scripts that run `tasks.py` in subprocesses. Measuring it would need coverage.py with subprocess configuration (`COVERAGE_PROCESS_START`/sitecustomize). Adding that is outside a test-writer's authority (no installs, no config changes). Direct `python3` is also denied in this sandbox, so I could not check whether coverage.py is installed.
 
 Metric: whole-file coverage of task-changed production files: not measured.
 Changed-line coverage: not measured (no tool).
 
 Evidence:
-- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: p1-board-branch; base 7069d7403ecd493409699988179c9cf045547bda; task commit e1bc9356261d5654c1af0c3c10577d837626ba6f (supplied by the parent), rebased as a4eb5394ee86313daa761ec46fd5b8bd0dad5a4c (the code diff between them is empty).
-- Source/test snapshot identifier (including uncommitted inputs): HEAD a4eb539 plus uncommitted `tests/test_board_branch.py` sha256 f61f3b4da5d35d18799ffde470f810369a3ee2d987ec76cdecbb29d098c30ef8; tasks.py 6b87aa11ff916a32f2ad8a72c0616d1446292ff3bebec60ec78ba0f168f24933 (unmodified).
-- Exact included files; renamed/deleted/excluded files and reasons: `tasks.py`, `agents.py`, `board.py`, `dashboard/server.py`, `dashboard/taskedit.py` (all unmeasured); `.taskcheck` excluded (configuration only).
+- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: p1-board-branch; base 8f11da74471a58a162eca7bcab2cdb0772b33f9e; HEAD 2d2b81dbb265fa869dcf4ea768e0c4b38a4e2192; task commits ee80f38, 0d96bf8, 7e3b165, cb6ac1e, 2d2b81d (parent-supplied range `git log 8f11da7..HEAD`, checked against the task's `touches`).
+- Source/test snapshot identifier (including uncommitted inputs): HEAD 2d2b81d plus uncommitted `tests/test_board_branch.py` sha256 6943d9796ccd1b7650a291158b257201f9174ecaab4105aa116145aff478e73a. Production files are unmodified at HEAD: tasks.py ce196979166967f75ebf667d8d6a21362271050e611774d672d1366970727cc2, agents.py dfdcd9fc09bc077a966f561187f2d99f666887a2bb612c4882d529d6e4648da0, board.py d96e299ee33bd8d3d4d96c9dc1d5ff9dc9d2013ad988decf52b8f4122f0f3279, dashboard/server.py f17def6e9928b718d271fdfbceccc4754cb46d0b7c78d9f1bb9b9473f328c91a, dashboard/taskedit.py 19615bfdc673f7d1ba61297c5c9c797cc7bd1846275dd88acf6071719ab067a3.
+- Exact included files; renamed/deleted/excluded files and reasons: `tasks.py`, `agents.py`, `board.py`, `dashboard/server.py`, `dashboard/taskedit.py`, all unmeasured. Excluded: `.taskcheck` (configuration only), `tasks/p1-board-docs.md` (board data from another task), `reviews/` (reports).
 - Provider/version, command, working directory, and test selection: none (no provider configured).
-- Run start/completion time and exit status: N/A.
+- Run start/completion time and exit status: N/A for coverage.
 - Generated report paths and report hashes/run identifier: none.
-- Evidence outputs are fresh and inputs stayed unchanged: N/A (no coverage output exists, so none is reused).
-- Final run after latest test additions and production fixes: N/A for coverage. The tests themselves ran (`sh .taskcheck`, passing) on the final snapshot.
+- Evidence outputs are fresh and inputs stayed unchanged: N/A. There is no coverage output, so none is reused. The test run used the snapshot above, and nothing was edited after it.
+- Final run after latest test additions and production fixes: yes for the tests (`sh .taskcheck` on the final code at 2d2b81d with the new tests). Coverage: N/A.
 
 | Changed file | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
@@ -114,22 +104,25 @@ Evidence:
 | `dashboard/server.py` | N/A (not measured) | N/A | N/A | N/A |
 | `dashboard/taskedit.py` | N/A (not measured) | N/A | N/A | N/A |
 
-Significant gaps from manual inspection of the changed code (no instrumented data):
+Significant gaps found by reading the changed code (there is no instrumented data):
 
 | File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
 |---|---|---|
-| `tasks.py` `cmd_new` (board branch): refused push and the BUSY path after 5 lost races | Error reporting when the remote refuses a new task | Not tested: needs a refusing hook on `board` for `new`. Low risk (same pattern as `update`) |
-| `tasks.py` `publish_board`: no-remote `update-ref` CAS failure branch | Local CAS when two processes race on a local board | Not tested: needs two concurrent local processes. The success path is covered by `NoRemote` |
-| `tasks.py` `update` / `push_code`: code push refused permanently (PUSH FAILED) on a migrated board | Refused main push in `done` | Not tested here; `test_push_failure.py` covers the unmigrated path but could not be run in this sandbox |
-| `tasks.py` `cmd_board` with a remote whose push of main is refused (non-race) | Rollback of the local move | Partially covered by `test_existing_remote_board_branch_without_tasks_is_not_overwritten` (same rollback branch) |
-| `dashboard/server.py` `Board.ref()` / `snapshot()` | Dashboard reads board | Covered by the existing `test_watch_and_dashboard_read_the_board_branch`; `dashboard/test_dashboard.py` not run (permission) |
+| `tasks.py` `cmd_board`: mktree / `board_c:tasks` verification failure ("nothing changed") | CR-1: Windows text-mode pipe | Not testable on Linux. The bytes input is in the code. Windows not available |
+| `tasks.py` `cmd_board`: "REFUSED: this branch has no upstream" (remotes exist, no upstream) | Init refuses instead of making a local-only board | Not tested. Simple guard before anything changes, low risk |
+| `tasks.py` `cmd_new` (migrated): refused push and BUSY after 5 lost races | Error reporting for `new` on the board | Not tested. Same pattern as `update()`, whose refusal path is covered by `test_done_whose_push_is_refused_lands_no_code_and_works_once_allowed` |
+| `tasks.py` `publish_board`: no-remote `update-ref` CAS failure | Two local processes racing on a local `board` | Not tested: needs two processes racing inside one clone. The success path is covered by `NoRemote` |
+| `tasks.py` `cmd_redo`: migrated branch (`ts = load()` after fetch) with a stale local copy | Ownership judged on the fetched board | Covered for the normal and refused case (`GiveBackOnBoard`). The stale-copy variant is not forced |
+| `tasks.py` `pushed()` with a list of bases, unmigrated callers | Regression of the unmigrated push-race paths | Covered indirectly by `.taskcheck` suites. `test_push_race.py`/`test_push_failure.py` not run (sandbox) |
+| `board.py` `write()`: `base = code_branch()` on a board ref | Dashboard compares wip/ against main | Covered by `test_watch_and_dashboard_read_the_board_branch` (renders) and `test_graph_and_status_read_the_board_branch`. The base value is not asserted in the HTML |
 
 ## Unable to test
 
-- `dashboard/test_dashboard.py`, `tests/test_push_race.py`, `tests/test_push_failure.py`: the sandbox denied execution. Follow-up: the parent worker should run them and record the result.
-- Coverage: no tooling configured (see Coverage). Follow-up only if the project decides to add coverage tooling (a separate task).
-- A real remote with branch protection (GH006) on `board`: not reproducible locally. The local bare remote and hooks cover CAS and race behaviour.
+- `dashboard/test_dashboard.py`, `tests/test_push_race.py`, `tests/test_push_failure.py`: direct `python3` is denied in this sandbox, and they are not part of `.taskcheck`. Follow-up: the parent worker should run them and record the result.
+- Windows behaviour of `board init` (CR-1): no Windows here.
+- A real remote with branch protection (GH006) on `board`/main: cannot be reproduced locally. Bare-remote hooks cover the CAS, race, refusal and atomicity behaviour.
+- Coverage: no tooling configured (see Coverage). A follow-up is needed only if the project decides to add coverage tooling, as a separate task.
 
 ## Summary
 
-Tests added and all validation passed. No production defects found. Coverage could not be measured because no coverage tooling is configured. Three suites outside `.taskcheck` could not be run in this sandbox and need to be run by the parent worker.
+Tests added and all validation passed. No production defects were found. Coverage could not be measured because no coverage tooling is configured. Three suites outside `.taskcheck` could not be run in this sandbox and need to be run by the parent worker.
