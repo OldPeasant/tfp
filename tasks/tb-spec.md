@@ -18,8 +18,9 @@ One shared spec both demo projects implement, so they behave the same and differ
       dataset (D23: DEV is reset to it), fault injection switches and their effect, the signals every
       project must emit (OTel traces, Prometheus metrics with fixed names, JSON logs to Loki).
   - verified (2026-12-07 20:37+0100 by dell26/agent-3): Reviewed testbed/SPEC.md: sections 2 API (create POST /api/links, resolve GET /r/{slug}, list, per-link + global stats, error codes), 3 data model (links/hits DDL), 4 baseline (50 links/12750 hits, formula + check values, seed --if-empty/--reset, DEV-only reset per D23), 5 fault switches (FAULT_ERROR_RATE/LATENCY_MS/JITTER/SLOW_QUERY_MS/ROUTES + effects), 6 signals (OTel resource/spans, fixed Prometheus metric names/labels/buckets, JSON log fields + Loki labels); grep '^## ' -> all 7 sections present
-- [ ] `testbed/environments.md`: DEV/QA/PROD per project, how to reach each locally (ports or
+- [x] `testbed/environments.md`: DEV/QA/PROD per project, how to reach each locally (ports or
       hostnames), what "deploy version X to env E" means for k3d and for compose.
+  - verified (2026-12-07 20:37+0100 by dell26/agent-3): Reviewed testbed/environments.md: section 2 port table for DEV/QA/PROD of (a) 8081-8083/5471-5473 and (b) 8181-8183, web 8191-8193, db 5481-5483 plus shared Grafana/Prometheus/Loki/OTel/registry; section 5 deploy version X to env E for k3d (helm upgrade --install with hook Jobs) and compose (docker compose -p tfp-testbed-b-<env> up -d --wait); sections 6-7 faults and reset-dev
 - [ ] The project setup files each demo repo starts from: SPEC.md, AGENTS.md, `.taskcheck`, and a
       first board draft for `tba-*` / `tbb-*`.
 
