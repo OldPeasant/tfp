@@ -15,8 +15,9 @@ One command brings everything up or down on a developer machine, so every later 
 - [~] `testbed/up`, `down`, `status`: start or stop k3d (a) and compose (b), each with DEV/QA/PROD
       and a shared observability stack (OTel collector, Prometheus, Loki, Grafana).
   - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Harness never executed: this session's permissions block every python3 call (also for helpers). Only the shared stack was checked by hand: docker compose -p tfp-testbed-obs -f testbed/observability/compose.yaml up -d (podman-compose 1.6) -> all 7 services up, Grafana/Prometheus/registry 200, datasources provisioned; OTLP span -> Tempo /api/traces 200; fake b-dev container logs -> Loki series {project=b,env=dev,service=shortlinks,level=info}; Prometheus targets have project/env labels. k3d/helm/kubectl not installed: (a) untested.
-- [ ] `testbed/deploy <project> <env> <version>` and `testbed/reset-dev <project>` (back to the
+- [~] `testbed/deploy <project> <env> <version>` and `testbed/reset-dev <project>` (back to the
       latest main build plus the synthetic baseline).
+  - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Not executed (python blocked); demo repos have no deploy files yet (tba/tbb-deploy). tests/e2e_testbed.py covers deploy/reset-dev for (b) with a fixture repo but was not run.
 - [ ] `testbed/load <project> <env>`: steady synthetic traffic, so metrics aren't empty.
 - [ ] `down` leaves no containers, clusters or volumes behind. The documentation says what is
       needed (Docker, k3d, Helm) and how much RAM.
