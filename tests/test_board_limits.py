@@ -213,6 +213,36 @@ class BoardHtml(unittest.TestCase):
         self.assertIn("longest remaining chain: <b>0</b>", page)
         self.assertIn("chores: 0/2 done", page)
 
+    def chore_chain(self):
+        """Adds chores c3 -> c4 on top of c1, so the open chores form a chain of 3, longer than base -> req (2)."""
+        self.tp("new", "c3", "Chore three", "--chore", "--deps", "c1")
+        self.tp("new", "c4", "Chore four", "--chore", "--deps", "c3")
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "chore chain")
+        sh(self.w, "git", "push", "-q", "origin", "main")
+
+    def test_longest_chain_ignores_a_longer_chore_chain(self):
+        self.chore_chain()
+        page = self.html()
+        self.assertIn("longest remaining chain: <b>2</b>", page)  # base -> req, not c1 -> c3 -> c4
+        self.assertIn("chores: 0/4 done", page)
+
+    def snapshot_critical_path(self):
+        shutil.copy(SRC / "agents.py", self.w / "agents.py")
+        code = ("import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import server as S; "
+                "S.load_modules(Path(sys.argv[2])); print(json.dumps(S.snapshot('origin/main')['critical_path']))")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TASK")}
+        out = sh(self.w, sys.executable, "-I", "-c", code, str(SRC / "dashboard"), str(self.w), env=env).stdout
+        return json.loads(out.strip().splitlines()[-1])
+
+    def test_dashboard_snapshot_chain_counts_required_only(self):
+        self.chore_chain()
+        self.assertEqual(self.snapshot_critical_path(), 2)  # the Angular "longest chain to go"
+        for i in ("base", "req"):
+            self.tp("claim", i, "--force", who="human")
+            self.tp("done", i, "--force", "--skip-check", who="human")
+        self.assertEqual(self.snapshot_critical_path(), 0)  # required work done, chores still open
+
 
 if __name__ == "__main__":
     unittest.main()
