@@ -1,10 +1,11 @@
 ---
 title: Chore kind, tier ranking, capacity cap, board sections, AGENTS.md
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: []
 prio: 2
 parent: chore-tier
+lease_until: 2026-12-07T19:47:43Z
 ---
 ## Goal
 Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
