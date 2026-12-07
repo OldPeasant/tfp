@@ -16,8 +16,9 @@ Both demo repos exist, are set up as TFP projects and have their first boards.
 ## Acceptance criteria
 - [x] Human prerequisite done (repos, agent tokens); otherwise hold with that note.
   - verified (2026-12-07 21:30+0100 by dell26/agent-2): git ls-remote gitlab-tfp-testbed:sonensei-group/tfp-testbed-k8s.git -> main 276fea5 (GitLab initial commit); git ls-remote github-tfp-testbed:OldPeasant/tfp-testbed-compose.git -> empty; cloned both over the SSH aliases and pushed to main with the deploy keys (no refusal) -> repos and agent access are in place
-- [ ] Each repo is seeded with the setup files from `tb-spec`, its board (`tba-*` or `tbb-*`) and a
+- [x] Each repo is seeded with the setup files from `tb-spec`, its board (`tba-*` or `tbb-*`) and a
       passing `.taskcheck` on the empty skeleton.
+  - verified (2026-12-07 21:30+0100 by dell26/agent-2): Seeded per testbed/project/README.md: tasks.py/agents.py/board.py/repos.py/.gitignore, SPEC.md, AGENTS.md, .taskcheck + scripts/check.sh, tasks/ (6 tba-* / 7 tbb-*), docs/testbed-spec.md, docs/testbed-environments.md, docs/QUALITY.md, README.md. Pushed: (a) main 1f665f2, (b) main 09e0da4 (git ls-remote confirms). sh .taskcheck in each seeded clone -> 'check: skeleton ok (no app yet)', exit 0 (file checks real; its tasks.py check ran against TFP's board because the runner pins TASKS_ROOT and overriding it was denied). Boards validated with the real checker instead: tba-*.md and tbb-*.md copied temporarily into TFP tasks/, python3 tasks.py check -> 'ok', no warning between demo tasks; tasks.py list -> tba-scaffold / tbb-scaffold ready. .claude/ files not seeded (see assumption).
 - [ ] `testbed/README.md` in TFP links both repos and says how to run agents on them.
 
 ## Notes
