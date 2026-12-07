@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Tests for `done` on a chore: its code lands on the long-lived `extras` branch as one merge commit per
+chore (main merged in first, never back), the check runs several times, main never gets the chore's code
+(only its task file), and `status` shows how far extras is ahead of main. `repos sync` stays main-only.
+Runs tasks.py against a local bare remote in a temp dir. Run: python3 tests/test_extras.py"""
+import os, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+
+EXEMPT = ("--quality-exempt", "fixture for the extras tests")
+
+
+def sh(cwd, *a, env=None, check=True):
+    p = subprocess.run(a, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    if check and p.returncode:
+        raise AssertionError(f"{' '.join(map(str, a))} failed:\n{p.stdout}{p.stderr}")
+    return p
+
+
+class Extras(unittest.TestCase):
+    """A bare remote, a clone 'w' with chores c1, c2 and a required task req (no criteria to verify).
+    Chores are claimed with --force: the ready required task would hold them back (tests/test_chores.py)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", "remote.git")
+        sh(self.tmp, "git", "clone", "-q", "remote.git", "w")
+        self.w = self.tmp / "w"
+        sh(self.w, "git", "config", "user.email", "t@t")
+        sh(self.w, "git", "config", "user.name", "human")
+        for f in ("tasks.py", "board.py"):
+            shutil.copy(SRC / f, self.w / f)
+        self.tp("new", "req", "Required", *EXEMPT)
+        self.tp("new", "c1", "Chore one", "--chore", *EXEMPT)
+        self.tp("new", "c2", "Chore two", "--chore", *EXEMPT)
+        for tid in ("req", "c1", "c2"):  # no criteria: these tests are about where the work goes
+            f = self.w / "tasks" / f"{tid}.md"
+            f.write_text(f.read_text().split("## Acceptance criteria")[0])
+        (self.w / ".taskcheck").write_text("true\n")
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "init")
+        sh(self.w, "git", "push", "-q", "-u", "origin", "main")
+
+    def tp(self, *a, who="agent-1", check=True, **env):
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("TASK_", "TASKS_"))}
+        e.update(TASK_OWNER=who, **env)
+        return sh(self.w, sys.executable, "tasks.py", *a, env=e, check=check)
+
+    def rgit(self, *a, check=True):
+        return sh(self.tmp, "git", "--git-dir=remote.git", *a, check=check)
+
+    def ref(self, branch):
+        p = self.rgit("rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False)
+        return p.stdout.strip() if p.returncode == 0 else None
+
+    def commit(self, name, text="x\n", msg=None):
+        (self.w / name).write_text(text)
+        sh(self.w, "git", "add", name)
+        sh(self.w, "git", "commit", "-qm", msg or f"add {name}")
+
+    def push_to_main_from_other_clone(self, name):
+        sh(self.tmp, "git", "clone", "-q", "remote.git", "o")
+        o = self.tmp / "o"
+        sh(o, "git", "config", "user.email", "o@t")
+        sh(o, "git", "config", "user.name", "other")
+        (o / name).write_text("main work\n")
+        sh(o, "git", "add", name)
+        sh(o, "git", "commit", "-qm", f"main: {name}")
+        sh(o, "git", "push", "-q")
+        shutil.rmtree(o)
+
+    def test_done_on_chore_creates_extras_and_leaves_main_without_its_code(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        out = self.tp("done", "c1").stdout
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        extras = self.ref("extras")
+        self.assertTrue(extras)
+        # main: the task file is done, the chore's file is not there
+        self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
+        self.assertIn("merged into extras as", self.rgit("show", "main:tasks/c1.md").stdout)
+        self.assertNotIn("test_c1.txt", self.rgit("ls-tree", "--name-only", "main").stdout)
+        self.assertIn("test_c1.txt", self.rgit("ls-tree", "--name-only", "extras").stdout)
+        # one merge commit for the chore, its first parent the main it was created from
+        subj, parents = self.rgit("log", "-1", "--format=%s|%P", "extras").stdout.strip().split("|")
+        self.assertEqual(subj, "chore: c1: Chore one")
+        self.assertEqual(len(parents.split()), 2)
+        # extras never merged back into main
+        self.assertNotEqual(self.rgit("merge-base", "--is-ancestor", extras, "main", check=False).returncode, 0)
+        # the clone is back on main: the chore's commit is not pending to be pushed there
+        self.assertEqual(sh(self.w, "git", "rev-list", "--count", "@{u}..HEAD").stdout.strip(), "0")
+        self.assertFalse((self.w / "test_c1.txt").exists())
+        self.assertEqual(self.rgit("branch", "--list", "wip/c1").stdout.strip(), "")
+
+    def test_each_chore_is_one_merge_commit_and_main_is_merged_in_first(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.commit("test_c1b.txt")
+        self.tp("done", "c1")
+        self.push_to_main_from_other_clone("main_news.txt")
+        self.tp("claim", "c2", "--force")
+        self.commit("test_c2.txt")
+        self.tp("done", "c2")
+        first = self.rgit("log", "--first-parent", "--format=%s", "extras").stdout.splitlines()
+        self.assertEqual(first[0], "chore: c2: Chore two")
+        self.assertEqual(first[1], "Merge main into extras")
+        self.assertEqual(first[2], "chore: c1: Chore one")
+        files = self.rgit("ls-tree", "--name-only", "extras").stdout.split()
+        for f in ("test_c1.txt", "test_c1b.txt", "test_c2.txt", "main_news.txt"):
+            self.assertIn(f, files)
+        self.assertTrue(self.rgit("merge-base", "--is-ancestor", "main", "extras", check=False).returncode == 0)
+        main_files = self.rgit("ls-tree", "--name-only", "main").stdout.split()
+        self.assertNotIn("test_c2.txt", main_files)
+        # revert one chore on its own: the other stays
+        sh(self.tmp, "git", "clone", "-q", "-b", "extras", "remote.git", "x")
+        x = self.tmp / "x"
+        sh(x, "git", "-c", "user.email=x@t", "-c", "user.name=x", "revert", "--no-edit", "-m", "1",
+           ":/chore: c1:")
+        self.assertFalse((x / "test_c1.txt").exists())
+        self.assertTrue((x / "test_c2.txt").exists())
+
+    def test_check_runs_three_times_by_default_and_is_configurable(self):
+        (self.w / "count.sh").write_text('echo run >> "$COUNT_FILE"\n')
+        self.commit("count.sh")
+        sh(self.w, "git", "push", "-q")
+        count = self.tmp / "count"
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        out = self.tp("done", "c1", TASK_CHECK="sh count.sh", COUNT_FILE=str(count)).stdout
+        self.assertEqual(count.read_text().count("run"), 3)
+        self.assertIn("(3/3)", out)
+        count.unlink()
+        self.tp("claim", "c2", "--force")
+        self.commit("test_c2.txt")
+        self.tp("done", "c2", TASK_CHECK="sh count.sh", COUNT_FILE=str(count), TASK_CHORE_CHECKS="5")
+        self.assertEqual(count.read_text().count("run"), 5)
+
+    def test_a_flaky_check_refuses_and_nothing_moves(self):
+        # passes the first time, fails the second: refused, extras not created, main unchanged
+        script = 'if [ -e "$FLAG" ]; then exit 1; fi; touch "$FLAG"\n'
+        (self.w / "flaky.sh").write_text(script)
+        self.commit("flaky.sh")
+        sh(self.w, "git", "push", "-q")
+        self.tp("claim", "c1", "--force")
+        main_before = self.ref("main")
+        self.commit("test_c1.txt")
+        p = self.tp("done", "c1", check=False, TASK_CHECK="sh flaky.sh", FLAG=str(self.tmp / "flag"))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED", p.stderr)
+        self.assertIn("(run 2/3)", p.stderr)
+        self.assertIsNone(self.ref("extras"))
+        self.assertEqual(self.ref("main"), main_before)
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c1.md").stdout)
+        self.assertTrue((self.w / "test_c1.txt").exists())  # the work stays in the clone
+        self.assertEqual(sh(self.w, "git", "worktree", "list").stdout.count("\n"), 1)  # temp worktree gone
+
+    def test_required_task_still_goes_to_main(self):
+        self.tp("claim", "req")
+        self.commit("feature.txt")
+        self.assertIn("DONE req", self.tp("done", "req").stdout)
+        self.assertIn("feature.txt", self.rgit("ls-tree", "--name-only", "main").stdout)
+        self.assertIsNone(self.ref("extras"))
+
+    def test_chore_conflicting_with_extras_is_refused(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("shared.txt", "one\n")
+        self.tp("done", "c1")
+        extras = self.ref("extras")
+        self.tp("claim", "c2", "--force")
+        self.commit("shared.txt", "two\n")
+        p = self.tp("done", "c2", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("conflicts with extras", p.stderr)
+        self.assertEqual(self.ref("extras"), extras)
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c2.md").stdout)
+
+    def test_status_shows_extras_ahead_of_main(self):
+        self.assertNotIn("extras:", self.tp("status").stdout)
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.commit("test_c1b.txt")
+        self.tp("done", "c1")
+        self.tp("claim", "c2", "--force")
+        self.commit("test_c2.txt")
+        self.tp("done", "c2")
+        self.push_to_main_from_other_clone("main_news.txt")  # main's news are not "extras ahead"
+        out = self.tp("status").stdout
+        self.assertIn("extras: 2 chore(s) ahead of main, 3 file(s) changed; 2 chore(s) merged into extras in total",
+                      out)
+
+    def test_repos_sync_publishes_main_only(self):
+        # repos.py pushes what it split from HEAD after resetting the clone to its upstream (main)
+        src = (SRC / "repos.py").read_text()
+        self.assertNotIn("extras", src)
+        self.assertIn('T.git("reset", "-q", "--hard", "@{u}")', src)
+
+
+if __name__ == "__main__":
+    unittest.main()
