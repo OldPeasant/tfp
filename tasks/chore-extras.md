@@ -1,11 +1,11 @@
 ---
 title: done on a chore targets the extras branch
-status: in_progress
+status: done
 owner: dell26/agent-3
 deps: [chore-kind]
 prio: 2
 parent: chore-tier
-lease_until: 2026-12-07T20:24:48Z
+lease_until: 
 ---
 ## Goal
 Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
@@ -36,3 +36,4 @@ times; push extras (plain push = compare-and-swap, retry on a lost race); then m
 - ASSUMPTION (2026-12-07 20:45+0100 by dell26/agent-3): Review evidence (reviews/<id>/) of a chore is in the chore's commits, so it lands on extras with the code; only the task file goes to main. status fetches extras (ls-remote + fetch) on each run to show the extras line; it compares with the local origin/main.
 - ASSUMPTION (2026-12-07 20:45+0100 by dell26/agent-3): If the chore's ownership is lost after extras was pushed but before the task file is marked done, extras keeps the chore (done reports it so a human can revert): ownership is checked right before the extras build to make this window small.
 - ASSUMPTION (2026-12-07 21:03+0100 by dell26/agent-3): Deferred review finding (reviews/chore-extras/review.md round 3, P3): return_from_extras() checks out the recorded branch with -f whenever HEAD is detached and the marker exists, without checking HEAD is still the merged commit done checked out; only matters after a SIGKILL followed by manual work on the detached HEAD.
+- done by dell26/agent-3: `for f in tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 110s on d71794dab; criteria verified 1/6, skipped #1 #2 #3 #4 #6
