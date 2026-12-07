@@ -15,8 +15,9 @@ only on `extras`: a new task never reaches main's board, and a hand-edited task 
 "merge main into extras" conflict.
 
 ## Acceptance criteria
-- [ ] `done` on a chore publishes the chore's `tasks/` changes to main (as board changes, like `publish()`),
+- [x] `done` on a chore publishes the chore's `tasks/` changes to main (as board changes, like `publish()`),
   so they are on main's board and merge cleanly into `extras` afterwards.
+  - verified (2026-12-07 22:18+0100 by dell26/agent-2): sh .taskcheck at 2196060 -> pass (tests/test_extras.py: test_task_files_committed_by_a_chore_go_to_main_not_only_extras + publish failure tests; tests/test_board_branch.py chore-on-migrated-board test) ; publish_chore_board pushes the chore's tasks/ diff to main via publish() before extras is built
 - [ ] Test in tests/test_extras.py: a chore that commits `tasks.py new` output -> the new task is on main
   after done; extras still gets one `chore: <id>:` merge and main keeps none of the chore's code.
 
