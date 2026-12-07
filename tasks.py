@@ -56,6 +56,7 @@ def parse_text(text, tid, path=None):
                 hold=meta.get("hold", ""), extended=meta.get("extended", ""), parent=meta.get("parent", ""),
                 releases=int(meta.get("releases") or 0), subtasks=meta.get("subtasks", ""),
                 quality=meta.get("quality", ""), quality_reason=meta.get("quality_reason", ""),
+                kind=meta.get("kind", ""),
                 deps=deps, touches=touches, prio=int(meta.get("prio", "2") or 2), body=body)
 
 
@@ -262,9 +263,70 @@ def skipped(t):
     return overlaps(t["touches"], skip) if skip and t["touches"] else []
 
 
+def is_chore(t):
+    """Chores (`kind: chore`) are optional extras (more tests, small refactors): never before required work."""
+    return t.get("kind") == "chore"
+
+
+def no_chores():
+    """Why this agent may take no chore now (TASK_NO_CHORES, set by the runner, e.g. token budget), or ""."""
+    return os.environ.get("TASK_NO_CHORES", "").strip()
+
+
+def required_ready(ts):
+    """Required (non-chore) tasks this machine could claim now."""
+    return [t for t in ts.values() if t["ready"] and not skipped(t) and not is_chore(t)]
+
+
+ACTIVE_WITHIN = 600  # an agent whose status branch was updated this recently (seconds) counts as active
+
+
+def active_agents():
+    """Agents running now, from the live status/<owner> branches (see agents.py): updated within ~10 min
+    and not stopped or finished."""
+    r = remote() or "origin"
+    refs = git("for-each-ref", "--format=%(refname)", f"refs/remotes/{r}/status/", check=False).stdout.split()
+    n = 0
+    for ref in refs:
+        try:
+            s = json.loads(git("show", f"{ref}:status.json", check=False).stdout)
+            fresh = time.time() - float(s.get("updated") or 0) <= ACTIVE_WITHIN
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if fresh and s.get("state") not in ("stopped", "finished"):
+            n += 1
+    return n
+
+
+def chore_cap(ts):
+    """(cap, held): at most half of the active agents (rounded down, at least 1; none known counts as 1)
+    may hold a chore at once, so there is always room for required work that becomes ready."""
+    held = sum(1 for t in ts.values() if is_chore(t) and t["status"] == "in_progress" and not t["stale"])
+    return max(1, active_agents() // 2), held
+
+
+def chore_refusal(ts):
+    """Why a chore can't be taken now (None: it can): required work ready, TASK_NO_CHORES, capacity.
+    (A stale chore, whose lease expired, doesn't count as held, so it can be taken over.)"""
+    req = required_ready(ts)
+    if req:
+        return f"required tasks are ready ({', '.join(t['id'] for t in req[:5])}): chores come after required work"
+    if no_chores():
+        return f"no chores for this agent now (TASK_NO_CHORES: {no_chores()})"
+    cap, held = chore_cap(ts)
+    if held >= cap:
+        return (f"chore capacity reached: {held} chore(s) in progress, at most {cap} (half the active agents, "
+                "so some stay free for required work)")
+    return None
+
+
 def ranked(ts):
+    """Ready tasks, best first. A chore is offered only when no required task is ready (and never with
+    TASK_NO_CHORES), so a required task always ranks above every chore."""
     r = [t for t in ts.values() if t["ready"] and not skipped(t)]
-    return sorted(r, key=lambda t: (-t["dependents"], t["prio"], t["id"]))
+    if no_chores() or any(not is_chore(t) for t in r):
+        r = [t for t in r if not is_chore(t)]
+    return sorted(r, key=lambda t: (is_chore(t), -t["dependents"], t["prio"], t["id"]))
 
 
 def avoided():
@@ -277,7 +339,10 @@ def offered(ts):
     """ranked(), with the tasks this agent should leave to others moved to the end: first those that
     touch the same files as a task someone is working on (conflicts), last the ones it gave up."""
     skip, who = avoided(), me()
-    return sorted(ranked(ts), key=lambda t: (t["id"] in skip, bool(crowded(t, ts, who))))  # stable: keeps the rank otherwise
+    r = ranked(ts)
+    if any(is_chore(t) for t in r) and chore_refusal(ts):  # capacity reached: no chore to offer
+        r = []  # ranked() offers chores only when nothing required is ready
+    return sorted(r, key=lambda t: (t["id"] in skip, bool(crowded(t, ts, who))))  # stable: keeps the rank otherwise
 
 
 # ---------- git ----------
@@ -682,20 +747,35 @@ def cmd_new(a):
     if a.quality_exempt is not None and not a.quality_exempt.strip():
         sys.exit("--quality-exempt needs a reason (why this task produces no code to test and review)")
     exempt = f"quality: exempt\nquality_reason: {a.quality_exempt.strip()}\n" if a.quality_exempt else ""
-    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{exempt}prio: {a.prio}\n---\n"
+    kind = "kind: chore\n" if a.chore else ""
+    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{kind}{exempt}prio: {a.prio}\n---\n"
                  "## Goal\n\n## Acceptance criteria\n- [ ] \n\n## Notes\n")
     print(f"created {p.relative_to(ROOT)}")
 
 
+def progress(ts):
+    """Required progress, chores excluded: 'done/total' over the required tasks that weren't dropped."""
+    req = [t for t in ts.values() if not is_chore(t) and t["status"] != "dropped"]
+    return f"{sum(t['status'] == 'done' for t in req)}/{len(req)}"
+
+
 def cmd_list(a):
     ts = analyze(load())
-    print(f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  TITLE")
-    for t in sorted(ts.values(), key=lambda t: (t["level"], -t["dependents"], t["id"])):
-        if a.status and t["status"] != a.status:
-            continue
-        st = "HOLD" if t["hold"] else "stale" if t["stale"] else t["status"]
-        print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} "
-              f"{'yes' if t['ready'] else '-':6} {t['title']}")
+    header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  TITLE"
+    print(header)
+    for chores in (False, True):
+        items = [t for t in sorted(ts.values(), key=lambda t: (t["level"], -t["dependents"], t["id"]))
+                 if is_chore(t) == chores and not (a.status and t["status"] != a.status)]
+        if chores:
+            if not items:
+                break
+            print(f"\nChores (optional, only taken when no required task is ready):\n{header}")
+        for t in items:
+            st = "HOLD" if t["hold"] else "stale" if t["stale"] else t["status"]
+            print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} "
+                  f"{'yes' if t['ready'] else '-':6} {t['title']}")
+        if not chores:
+            print(f"\nrequired done: {progress(ts)}")
 
 
 def cmd_next(a):
@@ -739,6 +819,10 @@ def cmd_claim(a):
         if skipped(t) and not a.force:
             return (f"{tid} touches {', '.join(skipped(t))}, which this machine skips (TASK_SKIP_TOUCHES): "
                     "leave it to another machine. Pick another task: python tasks.py next")
+        if is_chore(t) and not a.force:
+            why = chore_refusal(analyze(load()))  # the freshest board: update() just synced
+            if why:
+                return f"{tid} is a chore and can't be taken now: {why}. Pick another task: python tasks.py next"
         prev["owner"] = t["owner"] if t["stale"] else ""
         return None
 
@@ -1447,9 +1531,16 @@ def cmd_graph(a):
                 md.append(f'  {d.replace("-", "_")} --> {t["id"].replace("-", "_")}')
     md += [f"  classDef todo fill:{COLORS['todo']}", f"  classDef in_progress fill:{COLORS['in_progress']}",
            f"  classDef done fill:{COLORS['done']}", f"  classDef dropped fill:{COLORS['dropped']}", "```", "",
-           "| Task | Status | Owner | Unblocks | Ready |", "|---|---|---|---|---|"]
-    for t in sorted(ts.values(), key=lambda t: (-t["dependents"], t["id"])):
-        md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | {'yes' if t['ready'] else ''} |")
+           f"Required tasks done: {progress(ts)}", ""]
+    for chores in (False, True):
+        items = [t for t in sorted(ts.values(), key=lambda t: (-t["dependents"], t["id"])) if is_chore(t) == chores]
+        if chores:
+            if not items:
+                break
+            md += ["", "## Chores", "", "Optional extras, only taken when no required task is ready.", ""]
+        md += ["| Task | Status | Owner | Unblocks | Ready |", "|---|---|---|---|---|"]
+        for t in items:
+            md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | {'yes' if t['ready'] else ''} |")
     (ROOT / "BOARD.md").write_text("\n".join(md) + "\n")
     board().write(sys.modules[__name__], ROOT / "board.html", "HEAD", ts=ts)
     print("wrote BOARD.md and board.html")
@@ -1494,11 +1585,21 @@ def cmd_watch(a):
 
 def cmd_status(a):
     ts = analyze(load())
+
+    def show(t):
+        return (f"{t['id']}" + (f"[{t['owner']}]" if t["owner"] else "") + (" STALE" if t["stale"] else "")
+                + (" HOLD" if t["hold"] else ""))
     for k in STATUSES:
-        items = [t for t in ts.values() if t["status"] == k]
-        print(f"{k} ({len(items)}): " + ", ".join(f"{t['id']}" + (f"[{t['owner']}]" if t["owner"] else "")
-                                                   + (" STALE" if t["stale"] else "")
-                                                   + (" HOLD" if t["hold"] else "") for t in items))
+        items = [t for t in ts.values() if t["status"] == k and not is_chore(t)]
+        print(f"{k} ({len(items)}): " + ", ".join(map(show, items)))
+    print(f"required done: {progress(ts)}")
+    chores = [t for t in ts.values() if is_chore(t)]
+    if chores:
+        print("\nchores (optional, after required work):")
+        for k in STATUSES:
+            items = [t for t in chores if t["status"] == k]
+            if items:
+                print(f"  {k} ({len(items)}): " + ", ".join(map(show, items)))
     if frozen():
         print(f"\nFROZEN (no new claims): {frozen()}   (python tasks.py unfreeze)")
     held = [t for t in ts.values() if t["hold"]]
@@ -1524,6 +1625,8 @@ def main():
                    "agents then avoid working on two such tasks at once")
     s.add_argument("--quality-exempt", metavar="REASON", help="classify a non-implementation task (no code to "
                    "test or review) as exempt from the review-evidence gate, with the reason; decided while planning")
+    s.add_argument("--chore", action="store_true", help="optional extra work (more tests, a small behaviour-"
+                   "preserving refactor): only offered when no required task is ready")
     s.set_defaults(f=cmd_new)
     s = sp.add_parser("list"); s.add_argument("--status"); s.set_defaults(f=cmd_list)
     s = sp.add_parser("next"); s.add_argument("-n", type=int, default=5); s.set_defaults(f=cmd_next)
