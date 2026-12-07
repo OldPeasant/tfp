@@ -5,7 +5,7 @@ owner: dell26/agent-3
 deps: [chore-kind]
 prio: 2
 parent: chore-tier
-lease_until: 2026-12-07T20:04:36Z
+lease_until: 2026-12-07T20:09:41Z
 ---
 ## Goal
 Part of `chore-tier` (Chore tier: optional tests/refactors on an extras branch), which was split.
