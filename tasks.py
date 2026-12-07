@@ -10,7 +10,7 @@ Leases: with TASK_LEASE=<seconds> set (agents.py does this), a claim records
 lease has expired is "stale" and can be claimed again (a takeover), so a crashed
 machine cannot block the board. Claims without TASK_LEASE (humans) never expire.
 """
-import argparse, calendar, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, calendar, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 if __name__ == "__main__" and os.name == "nt" and not sys.flags.utf8_mode:  # Windows: UTF-8 for files,
@@ -1062,6 +1062,24 @@ def checked_ok(cmd, tid, cwd=None, what="your work merged with the latest main",
 # change goes to main. Humans decide what of extras to take into main.
 EXTRAS = "extras"
 CHORE_MERGE = "chore: "  # subject prefix of the one merge commit per chore on extras
+EXTRAS_RETURN = "tfp-extras-branch"  # in the git dir while done checks extras detached: the branch to go back to
+
+
+def return_from_extras():
+    """A done on a chore that was killed while checking left this clone detached on extras (EXTRAS_RETURN
+    says where it came from): go back to that branch before any command, else nothing gets published."""
+    p = git("rev-parse", "--git-path", EXTRAS_RETURN, check=False)
+    mark = ROOT / p.stdout.strip()
+    if p.returncode or not p.stdout.strip() or not mark.is_file():
+        return
+    branch = mark.read_text().strip()
+    if branch and git("symbolic-ref", "-q", "HEAD", check=False).returncode:  # still detached
+        if git("checkout", "-q", "-f", branch, check=False).returncode:
+            sys.exit(f"ERROR: a done that was stopped while checking left this clone on {EXTRAS}, and going back "
+                     f"failed: run `git checkout -f {branch}`")
+        print(f"note: a done that was stopped while checking left this clone on {EXTRAS}: back on {branch}",
+              file=sys.stderr, flush=True)
+    mark.unlink(missing_ok=True)
 
 
 def chore_checks():
@@ -1120,20 +1138,19 @@ def build_extras(t, chore, main, old, runs, skip_check):
                 sys.exit(f"REFUSED: merging main into {EXTRAS} conflicts in: {' '.join(files)}. That is not "
                          f"your chore's fault: a human must merge main into {EXTRAS} by hand. Run: python tasks.py "
                          f"hold {tid} \"main no longer merges cleanly into {EXTRAS}\"")
-        mine = f"{CHORE_MERGE}{tid}: "  # an earlier done pushed extras, then failed to mark the task done
-        if old and any(s.startswith(mine) for s in
-                       git("log", "--first-parent", "--merges", "--format=%s", old).stdout.splitlines()):
-            print(f"note: {EXTRAS} already has {tid} merged (an earlier done got that far): not merging it again",
-                  flush=True)
-        elif git("rev-list", "--count", f"{main}..{chore}").stdout.strip() != "0":
+        if git("rev-list", "--count", f"{main}..{chore}").stdout.strip() == "0":
+            print(f"note: {tid} has no code commits: nothing of it to merge into {EXTRAS}", flush=True)
+        elif old and not any(s.startswith("+") for s in git("cherry", old, chore, main).stdout.splitlines()):
+            # every commit of the chore has an equal patch on extras: an earlier done pushed it, then failed
+            print(f"note: {EXTRAS} already has all of {tid}'s commits (an earlier done got that far): not merging "
+                  "it again", flush=True)
+        else:
             if wgit("merge", "-q", "--no-ff", "-m", f"{CHORE_MERGE}{tid}: {t['title']}", chore).returncode:
                 files = wgit("diff", "--name-only", "--diff-filter=U").stdout.split()
                 sys.exit(f"REFUSED: your chore conflicts with {EXTRAS} (another chore changed the same lines) in: "
                          f"{' '.join(files)}. Your work is safe. Either adapt it: `git fetch {remote()} {EXTRAS}` and "
                          f"`git merge {remote()}/{EXTRAS}`, resolve, commit, run done again; or start over on top of "
                          f"it: python tasks.py redo {tid}")
-        else:
-            print(f"note: {tid} has no code commits: nothing of it to merge into {EXTRAS}", flush=True)
         new = wgit("rev-parse", "HEAD").stdout.strip()
     finally:
         git("worktree", "remove", "--force", str(wt), check=False)
@@ -1143,11 +1160,18 @@ def build_extras(t, chore, main, old, runs, skip_check):
         return new, "check skipped (--skip-check)"
     branch = (git("symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
               or git("rev-parse", "HEAD").stdout.strip())
+    mark = ROOT / git("rev-parse", "--git-path", EXTRAS_RETURN).stdout.strip()
+    mark.write_text(branch + "\n")  # if done is killed while detached, the next tasks.py goes back (main())
     p = git("checkout", "-q", "--detach", new, check=False)  # clean: done refused a dirty clone
     if p.returncode:  # e.g. an untracked file in the way
+        mark.unlink(missing_ok=True)
         sys.exit(f"{p.stderr.strip()}\n\nREFUSED: could not check out {EXTRAS} with your chore merged ({new[:9]}) "
                  "in this clone to check it. Nothing changed; move the files git names out of the way and run "
                  "done again.")
+
+    def stop(sig, _):  # a kill (runner, shell-tool timeout) must still run the finally below
+        raise SystemExit(f"stopped by signal {sig} while checking {EXTRAS}")
+    prev = {s: signal.signal(s, stop) for s in (getattr(signal, n, None) for n in ("SIGTERM", "SIGHUP")) if s}
     try:
         cmd = check_cmd()  # the merged commit's .taskcheck
         if not cmd:
@@ -1158,9 +1182,12 @@ def build_extras(t, chore, main, old, runs, skip_check):
             total += checked_ok(cmd, tid, what=f"{EXTRAS} with your chore merged", run=f" (run {i}/{runs})")
         return new, f"`{cmd}` passed {runs}x in {total}s"
     finally:  # also after a REFUSED (sys.exit) from checked_ok; -f: only the check can have changed files
+        for s, h in prev.items():
+            signal.signal(s, h)
         if git("checkout", "-q", "-f", branch, check=False).returncode:
-            print(f"warning: could not return this clone to {branch}: run `git checkout {branch}`",
-                  file=sys.stderr, flush=True)
+            sys.exit(f"ERROR: could not return this clone to {branch} after checking {EXTRAS}: run `git checkout "
+                     f"-f {branch}` before anything else. Nothing was pushed.")
+        mark.unlink(missing_ok=True)
 
 
 def done_chore(a, t):
@@ -1864,6 +1891,7 @@ def main():
     s.add_argument("--once", action="store_true", help="write board.html once and exit"); s.set_defaults(f=cmd_watch)
     a = p.parse_args()
     CMD[0], REASON[0] = a.cmd, (a.reason if a.cmd == "hold" else "")
+    return_from_extras()
     a.f(a)
 
 

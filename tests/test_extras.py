@@ -159,26 +159,55 @@ class Extras(unittest.TestCase):
         # the check ran in the clone, detached on the merged commit: it is back on its branch
         self.assertEqual(sh(self.w, "git", "symbolic-ref", "--short", "HEAD").stdout.strip(), "main")
         self.assertEqual(sh(self.w, "git", "status", "--porcelain", "--untracked-files=no").stdout.strip(), "")
+        mark = sh(self.w, "git", "rev-parse", "--git-path", "tfp-extras-branch").stdout.strip()
+        self.assertFalse((self.w / mark).exists())  # restored: no marker left for the next command
 
     def test_check_runs_in_the_clone_with_its_ignored_dependencies(self):
         # ignored dependency dirs (node_modules, .venv) exist only in the clone, not in a fresh worktree
-        (self.w / ".gitignore").write_text("deps/\n")
-        self.commit(".gitignore")
+        self.commit(".gitignore", "deps/\n")
         sh(self.w, "git", "push", "-q")
         (self.w / "deps").mkdir()
         (self.w / "deps" / "installed").write_text("yes\n")
+        self.tp("claim", "c2", "--force")  # puts test_c2.txt on extras only: the clone is back on main after
+        self.commit("test_c2.txt")
+        self.tp("done", "c2")
+        self.assertFalse((self.w / "test_c2.txt").exists())
         self.tp("claim", "c1", "--force")
         self.commit("test_c1.txt")
-        out = self.tp("done", "c1", TASK_CHECK="test -e deps/installed && test -e test_c1.txt").stdout
+        # deps/ really ignored; test_c2.txt only exists on the merge of extras and c1, not on c1's own HEAD
+        check = "git check-ignore -q deps/installed && test -e deps/installed && test -e test_c1.txt && test -e test_c2.txt"
+        out = self.tp("done", "c1", TASK_CHECK=check).stdout
         self.assertIn("DONE c1 (on extras, not main)", out)
         self.assertIn("test_c1.txt", self.rgit("ls-tree", "--name-only", "extras").stdout.split())
         self.assertEqual(sh(self.w, "git", "symbolic-ref", "--short", "HEAD").stdout.strip(), "main")
         self.assertTrue((self.w / "deps" / "installed").exists())
 
-    def test_done_again_after_extras_was_pushed_does_not_merge_the_chore_twice(self):
-        # an earlier done pushed `chore: c1: ...` to extras but failed to mark c1 done (simulated by hand)
+    def test_untracked_file_in_the_way_of_the_check_is_refused_and_nothing_changes(self):
+        # the clone can't check out the merged commit to check it: refused before any check or push
         self.tp("claim", "c1", "--force")
         self.commit("test_c1.txt")
+        self.tp("done", "c1")
+        extras = self.ref("extras")
+        (self.w / "test_c1.txt").write_text("a stray local file\n")  # untracked here, tracked on extras
+        self.tp("claim", "c2", "--force")
+        main_before = self.ref("main")
+        self.commit("test_c2.txt")
+        p = self.tp("done", "c2", check=False, TASK_CHECK="touch ran", TASK_CHORE_CHECKS="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED: could not check out extras", p.stderr)
+        self.assertIn("test_c1.txt", p.stderr)  # git names the file in the way
+        self.assertFalse((self.w / "ran").exists())  # the check never ran
+        self.assertEqual(self.ref("extras"), extras)
+        self.assertEqual(self.ref("main"), main_before)
+        self.assertIn("status: in_progress", self.rgit("show", "main:tasks/c2.md").stdout)
+        self.assertEqual(sh(self.w, "git", "symbolic-ref", "--short", "HEAD").stdout.strip(), "main")
+        self.assertEqual((self.w / "test_c1.txt").read_text(), "a stray local file\n")
+        self.assertTrue((self.w / "test_c2.txt").exists())
+        self.assertEqual(sh(self.w, "git", "worktree", "list").stdout.count("\n"), 1)  # temp worktree gone
+
+    def push_c1_merge_to_extras_by_hand(self):
+        """An earlier done pushed `chore: c1: ...` to extras but failed to mark c1 done (simulated by hand,
+        from another clone: same patch as the clone's test_c1.txt commit, other commit id)."""
         o = self.other_clone("o")
         sh(o, "git", "checkout", "-qb", "c1work")
         (o / "test_c1.txt").write_text("x\n")
@@ -187,14 +216,51 @@ class Extras(unittest.TestCase):
         sh(o, "git", "checkout", "-q", "main")
         sh(o, "git", "merge", "-q", "--no-ff", "-m", "chore: c1: Chore one", "c1work")
         sh(o, "git", "push", "-q", "origin", "HEAD:refs/heads/extras")
-        extras = self.ref("extras")
+        return self.ref("extras")
+
+    def test_done_again_after_extras_was_pushed_does_not_merge_the_chore_twice(self):
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        extras = self.push_c1_merge_to_extras_by_hand()
         out = self.tp("done", "c1").stdout
-        self.assertIn("extras already has c1 merged", out)
+        self.assertIn("extras already has all of c1's commits", out)
         self.assertIn("DONE c1 (on extras, not main)", out)
         subjects = self.rgit("log", "--format=%s", "extras").stdout.splitlines()
         self.assertEqual(sum(s.startswith("chore: c1: ") for s in subjects), 1)
         self.assertEqual(self.ref("extras"), extras)  # main was already in it: nothing new to push
         self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
+
+    def test_done_again_with_a_new_commit_after_extras_was_pushed_merges_the_new_commit(self):
+        # as above, but the agent committed more work before running done again: it must not be dropped
+        self.tp("claim", "c1", "--force")
+        self.commit("test_c1.txt")
+        self.push_c1_merge_to_extras_by_hand()
+        self.commit("test_c1_more.txt")
+        out = self.tp("done", "c1").stdout
+        self.assertNotIn("already has", out)
+        self.assertIn("DONE c1 (on extras, not main)", out)
+        files = self.rgit("ls-tree", "--name-only", "extras").stdout.split()
+        self.assertIn("test_c1.txt", files)
+        self.assertIn("test_c1_more.txt", files)
+        self.assertNotIn("test_c1_more.txt", self.rgit("ls-tree", "--name-only", "main").stdout.split())
+        subjects = self.rgit("log", "--first-parent", "--format=%s", "extras").stdout.splitlines()
+        self.assertEqual(subjects[0], "chore: c1: Chore one")  # a second merge: it carries new changes
+        self.assertIn("status: done", self.rgit("show", "main:tasks/c1.md").stdout)
+
+    def test_a_clone_left_detached_by_a_killed_done_goes_back_to_its_branch(self):
+        # done was killed while checking extras: the marker names the branch, HEAD is still detached
+        mark = self.w / sh(self.w, "git", "rev-parse", "--git-path", "tfp-extras-branch").stdout.strip()
+        mark.write_text("main\n")
+        sh(self.w, "git", "checkout", "-q", "--detach", "HEAD")
+        p = self.tp("status")
+        self.assertIn("back on main", p.stderr)
+        self.assertEqual(sh(self.w, "git", "symbolic-ref", "--short", "HEAD").stdout.strip(), "main")
+        self.assertFalse(mark.exists())
+        # a stale marker on a clone that is on its branch is just removed, silently
+        mark.write_text("main\n")
+        p = self.tp("status")
+        self.assertNotIn("back on", p.stderr)
+        self.assertFalse(mark.exists())
 
     def test_required_task_still_goes_to_main(self):
         self.tp("claim", "req")

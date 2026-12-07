@@ -110,6 +110,114 @@ Lint/type-check/build:
 Remaining unresolved findings:
 0 of the approved findings. TW-1 and CR-2 are out of this fixer's scope.
 
+## Round 2
+
+Date: 2026-12-07
+
+Scope: The second-round findings CR-1, CR-2 and CR-3 under "New findings" in `reviews/chore-extras/review.md` (reviewed revision 248287c). The parent approved all three.
+
+IMPORTANT: Nothing was executed in this round either. `python3 -I tests/test_extras.py` was denied in this sandbox (permission prompt). The tests and `.taskcheck` were not run. I checked every change by reading it against `tasks.py` and the test fixtures.
+
+### Fixed findings (round 2)
+
+#### CR-1 (round 2) - The "already merged" skip was based on the commit subject only, so new commits could be dropped
+
+Files changed:
+- `tasks.py` (`build_extras`)
+- `tests/test_extras.py`
+
+Problem:
+`build_extras` skipped the chore merge whenever extras' first-parent history already had a `chore: <id>: ` subject. Commits added after a partial `done` never reached extras. They were then lost by the `reset --hard @{u}` that runs after the task is marked done.
+
+Fix:
+The decision is now based on content, in this order:
+1. If `main..chore` is empty, print the unchanged "has no code commits" note.
+2. If `old` is set and `git cherry <old> <chore> <main>` prints no line starting with `+` (every chore commit has an equivalent patch on extras), print "note: extras already has all of <id>'s commits (an earlier done got that far): not merging it again".
+3. Otherwise, merge as usual. A second `chore: <id>:` merge is correct then, because it carries new changes.
+
+Tests:
+- The fixture that hand-builds the earlier merge is now a helper, `push_c1_merge_to_extras_by_hand`. The existing double-merge test uses it and expects the new note text.
+- New test `test_done_again_with_a_new_commit_after_extras_was_pushed_merges_the_new_commit`:
+  - one more commit (`test_c1_more.txt`) after the hand-made merge;
+  - done must not print "already has";
+  - `test_c1_more.txt` must reach extras but not main;
+  - the newest first-parent subject on extras must be `chore: c1: Chore one`;
+  - c1 must be marked done.
+
+Validation:
+- `python3 -I tests/test_extras.py` - Not run (Python execution denied)
+
+#### CR-2 (round 2) - A done killed during the check left the clone detached, and later commands stopped publishing
+
+Files changed:
+- `tasks.py` (`import signal`, `EXTRAS_RETURN`, new `return_from_extras()`, `build_extras`, `main()`)
+- `tests/test_extras.py`
+
+Problem:
+The return to the branch was in a `finally`, which does not run on SIGTERM, SIGHUP or SIGKILL. A detached clone makes `sync()` a no-op and `update()` commit without pushing. A failed restore only printed a warning.
+
+Fix:
+- (a) While ROOT is detached for the checks, SIGTERM and SIGHUP raise `SystemExit`, so the `finally` runs. SIGHUP is only handled where the `signal` module has it, which excludes Windows. The previous handlers are restored at the start of the `finally`.
+- (b) Before detaching, the branch to return to (or the commit, if HEAD was already detached) is written to `git rev-parse --git-path tfp-extras-branch`. The file is deleted when the detach fails, and after a successful restore.
+- (c) `main()` calls `return_from_extras()` before every command:
+  - if the marker exists and HEAD is detached, it runs `git checkout -q -f <branch>`, prints "note: a done that was stopped while checking left this clone on extras: back on <branch>" to stderr, and deletes the marker;
+  - if HEAD is on a branch, it only deletes the stale marker;
+  - outside a git repository, it does nothing;
+  - if the checkout fails, it exits with an ERROR that names `git checkout -f <branch>`.
+- (d) If the restore in the `finally` fails, done now exits with "ERROR: could not return this clone to <branch> ...: run `git checkout -f <branch>` before anything else. Nothing was pushed." This happens before any push or `update()`. The marker stays, so the next tasks.py command retries the restore.
+
+Tests:
+- New test `test_a_clone_left_detached_by_a_killed_done_goes_back_to_its_branch`:
+  - write the marker and detach the clone by hand, then run `tasks.py status`. Expected: "back on main" on stderr, the clone on `main`, the marker gone;
+  - write a stale marker on an attached clone and run `status`. Expected: no note, the marker gone.
+- The flaky-check test also asserts that no marker is left after a REFUSED from the check.
+
+Residual risks, not changed (outside the finding, noted for the parent):
+- `run_check` starts the check in its own session. On a SIGTERM, `communicate()` is interrupted and the `finally` checks out the branch, but the check process tree is not killed. It may keep running in the clone. A required-task `done` has the same behaviour.
+- `return_from_extras()` cannot tell a live `done` from a dead one. A second tasks.py command started in the same clone while a chore's check is running would move the clone back to its branch under the running check. Heartbeats run in a separate clone (agents.py), so the runner does not do this.
+
+Validation:
+- `python3 -I tests/test_extras.py` - Not run (Python execution denied)
+
+#### CR-3 (round 2) - The ignored-dependencies test did not ignore anything and did not prove the merged commit
+
+Files changed:
+- `tests/test_extras.py` (`test_check_runs_in_the_clone_with_its_ignored_dependencies`)
+
+Problem:
+`commit()` overwrote `.gitignore` with `x\n`, so `deps/` was only untracked, not ignored. `test -e test_c1.txt` also holds on the chore's own HEAD.
+
+Fix:
+- `self.commit(".gitignore", "deps/\n")` now commits the real content.
+- Chore c2 is done first. This puts `test_c2.txt` on extras only, and the test asserts that the clone no longer has the file afterwards.
+- c1's check is `git check-ignore -q deps/installed && test -e deps/installed && test -e test_c1.txt && test -e test_c2.txt`. `test_c2.txt` exists only on the merge of extras and c1, so a passing check proves it ran in ROOT on the merged commit, with an ignored dependency present.
+
+Validation:
+- `python3 -I tests/test_extras.py` - Not run (Python execution denied)
+
+### Validation summary (round 2)
+
+Focused tests:
+- `python3 -I /home/eric/work/tfp-agents/agent-3/tests/test_extras.py` - Not run: the sandbox requires approval for Python execution
+
+Full test suite:
+- Not run (same reason)
+
+Lint/type-check/build:
+- Not applicable (stdlib Python, no linter configured)
+
+`.taskcheck`:
+- Not run (needs Python execution)
+
+Remaining unresolved findings:
+0 of the round-2 findings. TW-1 is still deferred to `chore-taskfiles`.
+
 ## Final status
 
-Fixes completed, but validation has not run: the approved findings CR-1, CR-3 and CR-4 are fixed in the code, but nothing (tests or `.taskcheck`) could be executed in this sandbox. The parent must run `python3 -I tests/test_extras.py` and `.taskcheck` before verifying any criterion.
+Fixes completed, but validation has not run:
+- round 1: CR-1, CR-3 and CR-4 are fixed in the code;
+- round 2: CR-1, CR-2 and CR-3 are fixed in the code.
+
+No tests and no `.taskcheck` could be executed in this sandbox in either round. Before verifying any criterion, the parent must:
+- run `python3 -I tests/test_extras.py` and `.taskcheck`;
+- re-run test-writer and code-reviewer on the changed code, because the code changed after the review.
