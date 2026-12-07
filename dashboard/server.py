@@ -117,7 +117,7 @@ def snapshot(ref):
         d["has_wip"] = f"wip/{d['id']}" in wips
     return dict(ref=ref, head=git("rev-parse", "--short", ref).stdout.strip(), base=base, generated_at=now,
                 tasks=out, feed=feed[:300], agents=B.agents(T), sync=B.sync_state(T), problems=problems,
-                frozen=T.frozen(ref if ref != "HEAD" else None), critical_path=B.critical_path(ts),
+                frozen=T.frozen(ref if ref != "HEAD" else None), critical_path=B.critical_path({i: t for i, t in ts.items() if not B.is_chore(t)}),
                 offline_after=B.OFFLINE_AFTER)
 
 

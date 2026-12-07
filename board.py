@@ -322,7 +322,7 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
     ready = sum(1 for t in req if t["ready"] and t["status"] == "todo")
     chores = [t for t in ts.values() if is_chore(t) and t["status"] != "dropped"]
     chores_done = sum(1 for t in chores if t["status"] == "done")
-    cp = critical_path(ts)
+    cp = critical_path({i: t for i, t in ts.items() if not is_chore(t)})  # required work only, like the progress
     bar = "".join(f'<i class="b-{c}" style="width:{100 * n[k] / total:.2f}%"></i>'
                   for k, c in (("done", "done"), ("in_progress", "prog"), ("stale", "stale"), ("hold", "stale")))
 

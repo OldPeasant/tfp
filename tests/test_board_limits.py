@@ -205,6 +205,14 @@ class BoardHtml(unittest.TestCase):
         self.assertNotIn("<h2>Chores", page)
         self.assertNotIn("chores:", page)
 
+    def test_longest_chain_counts_required_only(self):
+        for i in ("base", "req"):
+            self.tp("claim", i, "--force", who="human")
+            self.tp("done", i, "--force", "--skip-check", who="human")
+        page = self.html()  # all required work done, chores c1 and c2 still open
+        self.assertIn("longest remaining chain: <b>0</b>", page)
+        self.assertIn("chores: 0/2 done", page)
+
 
 if __name__ == "__main__":
     unittest.main()
