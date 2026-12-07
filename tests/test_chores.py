@@ -208,6 +208,17 @@ class Chores(unittest.TestCase):
                          "[True, True, True]")
         self.assertIn("required done: 0/2", self.tp("status").stdout)
 
+    def test_splitting_a_required_task_keeps_its_subtasks_required(self):
+        # The other side of the split rule: subtasks of required work stay required and still hide every chore.
+        self.tp("claim", "base")
+        plan = self.tmp / "split-plan.md"
+        plan.write_text("## base-a: First half\n- [ ] part a\n## base-b: Second half\n- [ ] part b\n")
+        self.tp("split", "base", "--from", str(plan), "--note", "too big")
+        self.assertEqual(self.py("print([tasks.is_chore(ts[i]) for i in ('base', 'base-a', 'base-b')])"),
+                         "[False, False, False]")
+        self.assertNotIn("kind:", (self.w / "tasks" / "base-a.md").read_text())
+        self.assertEqual(sorted(self.ranked_ids()), ["base-a", "base-b"])
+
     # ---- progress and sections ----
     def test_status_list_and_board_keep_chores_apart(self):
         self.finish("base")  # 1 of the 2 required tasks done; the done chore c2 must not count

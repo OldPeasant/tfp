@@ -4,22 +4,22 @@ Date: 2026-12-07
 
 Task: chore-kind - Chore kind, tier ranking, capacity cap, board sections, AGENTS.md
 
-Scope: `git diff 1432aba..HEAD -- tasks.py AGENTS.md tests/test_chores.py .taskcheck` (task commits 5cee76c, 27093d4; the heartbeat commit 7069d74 in the range touches only `tasks/p1-board-branch.md` and is out of scope)
+Scope: `git diff 1432aba..HEAD -- tasks.py AGENTS.md tests/test_chores.py .taskcheck`. Task commits are 5cee76c, 27093d4 and e762f3c. The heartbeat commit 7069d74 touches only `tasks/p1-board-branch.md` and is out of scope. This is the re-review after the fix for CR-1 and the test-writer's changes. I looked most closely at the changes in 27093d4..e762f3c.
 
 Requirements:
-- tasks/chore-kind.md (acceptance criteria, interface contract: `is_chore`, `TASK_NO_CHORES`, `chore_cap`)
+- tasks/chore-kind.md (acceptance criteria and the interface contract: `is_chore`, `TASK_NO_CHORES`, `chore_cap`)
 - tasks/chore-tier.md (parent design and Notes)
-- tasks/chore-runner.md (to separate the runner work that belongs to a later subtask)
-- AGENTS.md (project protocol); agents.py (`publish()`, format of the `status/<owner>` branches)
-- No SPEC.md, docs/ARCHITECTURE.md, docs/QUALITY.md or CLAUDE.md in this repository
+- AGENTS.md (project protocol); agents.py (format of the `status/<owner>` branches)
+- reviews/chore-kind/review.md (previous revision), fixes.md, tests.md
+- The repository has no SPEC.md, docs/ARCHITECTURE.md, docs/QUALITY.md or CLAUDE.md
 
 Git range:
 - Branch: main
-- HEAD: 27093d48d754ff9950f89f555ecf87da8c7f5b9f
+- HEAD: e762f3c3bcc74a14e552f173d81b686c9b4d0f27
 - Base/start: 1432aba41c784a6389f26a1803700b92f88e9f3f
-- Commits reviewed: 2 (5cee76c, 27093d4); no uncommitted changes
+- Commits reviewed: 3 (5cee76c, 27093d4, e762f3c). There are no uncommitted changes.
 
-Summary: 0 P0, 0 P1, 1 P2, 0 P3
+Summary: 0 P0, 0 P1, 0 P2, 0 P3
 
 ## P0 Critical
 
@@ -31,12 +31,7 @@ None.
 
 ## P2 Medium
 
-- [ ] **CR-1 | Splitting a chore turns its subtasks into required tasks**
-    - File: `tasks.py:1313`
-    - Category: Correctness
-    - Problem: `cmd_split`'s `create()` writes each subtask's front matter from a fixed template (`title`, `status`, `owner`, `deps`, `prio`, `parent`) and does not copy `kind: chore` from the task being split. When an agent splits a chore (AGENTS.md "Too big or stuck" tells it to do this when a task is too big, and nothing stops it for chores), every subtask becomes a required task. `is_chore()` is then false for them, so they rank above all chores, block chores via `required_ready()`/`chore_refusal()`, are not limited by the capacity cap, and count in "required done" in `status`/`list`/BOARD.md. The parent chore also waits on them.
-    - Why it matters: This breaks the task's main promise that optional work never competes with or counts as required work. Splitting an over-budget chore is a normal path, so this will happen in regular use.
-    - Suggested fix: In `create()`, write `kind: chore` into each subtask when `is_chore(t)` holds for the task being split (or refuse to split chores). Add a test in tests/test_chores.py that splits a chore and checks that `is_chore` is true for the subtasks.
+None.
 
 ## P3 Low
 
@@ -44,21 +39,27 @@ None.
 
 ## Review conclusion
 
-Material issues found; fix before completing the task.
+No material issues found.
 
-The P2 finding (CR-1) should be fixed or explicitly deferred by the parent worker.
+Previous finding CR-1 (splitting a chore turns its subtasks into required tasks) is resolved:
+- `tasks.py:1313-1314`: `cmd_split`'s `create()` now writes `kind: chore` into each subtask's front matter when `is_chore(t)` holds. `t` is the task dict that `update()` passes to `extra(t)` (`tasks.py:599`), and `parse_text` fills `kind` in it, so the check works. Required tasks get no `kind` line, so they are unchanged.
+- `test_splitting_a_chore_keeps_its_subtasks_chores` checks `is_chore` for the parent and both subtasks. It also checks that `status` still reports `required done: 0/2`, which shows the subtasks are not counted as required work. The test claims `c2` with `--force` before splitting. It has to, because `base` is ready and would otherwise block the chore claim, and `give_back` then passes `owned_by_me`.
 
-What I checked and found correct:
-- `kind` is parsed in `parse_text`, `new --chore` writes it, and `set_fields` keeps it through claim, release and done.
-- `ranked()` drops chores whenever a non-skipped required task is ready or `TASK_NO_CHORES` is set. The `is_chore` sort key keeps every required task above every chore.
-- `offered()` returns nothing when only chores are ranked and `chore_refusal` applies, so `next` and `claim` without an id respect the cap.
-- `claim <id>` on a chore runs `chore_refusal` inside the `update()` compare-and-swap guard, so concurrent claims are judged again after a lost push. `--force` bypasses the check.
-- Stale chores do not count as held, so they can be taken over.
-- `active_agents()` reads `refs/remotes/<remote>/status/**` in the format `agents.py publish()` writes (`updated`, `state`). It treats data that is missing or malformed as inactive, and `max(1, n // 2)` gives "at least 1" when no agents are known. `agents.py` republishes about every 60 s, including during sessions, so the 600 s freshness window is appropriate.
-- `progress()` excludes chores and dropped tasks. `status`, `list` and BOARD.md show chores in their own section and omit it when there are no chores.
-- The AGENTS.md "Chores" section covers every point the criterion lists.
-- tests/test_chores.py covers marking, tier ranking (including a required task with prio 9 and 0 dependents ranked above a chore with prio 0 and 50 dependents), `TASK_NO_CHORES`, the cap with 0, 3 and 5 active agents plus stopped, finished and expired agents, refusal and `--force`, stale takeover, and the sections. It is listed in `.taskcheck`.
+Test changes checked against the code:
+- `finish()` now claims only tasks whose file still says `status: todo`. This is correct. `cmd_claim`'s guard (`tasks.py:812-814`) returns LOST RACE for a task someone else holds that is not stale, even with `--force`, so the old helper would fail in `test_chores_offered_only_when_no_required_task_is_ready` and `test_cap_is_half_of_active_agents_rounded_down`. `cmd_done` with `--force` does not check ownership.
+- `test_status_list_and_board_keep_chores_apart` now finishes `base` as well, so `required done: 1/2` matches `progress()`. The test also shows that the done chore `c2` is not counted.
+- `agent_status(raw=...)` and `test_malformed_or_missing_status_data_does_not_count_as_an_agent` exercise every error path in `active_agents()` (`tasks.py:290-297`):
+  - JSON that does not parse raises `ValueError`.
+  - A JSON list or `null` raises `AttributeError` on `.get`.
+  - A non-numeric `updated` raises `ValueError` in `float`.
+  - A missing `updated` becomes 0, which is not fresh.
+  - A branch without `status.json` gives an empty `show` output, which raises `ValueError`.
 
-I could not run the test suite: the sandbox refused to execute it in this review session. The test conclusions above come from reading the code.
+  So the expected `2 (1, 0)` is correct.
+- `test_stale_required_task_is_ready_so_chores_wait` matches `analyze()`: a stale `in_progress` task counts as ready (`tasks.py:126`), so `required_ready()` blocks chores.
 
-Out of scope, noted for the parent: `agents.py:703`/`718` decide whether to start a session from `tasks.ranked()`, which ignores the chore cap. Once chores exist, a runner can start a session in which `claim` finds nothing. That runner behaviour belongs to `chore-runner` ("chores may be taken while the agent would otherwise wait...", exit/blocked logic), so it is not reported as a finding here.
+Everything my previous review found correct is unchanged (tier ranking, `TASK_NO_CHORES`, the capacity cap with the compare-and-swap guard, progress and sections, the AGENTS.md "Chores" section, `.taskcheck` listing `tests/test_chores.py`).
+
+Note for the parent worker (process, not a code finding): neither this review nor the test-writer nor the fixer could run any Python. The sandbox refused `python3 -I tests/test_chores.py`. Nobody has executed the tests yet, so the conclusions above come from reading the code. Before any criterion is recorded with `tasks.py verify` (none is recorded yet), the parent must run `python3 -I tests/test_chores.py` and `.taskcheck` itself.
+
+Out of scope (unchanged from the previous review): `agents.py` decides whether to start a session from `tasks.ranked()`, which ignores the chore cap. That belongs to `chore-runner`.
