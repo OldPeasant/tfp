@@ -21,8 +21,10 @@ spec, harness and checklist are TFP's test equipment and live in the TFP repo un
   (a) `tfp-testbed-k8s`, https://gitlab.com/sonensei-group/tfp-testbed-k8s, and
   (b) `tfp-testbed-compose`, https://github.com/OldPeasant/tfp-testbed-compose. Names: `tfp-testbed`
   plus the deploy target, without forge or language (D2: projects may move between forges).
-  Still missing: an agent token per repo that can push branches but can't change settings. Until it
-  exists, `tb-repos` stays on hold.
+  Agent access (2026-12-07): a deploy key with write access per repo (SSH; free on both forges,
+  works for that one repo only, can't change settings). Pushes to `main` are allowed for the key
+  until the merge bot (D11, phase 2). Agent machines reach (a) through the SSH alias
+  `gitlab-tfp-testbed` (`gitlab-tfp-testbed:sonensei-group/tfp-testbed-k8s.git`).
 
 Decided (D28, 2026-12-07):
 1. **The demo app is a small "short links" service:** create a link, resolve it with a redirect,
