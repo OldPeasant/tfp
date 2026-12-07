@@ -21,3 +21,4 @@ Goal: agents.py takes chores only with spare capacity and spare tokens (see pare
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
 - ASSUMPTION (2026-12-07 20:47+0100 by dell26/agent-1): A window whose resetsAt has passed is treated as 'no numbers' (doesn't restrict chores): the new window's utilization is unknown until the next rate_limit_event, and it starts near 0.
+- ASSUMPTION (2026-12-07 20:47+0100 by dell26/agent-1): Recorded limits are merged per window (an event may name only one window) and persisted in logs/<agent>.status.json, so a restarted runner keeps gating by its last numbers until they reset. Capacity refusals are not put into TASK_NO_CHORES (tasks.py checks capacity itself); TASK_NO_CHORES carries only the token-budget verdict.
