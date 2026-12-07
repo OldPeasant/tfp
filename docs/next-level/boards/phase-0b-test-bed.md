@@ -1,6 +1,8 @@
 # Board draft: phase 0b, test bed
 
-**Status: draft for review.** Nothing here is on a board yet. When approved, each section becomes a
+**Status: on the board** (TFP main, 2026-12-07, commit 29c0568; the `tba-*`/`tbb-*` tasks go on the demo repos' boards in `tb-repos`). The task files on main are authoritative from now on.
+
+*Original draft:* Nothing here is on a board yet. When approved, each section becomes a
 task. They're written in the `tasks.py split` file format (`## <id>: <title>`, optional `deps:`,
 `Goal:`, criteria).
 

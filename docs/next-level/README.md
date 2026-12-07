@@ -42,8 +42,7 @@ roadmap are answered, that phase becomes a task board like any other TFP project
 - Board drafts reviewed and their decisions confirmed:
   [boards/phase-0b-test-bed.md](boards/phase-0b-test-bed.md),
   [boards/phase-1-continuous-board.md](boards/phase-1-continuous-board.md).
-- Next: create the TFP-side tasks (`tb-*`, `p1-*`) on TFP's board (`tasks/` on main) with
-  `tasks.py new`. The two demo repos exist (created empty 2026-12-07); still missing: an agent
+- The TFP-side tasks (`tb-*`, `p1-*`) are on TFP's board (main, 29c0568). The two demo repos exist (created empty 2026-12-07); still missing: an agent
   token per repo. The `tba-*`/`tbb-*` tasks go on their boards in `tb-repos`.
 - To resume in a new session: "Continue the next-level discussion in docs/next-level/: read README.md,
   decisions.md, questions.md and boards/, then go on with the review."

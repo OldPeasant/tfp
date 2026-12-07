@@ -1,6 +1,8 @@
 # Board draft: phase 1, continuous board
 
-**Status: draft for review.** When approved, these become tasks on TFP's own board (`tasks/` on
+**Status: on the board** (TFP main, 2026-12-07, commit 29c0568; the `tba-*`/`tbb-*` tasks go on the demo repos' boards in `tb-repos`). The task files on main are authoritative from now on.
+
+*Original draft:* When approved, these become tasks on TFP's own board (`tasks/` on
 main), next to the existing `chore-tier` and `model-aware-picking`. They use the `tasks.py split` file
 format.
 
@@ -16,7 +18,8 @@ What is not in phase 1: agents still push main through `done` as today. Merge re
 bot (D11) come in phase 2. Human roles (D16) aren't enforced yet: "a human confirms" means a person
 runs the command, as with `assumptions` today. Identities are open in Q15.
 
-Order and conflicts. Almost every task touches `tasks.py`, so the deps below serialize the risky
+Order and conflicts. On the board, `p1-priorities` and `p1-archive` were chained after `p1-inbox`
+only to serialize changes to `tasks.py`. Almost every task touches `tasks.py`, so the deps below serialize the risky
 ones. `p1-board-branch` goes first because it changes how everything else reads and writes the
 board. `chore-tier` already introduces `kind: chore`, so `p1-kinds` builds on it instead of competing
 with it.
@@ -57,7 +60,7 @@ Goal: Every item has a `kind` that drives ranking, display and later gates.
       requires follow-up items) as starting criteria for `new`.
 
 ## p1-priorities: Ranking across kinds
-deps: p1-kinds
+deps: p1-inbox
 - [ ] `ranked()` orders by kind class first (decision 2 above), then by today's rules inside the
       class. Chore rules from `chore-tier` still apply.
 - [ ] `incident` items are offered before anything else, also to a runner that is waiting on deps.
@@ -91,7 +94,7 @@ Goal: An agent that reads the inbox and writes proposals. It never accepts anyth
       real bug) gives sensible proposals, recorded.
 
 ## p1-archive: Archive of finished items
-deps: p1-board-branch
+deps: p1-priorities
 - [ ] `done` and `dropped` items older than N days (project setting, default 30) move to
       `tasks/archive/<yyyy>/` on `board`, through `tasks.py archive` and automatically on `done`.
 - [ ] Deps on archived items still resolve as done. `list --all` includes the archive, and the
@@ -112,7 +115,7 @@ Goal: SPEC.md describes the product as it is now. Decisions are recorded as ADRs
 ## p1-dep-scan: Security findings into the inbox
 deps: p1-inbox
 Goal: D26, phase 1 part: dependency scanner results become inbox items automatically.
-- [ ] `tfp scan import <report>` reads scanner output (Trivy JSON first, behind an adapter) and
+- [ ] `python scan.py import <report>` (a separate script; TFP has no `tfp` CLI yet) reads scanner output (Trivy JSON first, behind an adapter) and
       proposes one inbox item per advisory and package, with signature `<advisory>:<package>`, a
       suggested kind (`bug` for high/critical, otherwise `chore`) and an urgent mark for critical.
 - [ ] At most N new items per run (project setting, default 10). The rest are reported in the
