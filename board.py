@@ -1,7 +1,7 @@
 """board.py - HTML dashboard for the task board. Stdlib only. Used by `tasks.py watch` / `tasks.py graph`.
 
 Everything comes from git, so any clone on any machine shows the same picture:
-  tasks       tasks/*.md at a ref (origin/main for watch)
+  tasks       tasks/*.md at a ref (origin/board for watch on a migrated board, else origin/main)
   history     claim/done/release/redo/heartbeat commits on that ref -> durations, liveness, activity
   agents      refs/heads/status/<host>/<agent>: one force-pushed commit holding status.json, written by
               agents.py every few seconds (what each agent is doing right now); never touches main
@@ -417,6 +417,8 @@ def write(T, out, ref, ts=None, refresh=None):
     tmp = out.with_suffix(".tmp")
     base = T.git("rev-parse", "--abbrev-ref", ref if ref != "HEAD" else "HEAD", check=False).stdout.strip()
     base = base.split("/", 1)[1] if ref != "HEAD" and "/" in base else base
+    if ref == T.board_name():  # the board has its own branch: code (and wip/ to compare with) is on main
+        base = T.code_branch()
     tmp.write_text(render(T, ts, feed, agents(T), f"{ref} @ {head}", now, refresh, sync_state(T),
                           attempt_branches(T), base or "main", T.frozen(ref if ref != "HEAD" else None)))
     tmp.replace(out)  # atomic: the browser never reloads a half-written file

@@ -10,7 +10,7 @@ Leases: with TASK_LEASE=<seconds> set (agents.py does this), a claim records
 lease has expired is "stale" and can be claimed again (a takeover), so a crashed
 machine cannot block the board. Claims without TASK_LEASE (humans) never expire.
 """
-import argparse, calendar, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import argparse, atexit, calendar, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 if __name__ == "__main__" and os.name == "nt" and not sys.flags.utf8_mode:  # Windows: UTF-8 for files,
@@ -78,6 +78,11 @@ def is_stale(t):
 
 
 def load():
+    """Every task on the board. A migrated board (branch `board`, D12) is read from the remote branch as
+    last fetched (sync() fetches), through this process's own copy of its tasks/ (board_files())."""
+    global DIR
+    loc = board_loc()
+    DIR = board_files(loc[0]) if loc else ROOT / "tasks"
     return {t["id"]: t for t in map(parse, sorted(DIR.glob("*.md")))}
 
 
@@ -346,9 +351,9 @@ def offered(ts):
 
 
 # ---------- git ----------
-def git(*a, check=True, env=None):
+def git(*a, check=True, env=None, input=None):
     p = subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", env=env)
+                       errors="replace", env=env, input=input)
     if check and p.returncode:
         sys.exit(f"git {' '.join(a)} failed:\n{p.stderr.strip()}")
     return p
@@ -364,15 +369,15 @@ def pushed(*a, base=None):
     """git push; returns True if it worked, else remembers git's error (on one line) for push_failed().
     `base` is (remote, branch, commit our push was built on). If the branch has moved past that commit
     when the push fails, the push lost a race whatever the remote says: a protected branch answers a
-    race with GH006 ("protected branch hook declined") instead of "fetch first"."""
+    race with GH006 ("protected branch hook declined") instead of "fetch first". `base` may also be a list of
+    such tuples (an --atomic push of several branches): the push lost a race if any of them moved."""
     p = git("push", *a, check=False)
     push_moved[0] = False
     if p.returncode:
         push_error[0] = " | ".join(l.strip() for l in p.stderr.splitlines() if l.strip()) or f"exit {p.returncode}"
-        if base:
-            r, branch, sha = base
+        for r, branch, sha in ([base] if base and isinstance(base, tuple) else base or []):
             now = git("ls-remote", r, f"refs/heads/{branch}", check=False).stdout.split()
-            push_moved[0] = bool(now) and now[0] != sha
+            push_moved[0] = push_moved[0] or (bool(now) and now[0] != sha)
     return p.returncode == 0
 
 
@@ -463,6 +468,9 @@ def sync():
     every merged commit, with the very conflicts the merge resolved."""
     no_unfinished_merge()
     if not upstream():
+        loc = board_loc()  # no main to catch up with, but a board on a remote still needs fetching
+        if loc and loc[1]:
+            git("fetch", "-q", loc[1], check=False)
         return
     fetched = git("fetch", "-q", check=False).returncode == 0  # failed: the pull below reports it
     if fetched and git("merge-base", "--is-ancestor", "@{u}", "HEAD", check=False).returncode == 0:
@@ -540,7 +548,10 @@ def publish(paths, msg):
     """Commit the working-tree state of `paths` (task files) directly on top of the upstream branch and
     push only that commit, so a status change never carries unfinished local commits to main (only `done`
     pushes code, after the check). Local commits are then replayed on top of it. Returns False if the push
-    lost a race. Either way the files are back as HEAD has them, so the caller can re-read and retry."""
+    lost a race. Either way the files are back as HEAD has them, so the caller can re-read and retry.
+    On a migrated board the files are in this process's copy of it and go to branch `board` instead."""
+    if board_loc():
+        return publish_board(paths, msg)
     up = upstream()
     r, branch = up.split("/", 1)
     base = git("rev-parse", up).stdout.strip()
@@ -598,9 +609,12 @@ def update(tid, msg, guard, append=None, extra=None, with_code=False, **fields):
         if line:
             write(t["path"], t["path"].read_text().rstrip("\n") + f"\n{line}\n")
         paths = [str(t["path"]), *map(str, extra(t) if extra else [])]
-        if not git("status", "--porcelain", "--", *paths).stdout.strip():
+        if board_loc():  # the board has its own branch: code (done) to main, the task file to `board`,
+            if publish_board(paths, m, with_code=with_code):  # both in one atomic push
+                return t, None
+        elif not git("status", "--porcelain", "--", *paths).stdout.strip():
             return t, None
-        if upstream() and not with_code:
+        elif upstream() and not with_code:
             if publish(paths, m):
                 return t, None
         else:
@@ -629,6 +643,7 @@ def owned_by_me(t):
 
 def frozen(ref=None):
     """The freeze reason, or None. With ref: as on that commit (the dashboard reads origin/main)."""
+    ref = ref or (board_loc() or [None])[0]
     if ref:
         p = git("show", f"{ref}:tasks/{FREEZE}", check=False)
         return (p.stdout.strip() or "frozen") if p.returncode == 0 else None
@@ -638,9 +653,10 @@ def frozen(ref=None):
 
 def set_frozen(reason):
     """Create (reason) or remove (None) tasks/FROZEN in one pushed commit, retrying lost push races."""
-    f = DIR / FREEZE
     for _ in range(5):
         sync()
+        load()  # a migrated board: refreshes this process's copy (DIR) of the fetched board
+        f = DIR / FREEZE
         if (reason is None) == (not f.exists()):
             return False
         if reason is None:
@@ -648,6 +664,10 @@ def set_frozen(reason):
         else:
             write(f, reason + "\n")
         m = f"{'freeze' if reason else 'unfreeze'}: board by {me()}"
+        if board_loc():
+            if publish_board([str(f)], m):
+                return True
+            continue
         if not upstream():
             git("add", "-A", "--", str(f))
             git("commit", "-qm", m, "--", str(f))
@@ -738,12 +758,225 @@ def attempts(tid):
     return sorted(names, key=lambda n: int(n.rsplit("attempt", 1)[1] or 0))
 
 
+# ---------- the board on its own branch (D12) ----------
+# A migrated project (`tasks.py board init`) keeps tasks/ on branch `board`, not on main: main holds code only.
+# Reads come from <remote>/board as last fetched. Every change is one commit built with git plumbing on top
+# of it (no checkout) and pushed without force, so the push is the same compare-and-swap as on main: it fails
+# if anyone pushed to `board` in between, and update() retries on the winner's state (LOST RACE).
+# A project without a `board` branch holding tasks/ keeps its board on main, as before (detected each time).
+BOARD = "board"
+_board_dir = []  # this process's own copy of the board's tasks/ (other tasks.py processes may run in the clone)
+
+
+def board_loc():
+    """(ref, remote) of the board when it has its own branch: ("refs/remotes/origin/board", "origin"), or
+    ("refs/heads/board", None) in a project without any remote. None: the board is on main (not migrated).
+    Migrated means: the board branch has tasks/ AND the code branch no longer has it (`board init` moves it),
+    so a stray branch named `board` made from an unmigrated main (which still has tasks/) changes nothing."""
+    def has(rev):
+        return git("rev-parse", "--verify", "-q", rev, check=False).returncode == 0
+    u = upstream()
+    if u:
+        r, branch = u.split("/", 1)
+    else:
+        remotes = git("remote", check=False).stdout.split()
+        r = "origin" if "origin" in remotes else (remotes[0] if remotes else None)
+        branch = git("rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.strip()
+    if r:  # the remote's board; the code branch as on the remote (HEAD if it has no such branch)
+        ref, code = f"refs/remotes/{r}/{BOARD}", f"refs/remotes/{r}/{branch}"
+        if not branch or not has(f"{code}^{{commit}}"):
+            code = "HEAD"
+    else:  # no remote at all: the local branch
+        ref, code = f"refs/heads/{BOARD}", "HEAD"
+    if has(f"{ref}:tasks") and not has(f"{code}:tasks"):
+        return ref, r
+    return None
+
+
+def board_name():
+    """The board's ref as people write it ("origin/board", or "board" without a remote); None if on main."""
+    loc = board_loc()
+    return loc[0].split("/", 2)[2] if loc else None
+
+
+BOARD_EDIT = ("python tasks.py show <id> > t.md, edit t.md, python dashboard/taskedit.py <id> < t.md "
+              "(or the dashboard's editor)")  # how a human edits a task on a migrated board
+
+
+def stray_tasks():
+    """On a migrated board, the refusal for code (HEAD) that has a tasks/ folder again (an old `new` commit
+    replayed by a rebase, a hand-made task file), else None. Pushed to main, it would silently move the board
+    back there for everyone: board_loc() counts a project as migrated only while main has no tasks/."""
+    if not board_loc() or git("rev-parse", "--verify", "-q", "HEAD:tasks", check=False).returncode:
+        return None
+    return (f"REFUSED: your branch has a tasks/ folder, but the board is on branch {board_name()}: pushing it "
+            f"to {code_branch()} would move the board back to {code_branch()} for every agent. Remove it from "
+            "your branch (`git rm -r -q tasks`, commit) and run the command again. Tasks live on the board: add "
+            f"one with python tasks.py new, read one with python tasks.py show <id>, edit one with: {BOARD_EDIT}.")
+
+
+def code_branch():
+    """The branch code goes to (main): the upstream's branch name, else the checked-out branch."""
+    u = upstream()
+    return u.split("/", 1)[1] if u else (git("rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.strip() or "main")
+
+
+def board_files(ref):
+    """Write tasks/ as on `ref` into this process's own folder and return it. Rewritten on every load(), so
+    it always shows `ref` (edits of a publish that lost its race are thrown away)."""
+    if not _board_dir:
+        d = tempfile.mkdtemp(prefix="tfp-board-")
+        atexit.register(shutil.rmtree, d, True)
+        _board_dir.append(Path(d))
+    out = _board_dir[0] / "tasks"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    rows = [l.split("\t", 1) for l in git("ls-tree", "-z", f"{ref}:tasks").stdout.split("\0") if "\t" in l]
+    blobs = [(info.split()[2], name) for info, name in rows if info.split()[1] == "blob"]
+    if blobs:
+        p = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch"], capture_output=True, check=True,
+                           input="".join(f"{sha}\n" for sha, _ in blobs).encode())
+        data, pos = p.stdout, 0
+        for _, name in blobs:  # "<sha> blob <size>\n<content>\n" each
+            nl = data.index(b"\n", pos)
+            size = int(data[pos:nl].split()[2])
+            (out / name).write_bytes(data[nl + 1:nl + 1 + size])
+            pos = nl + 1 + size + 1
+    return out
+
+
+def publish_board(paths, msg, with_code=False):
+    """Commit the files `paths` (in this process's copy of the board) on top of the board branch and push
+    that commit without force: it lands only if nobody pushed to `board` in between. `with_code` (done):
+    the code (HEAD) goes to main in the same --atomic push, a fast-forward like today, so either both land
+    or neither does. Returns False if the push failed (push_error says why), True if it landed or nothing
+    changed. Either way the copy then shows the board as it is (with our commit, or the old state for the
+    caller to re-read and retry)."""
+    ref, r = board_loc()
+    base = git("rev-parse", ref).stdout.strip()
+    index = ROOT / git("rev-parse", "--git-path", f"tfp-board-index.{os.getpid()}").stdout.strip()
+    env = {**os.environ, "GIT_INDEX_FILE": str(index)}  # a private index: the agent's staged work stays
+    try:
+        git("read-tree", base, env=env)
+        for p in map(Path, paths):
+            rel = "tasks/" + p.resolve().relative_to(DIR.resolve()).as_posix()
+            if p.exists():
+                blob = git("hash-object", "-w", "--", str(p)).stdout.strip()
+                git("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", env=env)
+            else:
+                git("update-index", "--force-remove", "--", rel, env=env)
+        tree = git("write-tree", env=env).stdout.strip()
+    finally:
+        index.unlink(missing_ok=True)
+    ok, new = True, None
+    if tree != git("rev-parse", f"{base}^{{tree}}").stdout.strip():  # else: nothing to record
+        new = git("commit-tree", tree, "-p", base, "-m", msg).stdout.strip()
+    specs, bases = ([f"{new}:refs/heads/{BOARD}"], [(r, BOARD, base)]) if new else ([], [])
+    code = None  # (upstream, HEAD) when the code goes to main too
+    if with_code and r and upstream():
+        head = git("rev-parse", "HEAD").stdout.strip()
+        if head != git("rev-parse", "@{u}").stdout.strip():
+            if stray_tasks():  # never push a tasks/ folder to main: it would un-migrate the board
+                sys.exit(stray_tasks())
+            code = (upstream(), head)
+            specs.append(f"{head}:refs/heads/{code[0].split('/', 1)[1]}")
+            bases.append(upstream_base())
+    if r and specs:  # each ref a fast-forward without force: both compare-and-swaps hold
+        ok = pushed("--atomic", "-q", r, *specs, base=bases)
+        if ok and new:
+            git("update-ref", ref, new, check=False)
+        if ok and code:
+            git("update-ref", f"refs/remotes/{code[0]}", code[1], check=False)
+    elif new and not r:  # no remote: the local branch, still a compare-and-swap
+        p = git("update-ref", ref, new, base, check=False)
+        ok = p.returncode == 0
+        push_error[0] = "" if ok else (p.stderr.strip() or "cannot lock ref: the board moved")
+    board_files(ref)
+    return ok
+
+
+def cmd_board(a):
+    """`board init`: move tasks/ from main to a new branch `board`, one commit on each side, pushed together
+    (--atomic), so no agent ever sees the board in both places or in neither. `board where`: say where it is."""
+    if a.action == "where":
+        return print(f"board on branch {board_name()}" if board_loc() else
+                     f"board on {code_branch()} (tasks/): not migrated")
+    no_unfinished_merge()
+    if dirty():
+        sys.exit("REFUSED: uncommitted changes: commit or stash them first")
+    sync()
+    if board_loc():
+        sys.exit(f"the board is on branch {board_name()} already")
+    if git("rev-parse", "--verify", "-q", "HEAD:tasks", check=False).returncode:
+        sys.exit("no tasks/ folder on this branch: nothing to move")
+    if upstream() and git("rev-list", "--count", "@{u}..HEAD").stdout.strip() != "0":
+        sys.exit(f"REFUSED: you have unpushed commits: push or move them first (only the move goes to {upstream()})")
+    r = remote()
+    if not r and git("remote", check=False).stdout.strip():
+        sys.exit("REFUSED: this branch has no upstream: `git push -u <remote> <branch>` first")
+    head, branch, who = git("rev-parse", "HEAD").stdout.strip(), code_branch(), me()
+    entry = f"040000 tree {git('rev-parse', 'HEAD:tasks').stdout.strip()}\ttasks\n".encode()
+    # as bytes: a text-mode pipe would turn \n into \r\n on Windows, and the entry would be named "tasks\r"
+    p = subprocess.run(["git", "-C", str(ROOT), "mktree"], capture_output=True, input=entry)
+    tree = p.stdout.decode().strip()
+    # main's history is the board's parent: claims and dones from before the move stay readable (board.py
+    # history, claimed_version); from now on only board commits follow
+    board_c = (git("commit-tree", tree, "-p", head, "-m", f"board init: tasks/ moved here from {branch} by {who}",
+                   check=False).stdout.strip() if p.returncode == 0 else "")
+    if not board_c or git("rev-parse", "--verify", "-q", f"{board_c}:tasks", check=False).returncode:
+        sys.exit(f"could not build the board commit (git mktree: {p.stderr.decode(errors='replace').strip()}); "
+                 "nothing changed")
+    git("rm", "-r", "-q", "--", "tasks")
+    git("commit", "-qm", f"board init: tasks/ moved to branch {BOARD} by {who}")
+    if r:
+        if not pushed("--atomic", "-q", f"--force-with-lease=refs/heads/{BOARD}:", r,
+                      f"{board_c}:refs/heads/{BOARD}", f"HEAD:refs/heads/{branch}", base=(r, branch, head)):
+            git("reset", "-q", "--hard", head)
+            sys.exit(f"REFUSED: could not push the move ({push_error[0]}); nothing changed. Try again.")
+        git("fetch", "-q", r, check=False)
+    else:  # create only (a `board` branch without tasks/ is not overwritten); else undo the move
+        p = git("update-ref", f"refs/heads/{BOARD}", board_c, "", check=False)
+        if p.returncode:
+            git("reset", "-q", "--hard", head)
+            sys.exit(f"REFUSED: could not create branch {BOARD} ({p.stderr.strip()}); nothing changed.")
+    print(f"MIGRATED: the board is on branch {BOARD} now, {branch} holds code only. Agents, the runner and the "
+          f"dashboard read it from {board_name()} after their next fetch (they need this tasks.py).")
+
+
+def cmd_show(a):
+    """Print a task file as it is on the board (on a migrated board there is no tasks/ folder to read)."""
+    t = load().get(a.id) or sys.exit(f"no such task: {a.id}")
+    print(t["path"].read_text(), end="")
+
+
 # ---------- commands ----------
 def cmd_new(a):
+    if board_loc():  # migrated: the new task goes straight to `board` (there is no tasks/ here to commit)
+        sync()
+        for _ in range(5):
+            if a.id in load():
+                sys.exit("exists")
+            write_new(a, DIR / f"{a.id}.md")
+            if publish_board([str(DIR / f"{a.id}.md")], f"new task: {a.id} by {me()}"):
+                return print(f"created {a.id} on branch {board_name()}")
+            if refused():
+                push_failed(a.id, "Could not add the task to the board: the remote refuses the push.")
+            if not lost_race():  # e.g. a network error or GH006: give the remote a moment (as update())
+                time.sleep(RETRY_PAUSE)
+            git("fetch", "-q", check=False)
+        if not lost_race():  # failed 5 times, not because other agents pushed in between
+            push_failed(a.id, f"Could not add {a.id} to the board: the push keeps failing (network, the remote?). "
+                        "Nothing changed on the board.")
+        sys.exit(f"BUSY: could not add {a.id} to the board: {RACE_HINT} 5 times; try again.")
     DIR.mkdir(exist_ok=True)
     p = DIR / f"{a.id}.md"
     if p.exists():
         sys.exit("exists")
+    write_new(a, p)
+    print(f"created {p.relative_to(ROOT)}")
+
+
+def write_new(a, p):
     touches = f"touches: [{a.touches}]\n" if a.touches else ""
     if a.quality_exempt is not None and not a.quality_exempt.strip():
         sys.exit("--quality-exempt needs a reason (why this task produces no code to test and review)")
@@ -751,7 +984,6 @@ def cmd_new(a):
     kind = "kind: chore\n" if a.chore else ""
     write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{kind}{exempt}prio: {a.prio}\n---\n"
                  "## Goal\n\n## Acceptance criteria\n- [ ] \n\n## Notes\n")
-    print(f"created {p.relative_to(ROOT)}")
 
 
 def progress(ts):
@@ -899,7 +1131,7 @@ def task_patch_id(head, base):
 
 def claimed_version(tid):
     """The task file as it was when it was last claimed (the claim commit on main), or None."""
-    ref = upstream() or "HEAD"
+    ref = (board_loc() or [None])[0] or upstream() or "HEAD"
     sha = git("log", ref, "-n1", "--format=%H", "--fixed-strings", f"--grep=claim: {tid} by", check=False).stdout.strip()
     text = committed(f"tasks/{tid}.md", sha) if sha else None
     return parse_text(text, tid) if text else None
@@ -1252,7 +1484,7 @@ def cmd_done(a):
     if dirty():
         sys.exit("REFUSED: uncommitted changes. Commit your work first (it is pushed with `done`).")
     sync()
-    err = None if a.force else open_criteria(a.id)
+    err = stray_tasks() or (None if a.force else open_criteria(a.id))  # before the check: it can't pass
     if err:
         sys.exit(err)
     t = load().get(a.id)
@@ -1304,8 +1536,10 @@ def cmd_redo(a):
         sys.exit(f"no such task: {a.id}")
     if upstream():  # judge ownership on the board as it is now, not on this clone's possibly stale copy
         git("fetch", "-q", check=False)  # (no sync: redo is what you run when catching up with main fails)
+        if board_loc():
+            ts = load()  # the fetched board
         p = git("show", f"@{{u}}:tasks/{a.id}.md", check=False)
-        if p.returncode == 0:
+        if p.returncode == 0 and not board_loc():
             ts[a.id] = {**ts[a.id], **parse_text(p.stdout, a.id)}
     if owned_by_me(ts[a.id]):
         sys.exit(f"REFUSED: {owned_by_me(ts[a.id])}")
@@ -1552,8 +1786,10 @@ def cmd_drop(a):
     print(f"DROPPED {a.id}")
     orphans = [t["id"] for t in analyze(load()).values() if a.id in t["orphaned"]]
     if orphans:
+        how = (f"Edit their deps (or drop them too) on branch {board_name()}, not in a tasks/ folder on "
+               f"{code_branch()}: {BOARD_EDIT}" if board_loc() else "Edit their deps (or drop them too), commit and push")
         print(f"These tasks depend on {a.id} and now wait for a human: {', '.join(orphans)}\n"
-              f"Edit their deps (or drop them too), commit and push, then check: python tasks.py check")
+              f"{how}, then check: python tasks.py check")
 
 
 def cmd_undrop(a):
@@ -1744,7 +1980,7 @@ def cmd_graph(a):
         for t in items:
             md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | {'yes' if t['ready'] else ''} |")
     (ROOT / "BOARD.md").write_text("\n".join(md) + "\n")
-    board().write(sys.modules[__name__], ROOT / "board.html", "HEAD", ts=ts)
+    board().write(sys.modules[__name__], ROOT / "board.html", board_name() or "HEAD", ts=ts)
     print("wrote BOARD.md and board.html")
 
 
@@ -1770,12 +2006,15 @@ def cmd_watch(a):
     """Live dashboard from origin: fetch every N seconds, rewrite board.html. Never touches your
     working tree or branch, so it is safe to run in any clone, even one you are working in."""
     b, me_ = board(), sys.modules[__name__]
-    ref = upstream() or "HEAD"
-    out = ROOT / "board.html"
-    print(f"watching {ref}: open {out.as_uri()} in a browser (Ctrl-C to stop)")
-    while True:
-        if ref != "HEAD":
-            git("fetch", "-q", "--prune", remote(), check=False)
+    out, shown = ROOT / "board.html", None
+    while True:  # fetch first, then pick the ref: a migration (main -> board) shows up on the next round
+        rem = remote() or (board_loc() or (None, None))[1]
+        if rem:
+            git("fetch", "-q", "--prune", rem, check=False)
+        ref = board_name() or upstream() or "HEAD"
+        if ref != shown:
+            print(f"{'' if shown is None else chr(10)}watching {ref}: open {out.as_uri()} in a browser (Ctrl-C to stop)")
+            shown = ref
         ts = b.write(me_, out, ref, refresh=None if a.once else a.interval)
         n = {k: sum(1 for t in ts.values() if t["status"] == k) for k in STATUSES}
         print(f"\r[{time.strftime('%H:%M:%S')}] done {n['done']}/{len(ts)}, in progress {n['in_progress']}, "
@@ -1887,6 +2126,10 @@ def main():
     s.add_argument("action", choices=["add", "list", "pull", "sync", "push"]); s.add_argument("args", nargs="*")
     s.add_argument("--branch", default="main"); s.add_argument("--every", help="repeat, e.g. 30m")
     s.add_argument("--skip-check", action="store_true"); s.set_defaults(f=cmd_repos)
+    s = sp.add_parser("board", help="init: move tasks/ from main to its own branch `board`; where: say where it is")
+    s.add_argument("action", choices=["init", "where"]); s.set_defaults(f=cmd_board)
+    s = sp.add_parser("show", help="print a task file as it is on the board")
+    s.add_argument("id"); s.set_defaults(f=cmd_show)
     s = sp.add_parser("watch"); s.add_argument("-n", "--interval", type=int, default=20)
     s.add_argument("--once", action="store_true", help="write board.html once and exit"); s.set_defaults(f=cmd_watch)
     a = p.parse_args()

@@ -1,0 +1,22 @@
+---
+title: Docs and agent templates for the board on its own branch
+status: todo
+owner:
+deps: [p1-board-branch, p1-living-spec]
+touches: [AGENTS.md,templates/claude-agents/code-reviewer.md,templates/claude-agents/test-writer.md,templates/claude-agents/fixer.md,README.md,SETUP.md]
+prio: 2
+---
+## Goal
+
+After `p1-board-branch`, a migrated project has no `tasks/` on main. Agent-facing guidance still says to read
+or commit `tasks/<id>.md`. Update it so agents and humans on a migrated board know where the board is.
+
+## Acceptance criteria
+- [ ] AGENTS.md (and templates/claude-agents/{code-reviewer,test-writer,fixer}.md and any other template that
+      names `tasks/<id>.md`) say to read a task with `python tasks.py show <id>`, valid on both migrated and
+      unmigrated boards; step 7 (`new`) explains that on a migrated board `new` pushes to `board` itself.
+- [ ] README/SETUP document `tasks.py board init` / `board where` and when to migrate (freeze first).
+- [ ] grep for `tasks/<id>` / `tasks/{id}` in agent-facing text finds no instruction that breaks on a migrated board.
+
+## Notes
+- Found by the code review of p1-board-branch (finding CR-5): those files were outside its `touches`.

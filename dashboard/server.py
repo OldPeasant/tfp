@@ -65,14 +65,15 @@ class Board:
         self.version = 0
 
     def ref(self):
-        return self.fixed_ref or T.upstream() or "HEAD"
+        return self.fixed_ref or T.board_name() or T.upstream() or "HEAD"
 
     def refresh(self, fetch=True):
-        ref = self.ref()
-        if fetch and ref != "HEAD" and T.remote():
-            p = git("fetch", "-q", "--prune", T.remote())
+        rem = T.remote()
+        if fetch and rem and self.fixed_ref != "HEAD":  # fetch first, then pick the ref: a
+            p = git("fetch", "-q", "--prune", rem)  # migration (main -> board) shows on this refresh already
             self.fetched_at = time.time()
             self.error = ("could not fetch from origin (offline?): " + p.stderr.strip()[-300:]) if p.returncode else None
+        ref = self.ref()
         try:
             data = snapshot(ref)
         except BaseException as e:  # tasks.git() calls sys.exit on errors
@@ -97,7 +98,8 @@ def snapshot(ref):
     ts = B.tasks_at(T, ref)
     feed = B.history(T, ref, ts)
     tries = B.attempt_branches(T)
-    base = (ref.split("/", 1)[1] if ref != "HEAD" and "/" in ref else
+    base = (T.code_branch() if ref == T.board_name() else  # migrated board: code is on main
+            ref.split("/", 1)[1] if ref != "HEAD" and "/" in ref else
             git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "main")
     problems = T.problems(ts)
     out = []
@@ -360,7 +362,8 @@ def build(action, p, jobs):
         create = bool(p.get("create"))
         return job(f"{'Create' if create else 'Save'} task {tid}",
                    [py, str(HERE / "taskedit.py"), tid, *(["--create"] if create else [])], stdin=text,
-                   display=f"edit tasks/{tid}.md, commit and push it")
+                   display=(f"edit {tid} on branch {T.board_name()} and push it" if T.board_loc() else
+                            f"edit tasks/{tid}.md, commit and push it"))
     if action == "repos":
         what = p.get("what")
         if what in ("list", "sync"):
