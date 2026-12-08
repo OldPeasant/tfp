@@ -22,6 +22,7 @@ Goal: the dashboard (board.html of `tasks.py watch`, and the Angular app in dash
   - verified (2026-12-08 07:19+0100 by dell26/agent-1): cd dashboard/web && npm ci && npm run build -> clean build (main-AGAXBZRZ.js), committed in dashboard/app (f7e2770); E2E: python3 dashboard/server.py --ref HEAD with a local status ref whose status.json has limits {five_hour .82, seven_day .31}, firefox --headless --screenshot #agents -> card shows '5h 82% resets in 2 h 09 min' (amber) and '7d 31% resets in 71 h 59 min'
 - [x] Required progress in the dashboards excludes chores.
   - verified (2026-12-07 21:50+0100 by dell26/agent-1): sh .taskcheck at 3b82e59 (test_board_limits.py: progress/todo/ready/in-progress counts and longest chain exclude chores in board.html; test_dashboard_snapshot_chain_counts_required_only for dashboard/server.py snapshot) -> pass. Angular store.ts/app.ts side checked by code review only (not compiled: npm blocked)
+  - verified (2026-12-08 07:19+0100 by dell26/agent-1): sh .taskcheck (test_board_limits.py: board.html counts/chain exclude chores; server.py snapshot chain required-only) -> pass; E2E Angular: built dashboard/app served by dashboard/server.py --ref HEAD on a throwaway worktree with 2 chores (1 ready, 1 done), firefox --headless --screenshot #board -> '7/21 done, 0 ready, chores: 1/2 done', chores in a separate Chores section, headline 'Nothing required ready (a chore is)'
 
 ## Notes
 - Work done on `chore-tier` before the split is on `origin/wip/chore-tier` (if it exists): merge it first if your part builds on it.
