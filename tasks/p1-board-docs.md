@@ -13,9 +13,10 @@ After `p1-board-branch`, a migrated project has no `tasks/` on main. Agent-facin
 or commit `tasks/<id>.md`. Update it so agents and humans on a migrated board know where the board is.
 
 ## Acceptance criteria
-- [ ] AGENTS.md (and templates/claude-agents/{code-reviewer,test-writer,fixer}.md and any other template that
+- [x] AGENTS.md (and templates/claude-agents/{code-reviewer,test-writer,fixer}.md and any other template that
       names `tasks/<id>.md`) say to read a task with `python tasks.py show <id>`, valid on both migrated and
       unmigrated boards; step 7 (`new`) explains that on a migrated board `new` pushes to `board` itself.
+  - verified (2026-12-08 09:19+0100 by dell26/agent-1): read AGENTS.md intro + step 7 and templates/claude-agents/{code-reviewer,test-writer,fixer}.md (+ identical .claude/agents copies): all read tasks with 'python tasks.py show <id>'; step 7 says new pushes to board itself on a migrated board; python3 -I tests/test_board_docs.py -> 14 OK; python3 -I tests/test_board_branch.py (show/new/taskedit --create on migrated board) -> 50 OK
 - [ ] README/SETUP document `tasks.py board init` / `board where` and when to migrate (freeze first).
 - [ ] grep for `tasks/<id>` / `tasks/{id}` in agent-facing text finds no instruction that breaks on a migrated board.
 
