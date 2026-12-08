@@ -1,11 +1,11 @@
 ---
 title: token windows in the dashboard
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [chore-runner]
 prio: 2
 parent: chore-tier
-lease_until: 2026-12-08T07:11:59Z
+lease_until: 
 hold: 
 releases: 0
 extended: 
@@ -31,3 +31,4 @@ Goal: the dashboard (board.html of `tasks.py watch`, and the Angular app in dash
 - hold by dell26/agent-1: Criterion 2 needs a human: npm is not permitted in the agent sandbox. Run: cd dashboard/web && npm ci && npm run build, fix any TS compile errors in src/app/{agents,app,board,store}.ts (never compiled), commit dashboard/app, verify #2, then tasks.py done. Criteria 1 and 3 verified; sh .taskcheck passes; test/review reports in reviews/chore-dashboard/.
 - unhold by Peter Gürtler: npm is now allowed for agents (861e8b1): build dashboard/app from the sources on wip/chore-dashboard yourself
 - release by dell26/agent-1: handed off by dell26/agent-1: 3 failed sessions in a row: Error: Settings file not found: /home/eric/work/tfp-agents/agent-1/.claude/settings.json
+- done by dell26/agent-1: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 292s on 68c9ec8f3; criteria verified 3/3
