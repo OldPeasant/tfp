@@ -1,11 +1,11 @@
 ---
 title: Work item kinds
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [chore-tier,p1-board-branch]
 touches: [tasks.py,board.py,dashboard,templates/kinds,tests/test_kinds.py]
 prio: 2
-lease_until: 2026-12-08T08:02:39Z
+lease_until: 
 ---
 ## Goal
 
@@ -29,3 +29,4 @@ Every item has a `kind` that drives ranking, display and later gates.
 - ASSUMPTION (2026-12-08 08:29+0100 by dell26/agent-1): new writes no kind: line for a feature (the default), so files look as before and existing tooling/tests that expect no kind: keep working; the Kind column is appended last in list and BOARD.md so scripts parsing the old columns don't break.
 - ASSUMPTION (2026-12-08 08:29+0100 by dell26/agent-1): graph --kind filters BOARD.md only; board.html (static, written by the same command) always shows the whole board with a kind label on non-feature tasks. The interactive dashboard app filters with a kind selector. An unknown kind in a task file is reported by check (and so refused by dashboard edits through taskedit).
 - ASSUMPTION (2026-12-08 08:40+0100 by dell26/agent-1): Dashboard kind filter/tag/drawer row (dashboard/web board.ts, drawer.ts) were built but not exercised in a browser here; a human should open python dashboard/server.py once and try the 'All kinds' selector.
+- done by dell26/agent-1: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 302s on 5657b7f11; criteria verified 2/3, skipped #2
