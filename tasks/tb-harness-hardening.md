@@ -5,7 +5,7 @@ owner: dell26/agent-3
 deps: [tb-harness]
 touches: [testbed/bin,tests/test_testbed_harness.py]
 prio: 2
-lease_until: 2026-12-08T07:30:43Z
+lease_until: 2026-12-08T07:32:15Z
 ---
 ## Goal
 
