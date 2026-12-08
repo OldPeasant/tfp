@@ -1,11 +1,11 @@
 ---
 title: Docs and agent templates for the board on its own branch
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [p1-board-branch, p1-living-spec]
 touches: [AGENTS.md,templates/claude-agents/code-reviewer.md,templates/claude-agents/test-writer.md,templates/claude-agents/fixer.md,README.md,SETUP.md]
 prio: 2
-lease_until: 2026-12-08T08:43:01Z
+lease_until: 
 ---
 ## Goal
 
@@ -26,3 +26,4 @@ or commit `tasks/<id>.md`. Update it so agents and humans on a migrated board kn
 - Found by the code review of p1-board-branch (finding CR-5): those files were outside its `touches`.
 - ASSUMPTION (2026-12-08 09:10+0100 by dell26/agent-1): testbed/project/{a,b}/AGENTS.md (seed copies for the demo repos) still say tasks/*.md; left unchanged: outside touches, and those boards are unmigrated
 - ASSUMPTION (2026-12-08 09:10+0100 by dell26/agent-1): Also updated .claude/agents/*.md (this repo's own copies of templates/claude-agents) to keep them identical; added tests/test_board_docs.py to .taskcheck (outside touches, read-only doc test)
+- done by dell26/agent-1: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py tests/test_board_docs.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 319s on d118812fe; criteria verified 3/3
