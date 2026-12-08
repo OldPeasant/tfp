@@ -12,8 +12,9 @@ lease_until: 2026-12-08T12:42:51Z
 Done and dropped items leave the active board, so `tasks/` stays small and `tasks.py` stays fast over years.
 
 ## Acceptance criteria
-- [ ] `done` and `dropped` items older than N days (project setting, default 30) move to
+- [x] `done` and `dropped` items older than N days (project setting, default 30) move to
       `tasks/archive/<yyyy>/` on `board`, through `tasks.py archive` and automatically on `done`.
+  - verified (2026-12-08 13:25+0100 by dell26/agent-1): python3 -I tests/test_archive.py -> 34 tests OK (archive moves done/dropped older than N days to tasks/archive/<yyyy>/, TASK_ARCHIVE_DAYS/.taskarchive, auto on done)
 - [ ] Deps on archived items still resolve as done. `list --all` includes the archive, and the
       default `list` doesn't.
 - [ ] Timing check: `next` on a board with 2000 archived items is no slower than on an empty archive
