@@ -70,6 +70,15 @@ class TaskEdit(unittest.TestCase):
         self.assertIn("exists already", self.sb.edit("api", "---\ntitle: X\n---\n", create=True).stderr)
         self.assertIn("cycle", self.sb.edit("spec", "---\ntitle: Spec\ndeps: [ui]\n---\n").stderr)
 
+    def test_edit_refuses_unknown_kind_and_keeps_a_known_one(self):
+        p = self.sb.edit("x", "---\ntitle: X\nkind: epic\n---\n", create=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("unknown kind 'epic'", p.stderr)
+        self.assertEqual(self.sb.on_origin("x"), "")
+        p = self.sb.edit("b", "---\ntitle: B\nkind: bug\n---\n## Goal\nBroken\n", create=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("kind: bug", self.sb.on_origin("b"))
+
     def test_edit_keeps_status_and_refuses_running_or_done_tasks(self):
         self.sb.tasks("hold", "ui", "unclear")
         p = self.sb.edit("ui", "---\ntitle: UI shell\nstatus: done\nhold:\ndeps: [api]\n---\nnew body\n")
@@ -154,6 +163,7 @@ class Server(unittest.TestCase):
         self.assertFalse(ids["ui"]["ready"])
         self.assertIn(ids["ui"]["state"], ("todo", "hold"))
         self.assertEqual(st["local"]["me"], "alice")
+        self.assertEqual(ids["api"]["kind"], "feature")  # no kind: line is a feature (the app's kind filter)
 
     def test_validation(self):
         for action, params in (("claim", {"id": "--force"}), ("hold", {"id": "ui"}), ("drop", {"id": "ui"}),
