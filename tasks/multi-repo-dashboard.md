@@ -19,8 +19,9 @@ who is doing what.
       shows the repo it lives in, as today. The single-repo view and its actions (start agents,
       verify, edit tasks) keep working unchanged.
   - verified (2026-12-08 11:02+0100 by dell26/agent-3): python3 dashboard/server.py --help shows repeatable --repo; python3 -I dashboard/test_dashboard.py (fc44569) -> 44 OK, incl. SingleRepoUnchanged.test_one_repo_flag_is_the_single_repo_dashboard, Combined.test_each_repo_has_its_own_full_board, and the unchanged Server suite (claim/release, verify+done gate, assumptions, act-as, split) in single-repo mode; live run with 3 repos linked each repo to its own full board on ports 18801-18803
-- [ ] An overview page lists every repo with its progress (required done / total), counts per
+- [x] An overview page lists every repo with its progress (required done / total), counts per
       status, items on hold and the number of live agents, each repo linking to its full board.
+  - verified (2026-12-08 11:02+0100 by dell26/agent-3): python3 -I dashboard/test_dashboard.py Combined Summary -> OK (test_overview_lists_every_repo_and_isolates_the_broken_one, test_counts_holds_and_stale); live run over tfp + 2 testbeds showed per-repo 'required done/total', per-status counts, on-hold count and agents running, each card linking to its board (see criterion 7)
 - [ ] A combined agents view lists the agents of all repos, qualified by repo (the same
       `<host>/agent-N` name exists in each repo), with their task, last activity, token windows and
       alive/stopped state. Repos whose agents run on another machine show what their status
