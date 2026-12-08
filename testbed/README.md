@@ -30,13 +30,14 @@ SSH aliases in `~/.ssh/config`. Never use HTTPS for agents.
 | (b) | `github-tfp-testbed:OldPeasant/tfp-testbed-compose.git` |
 
 1. **Once per repo, by a human** (still open after seeding, see "State" below): commit
-   `.claude/settings.json` and `.claude/agents/` and push to `main`, as
+   `.claude/agent-settings.json` (the agents' permission rules, not `.claude/settings.json`, which
+   would bind your own Claude sessions too) and `.claude/agents/` and push to `main`, as
    [project/README.md](project/README.md) steps 1 and 5 describe. Without the settings file the
    agents can't run anything (`agents.py` passes it with `--settings`):
    ```sh
    git clone <clone URL> && cd <repo>
    mkdir -p .claude/agents && cp ../tfp/templates/claude-agents/*.md .claude/agents/
-   # .claude/settings.json: TFP's base list (SETUP.md A.5) plus the stack's tools from project/README.md
+   # .claude/agent-settings.json: TFP's base list (SETUP.md A.5) plus the stack's tools from project/README.md
    git add .claude && git commit -m "Claude settings and quality sub-agents" && git push
    ```
 2. **Each agent machine:** the stack's tools from the repo's `SPEC.md` / `docs/ARCHITECTURE.md`

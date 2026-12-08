@@ -30,7 +30,8 @@ In a clone of the demo repo (over the SSH alias, see `tasks/tb-repos.md` in TFP)
    demo repo; changes are made in TFP and copied again.
 4. Switch the review-evidence gate on (SETUP.md A.8): `templates/quality/QUALITY.md` ->
    `docs/QUALITY.md`. The test bed should exercise TFP the way real projects use it.
-5. `.claude/settings.json` (SETUP.md A.5) with the base list plus the stack's tools:
+5. `.claude/agent-settings.json` (SETUP.md A.5; the agents' rules, not `.claude/settings.json`) with
+   the base list plus the stack's tools:
    - (a): `Bash(uv:*)`, `Bash(pytest:*)`, `Bash(ruff:*)`, `Bash(docker:*)`, `Bash(helm:*)`,
      `Bash(k3d:*)`, `Bash(kubectl:*)`, `Bash(curl:*)`, `Bash(sh scripts/:*)`;
    - (b): `Bash(npm:*)`, `Bash(npx:*)`, `Bash(node:*)`, `Bash(docker:*)`, `Bash(curl:*)`,
