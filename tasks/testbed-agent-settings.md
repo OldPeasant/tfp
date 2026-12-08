@@ -15,7 +15,8 @@ commit them as `.claude/settings.json`, which would bind the human's own Claude 
 print agents.py's rename hint on every start.
 
 ## Acceptance criteria
-- [ ] Both files name `.claude/agent-settings.json` for the agents' rules (grep finds no `.claude/settings.json` left as the agents' file).
+- [x] Both files name `.claude/agent-settings.json` for the agents' rules (grep finds no `.claude/settings.json` left as the agents' file).
+  - verified (2026-12-08 07:52+0100 by dell26/agent-3): grep -n 'settings.json' testbed/README.md testbed/project/README.md -> only hits name .claude/agent-settings.json as the agents' file; .claude/settings.json appears only in 'not .claude/settings.json' warnings
 
 ## Notes
 - ASSUMPTION (2026-12-08 07:52+0100 by dell26/agent-3): Docs-only change (two README lines); treated as non-implementation task, so test-writer/code-reviewer helpers not run (no docs/QUALITY.md gate in this repo)
