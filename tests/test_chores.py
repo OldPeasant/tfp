@@ -107,8 +107,8 @@ class Chores(unittest.TestCase):
         self.assertIn("CLAIMED c1 as x/agent-1", self.tp("claim").stdout)
 
     def test_required_task_ranks_above_chores_whatever_prio_and_dependents(self):
-        code = ("ts = {t['id']: t for t in [dict(id='r', ready=True, dependents=0, prio=9, touches=[]),"
-                " dict(id='c', kind='chore', ready=True, dependents=50, prio=0, touches=[])]}\n"
+        code = ("ts = {t['id']: t for t in [dict(id='r', ready=True, dependents=0, prio=9, touches=[], difficulty=2),"
+                " dict(id='c', kind='chore', ready=True, dependents=50, prio=0, touches=[], difficulty=2)]}\n"
                 "print([t['id'] for t in tasks.ranked(ts)])")
         self.assertEqual(self.py(code), "['r']")
 
