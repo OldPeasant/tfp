@@ -1,0 +1,1 @@
+{"owner": "dell26/agent-3", "state": "stopped", "task": null, "doing": null, "doing_at": 1796726679, "updated": 1796726691, "limits": {"seven_day": {"utilization": 0.12, "resetsAt": 1797235200}, "at": 1796724871}, "error": null}
