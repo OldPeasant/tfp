@@ -7,7 +7,7 @@ touches: [tasks.py]
 kind: chore
 prio: 2
 lease_until: 
-hold: main no longer merges cleanly into extras (conflict in AGENTS.md). Chore itself is complete: all 3 criteria verified, review evidence committed; just rerun done after extras is fixed
+hold: 
 releases: 0
 extended: 
 ---
@@ -27,3 +27,4 @@ match AGENTS.md/README (p1-board-docs): a scratch file outside the repo, e.g. `/
 
 ## Notes
 - hold by dell26/agent-2: main no longer merges cleanly into extras (conflict in AGENTS.md). Chore itself is complete: all 3 criteria verified, review evidence committed; just rerun done after extras is fixed
+- unhold by Peter Gürtler: extras fixed: main merged into extras (7a68d45, AGENTS.md conflict resolved: heredoc kept, difficulty: from main added). Rerun done.
