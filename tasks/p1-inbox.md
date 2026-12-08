@@ -19,8 +19,9 @@ New items from outside the plan wait in `inbox` until a human confirms them (D13
 - [x] A proposed signature that matches an open or recently closed item does not create a new item.
       It adds an occurrence to the existing one (dedup, D26 / 05-operations-loop "Finding floods").
   - verified (2026-12-08 10:05+0100 by dell26/agent-3): python3 -I tests/test_inbox.py on merge a0f81c7 -> OK: test_same_signature_adds_occurrence, test_closed_item_keeps_reason_and_dedup_honours_it, test_long_closed_item_no_longer_dedups, test_open_item_wins_over_recently_closed_one, test_concurrent_proposes_of_one_signature_make_one_item
-- [ ] A triage proposal is stored on the item: accept (kind, prio, deps), merge into `<id>`, or
+- [x] A triage proposal is stored on the item: accept (kind, prio, deps), merge into `<id>`, or
       close with a reason.
+  - verified (2026-12-08 10:05+0100 by dell26/agent-3): python3 -I tests/test_inbox.py on merge a0f81c7 -> OK: test_triage_stores_proposals, test_triage_refusals_and_positional_close_reason, test_accept_and_triage_refuse_deps_off_the_plan
 - [ ] Humans run `tasks.py inbox` (list with proposals), `accept <id>` (optionally overriding the
       proposal), `merge <id> <into>` and `close <id> --reason`. Closed items keep their reason, and
       dedup honours it.
