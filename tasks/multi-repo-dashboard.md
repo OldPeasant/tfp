@@ -15,9 +15,10 @@ the agents of its own repo, so with agents in three repos a human needs three br
 who is doing what.
 
 ## Acceptance criteria
-- [ ] `dashboard/server.py` accepts `--repo` more than once (each a local clone). Without it, it
+- [x] `dashboard/server.py` accepts `--repo` more than once (each a local clone). Without it, it
       shows the repo it lives in, as today. The single-repo view and its actions (start agents,
       verify, edit tasks) keep working unchanged.
+  - verified (2026-12-08 11:02+0100 by dell26/agent-3): python3 dashboard/server.py --help shows repeatable --repo; python3 -I dashboard/test_dashboard.py (fc44569) -> 44 OK, incl. SingleRepoUnchanged.test_one_repo_flag_is_the_single_repo_dashboard, Combined.test_each_repo_has_its_own_full_board, and the unchanged Server suite (claim/release, verify+done gate, assumptions, act-as, split) in single-repo mode; live run with 3 repos linked each repo to its own full board on ports 18801-18803
 - [ ] An overview page lists every repo with its progress (required done / total), counts per
       status, items on hold and the number of live agents, each repo linking to its full board.
 - [ ] A combined agents view lists the agents of all repos, qualified by repo (the same
