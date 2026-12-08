@@ -166,6 +166,14 @@ to revisit (a guessed requirement, a library choice, a behavior the spec doesn't
 took). Humans review them with `python tasks.py assumptions` and confirm or reject them; agents never do. Keep
 working as if the assumption were true.
 
+## Living spec and ADRs
+`SPEC.md` describes the product as it is now, not as it was planned. The task that changes behaviour
+changes SPEC.md in the same commits; `feature`, `bug` and `infra` items have a criterion for it
+("SPEC.md / ADR updated, or not affected (say why)"). Decisions and their reasons go into
+`docs/adr/NNNN-<title>.md` (template and status rules: `docs/adr/README.md`). A `proposal` item writes
+its ADR as `Status: proposed`; only a human sets it to `accepted` or `rejected`. Don't rewrite an
+accepted ADR: write a new one that supersedes it.
+
 ## Merge conflicts
 Other agents change main while you work, so `git pull --rebase` (or `done`) can stop with CONFLICT.
 Your work is never lost. Take the first step that fits:

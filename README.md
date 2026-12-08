@@ -13,6 +13,7 @@ Needs only Python 3 and git.
 | `AGENTS.md` | protocol the agents read (copy into the project) |
 | `templates/fullstack/tasks/` | 22-task starter set for a typical full-stack + AI app |
 | `templates/claude-agents/` | test-writer, code-reviewer and fixer sub-agents (copy into `.claude/agents/`) |
+| `templates/adr/` | ADR template and status rules: the decisions behind the living SPEC.md (copy to `docs/adr/`) |
 | `templates/quality/QUALITY.md` | opt-in review-evidence gate for `done`: copy to `docs/QUALITY.md` to switch it on (SETUP.md A.8) |
 | `tests/test_publish.sh` | scenario tests: status changes never push unfinished code to main (`bash tests/test_publish.sh`) |
 | `tests/test_*.py` | tests for evidence, check limits, `touches`, assumptions, over-budget tasks, the review gate, push races, catching up with main after a merge, backups on `wip/<task>` (`python3 tests/test_done_gate.py`, ...) |
@@ -35,6 +36,7 @@ force-pushes `wip/*`, `status/*` and `sync-status`.
 git clone git@gitlab.com:org/contest.git && cd contest
 cp ../tfp/{tasks.py,agents.py,board.py,repos.py,AGENTS.md,.gitignore} .
 mkdir -p templates && cp -r ../tfp/templates/kinds templates/   # starting criteria for `new --kind`
+mkdir -p docs && cp -r ../tfp/templates/adr docs/adr          # decision records (ADRs)
 git add -A && git commit -m "TFP" && git branch -M main && git push -u origin main
 ```
 

@@ -134,6 +134,12 @@ I paste the contest brief into `BRIEF.md`. Then interview me, a few questions at
 Write the answers into `SPEC.md` as they come: goals, demo script, features (MoSCoW), API contract
 changes, out of scope, open questions. Show it to me until I say "approved". Commit and push.
 
+SPEC.md is a living spec: start it with the line
+`> Describes the current product. Change it in the task that changes the behaviour; decisions and why: docs/adr/.`
+and keep it true from then on (AGENTS.md "Living spec and ADRs"). Set up the decision records:
+`mkdir -p docs && cp -r tfp/templates/adr docs/adr`, and record the big choices made in this
+interview (stack, deployment target, what we skip) as the first ADRs, `Status: accepted`.
+
 ## D. Generate the task board (1 h)
 Replace the template tasks with ones derived from SPEC.md (`python tasks.py new ...`, then write
 Goal / Acceptance criteria into each file). Rules for good tasks:

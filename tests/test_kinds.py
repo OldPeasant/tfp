@@ -66,6 +66,29 @@ class Kinds(unittest.TestCase):
                 self.assertIn(f"\nkind: {kind}\n", self.task(f"t-{kind}"))
             self.assertTrue(self.task(f"t-{kind}").endswith(body), kind)
 
+    def test_living_spec_criteria_and_adr_template(self):
+        """p1-living-spec: feature/bug/infra items ask for SPEC.md / ADR; a proposal drafts an ADR."""
+        crit = "- [ ] SPEC.md / ADR updated (`docs/adr/`), or not affected (say why in Notes).\n"
+        for kind in ("feature", "bug", "infra"):
+            self.tp("new", f"s-{kind}", kind.title(), "--kind", kind)
+            self.assertIn(crit, self.task(f"s-{kind}").split("## Acceptance criteria\n", 1)[1], kind)
+        for kind in ("chore", "incident", "investigation"):
+            self.assertNotIn("SPEC.md / ADR", (SRC / "templates" / "kinds" / f"{kind}.md").read_text(), kind)
+        self.tp("new", "s-prop", "Prop", "--kind", "proposal")
+        prop = self.task("s-prop")
+        self.assertIn("ADR draft `docs/adr/NNNN-<title>.md`", prop)
+        self.assertIn("`Status: proposed`", prop)
+        self.assertIn("`Status: accepted`", prop)
+        adr = SRC / "templates" / "adr"
+        tmpl = (adr / "0000-template.md").read_text()
+        self.assertIn("- Status: proposed", tmpl)
+        for section in ("## Context", "## Options", "## Decision", "## Consequences"):
+            self.assertIn(section, tmpl)
+        readme = (adr / "README.md").read_text()
+        for status in ("`proposed`", "`accepted`", "`rejected`", "`superseded by NNNN`"):
+            self.assertIn(status, readme)
+        self.assertIn("## Living spec and ADRs", (SRC / "AGENTS.md").read_text())
+
     def test_default_kind_is_feature(self):
         self.tp("new", "f", "Feature")
         self.assertNotIn("kind:", self.task("f"))  # no kind: is a feature, as in files written before kinds
