@@ -77,10 +77,11 @@ Guidance and docs
       `python agents.py start 2 --host bob` and `python agents.py start 1 --first 3 --host bob --models fable`,
       and that both share one subscription limit.
   - verified (2026-12-08 09:46+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; DocsGuidance.test_team_md pass; TEAM.md shows start 2 --host bob and start 1 --first 3 --host bob --models fable, shared limit
-- [ ] Tests: model choice per difficulty (incl. fallback to stronger/strongest), escalation on release/redo,
+- [x] Tests: model choice per difficulty (incl. fallback to stronger/strongest), escalation on release/redo,
       fable-only agent skips difficulty 1-2 and falls back to 3, Opus agent skips a difficulty-4 task while a
       fable agent is alive and takes it after 30 min / with >= 5 dependents / when the fable agent's status is
       stale, `AGENT_MODELS` unset = old ranking, explicit `claim <id>` bypasses the filter.
+  - verified (2026-12-08 09:46+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK, all listed scenarios mapped in reviews/model-aware-picking/tests.md; sh .taskcheck (16 py files + test_publish.sh) -> exit 0
 
 ## Notes
 
