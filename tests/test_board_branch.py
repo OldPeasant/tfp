@@ -190,6 +190,44 @@ class Migration(Project):
         self.assertEqual(field(self.on_remote("board", "tasks/b.md"), "title"), "Task B edited")
         self.assertIsNone(self.on_remote("main", "tasks/b.md"))
 
+    def test_taskedit_create_puts_a_complete_task_on_board_in_one_push(self):
+        """AGENTS.md step 7 on a migrated board: `taskedit.py <id> --create < /tmp/<id>.md` lands the whole task
+        (title, deps, touches, body) as one commit on `board`, with protocol fields from the protocol, not from
+        the file; main is untouched, and an id that exists already is refused without a push."""
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        main0, board0 = (self.remote("rev-parse", b).stdout.strip() for b in ("main", "board"))
+        text = ("---\ntitle: Task C\ndeps: [a, b]\ntouches: [src/c.py]\nkind: feature\nprio: 1\n"
+                "status: in_progress\nowner: mallory\n---\n## Goal\nC works.\n\n## Acceptance criteria\n"
+                "- [ ] c works\n")
+        p = sh(ag, PY, "dashboard/taskedit.py", "c", "--create", env=self.env(ag, "agent-1"), input=text)
+        self.assertIn("CREATED c: pushed to origin/board", p.stdout, p.stdout + p.stderr)
+        board = self.remote("rev-parse", "board").stdout.strip()
+        self.assertEqual(self.remote("rev-parse", f"{board}~1").stdout.strip(), board0)  # exactly one commit
+        self.assertEqual(self.remote("diff-tree", "--no-commit-id", "--name-only", "-r", board).stdout.split(),
+                         ["tasks/c.md"])
+        self.assertIn("new task: c by agent-1", self.remote("log", "-1", "--format=%s", "board").stdout)
+        c = self.on_remote("board", "tasks/c.md")
+        self.assertEqual(field(c, "title"), "Task C")
+        self.assertEqual(field(c, "deps"), "[a, b]")
+        self.assertEqual(field(c, "touches"), "[src/c.py]")
+        self.assertEqual(field(c, "status"), "todo")  # never taken from the file
+        self.assertEqual(field(c, "owner"), "")
+        self.assertIn("## Goal\nC works.", c)
+        self.assertIn("- [ ] c works", c)
+        self.assertEqual(self.remote("rev-parse", "main").stdout.strip(), main0)
+        self.assertIsNone(self.on_remote("main", "tasks/c.md"))
+        self.assertFalse((ag / "tasks").exists())  # no tasks/ folder on the agent's branch
+        sh(self.w, "git", "fetch", "-q")
+        self.assertIn("title: Task C", self.tp(self.w, "show", "c").stdout)  # another clone sees it complete
+        for tid in ("c", "a"):  # just created, and one that came with the migration
+            p = sh(ag, PY, "dashboard/taskedit.py", tid, "--create", env=self.env(ag, "agent-1"),
+                   input="---\ntitle: Again\n---\n", check=False)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(f"REFUSED: a task '{tid}' exists already", p.stderr)
+        self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board)  # the refusals pushed nothing
+        self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "title"), "Task C")
+
     def test_new_whose_push_keeps_failing_is_a_push_failure_not_a_lost_race(self):
         """A push that fails for another reason than a race (here: the push URL is unreachable, fetches
         still work) is retried with a pause and then reported as PUSH FAILED, not as a lost race."""
