@@ -24,8 +24,9 @@ D26, phase 1 part: dependency scanner results become inbox items automatically.
 - [x] CI snippets for GitHub Actions and GitLab CI that run the scan and the import (thin: they call
       the command only).
   - verified (2026-12-08 10:37+0100 by dell26/agent-2): templates/ci/github-scan.yml + gitlab-scan.yml call only trivy + 'python3 scan.py import trivy.json'; parsed as YAML and checked by tests/test_scan.py CiSnippets -> OK (not run in real GitHub/GitLab pipelines)
-- [ ] Verified on both test bed projects (`tba-ci`, `tbb-ci`) with a deliberately outdated
+- [~] Verified on both test bed projects (`tba-ci`, `tbb-ci`) with a deliberately outdated
       dependency.
+  - skipped (2026-12-08 10:38+0100 by dell26/agent-2): test bed projects tba-ci/tbb-ci not reachable from this agent clone (sandbox limits to the repo); verified instead with a real Trivy 0.77.0 report of a project with outdated lodash/minimist/requests (.scan-demo/run.py)
 
 ## Notes
 
