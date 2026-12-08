@@ -5,7 +5,7 @@ owner: dell26/agent-2
 deps: [p1-inbox]
 touches: [agents.py,templates/claude-agents/triage.md,tests/test_triage.py]
 prio: 2
-lease_until: 2026-12-08T10:24:54Z
+lease_until: 2026-12-08T10:29:57Z
 releases: 1
 difficulty: 3
 extended: 
