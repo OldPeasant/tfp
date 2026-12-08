@@ -21,8 +21,9 @@ export interface SavedAttempt { n: number; branch: string; url: string | null }
 export interface Task {
   id: string;
   title: string;
-  status: 'todo' | 'in_progress' | 'done' | 'dropped';
-  state: 'todo' | 'in_progress' | 'done' | 'dropped' | 'hold' | 'stale';
+  /** 'inbox' (D13): proposed from outside the plan, not claimable until a human accepts it. */
+  status: 'inbox' | 'todo' | 'in_progress' | 'done' | 'dropped';
+  state: 'inbox' | 'todo' | 'in_progress' | 'done' | 'dropped' | 'hold' | 'stale';
   owner: string;
   lease_until: string;
   lease_end: number | null;
@@ -54,7 +55,17 @@ export interface Task {
   /** Work item kind (one of KINDS; a file without one is a 'feature'). 'chore': optional extra work
    *  (`tasks.py new --chore`), not counted in the required progress. */
   kind: string;
+  /** Inbox items (`tasks.py propose`): where it came from, its dedup signatures, how often it was seen, the
+   *  triage proposal (`accept kind=.. prio=..`, `merge <id>`, `close <reason>`), and why it was closed. */
+  source: string;
+  signatures: string[];
+  occurrences: number;
+  proposal: string;
+  closed: string;
+  merged_into: string;
 }
+
+export const isInbox = (t: Pick<Task, 'status'>) => t.status === 'inbox';
 
 /** The phase 1 kinds, as `tasks.py` KINDS. */
 export const KINDS = ['feature', 'bug', 'chore', 'infra', 'incident', 'proposal', 'investigation'] as const;
@@ -179,9 +190,9 @@ export class Store {
   readonly me = computed(() => this.local()?.me ?? '');
 
   /** Board-wide numbers for the header: required work only (chores are optional extras, counted apart).
-   * Dropped tasks are no longer part of the plan. */
+   * Dropped tasks are no longer part of the plan; inbox items aren't part of it yet (counted apart). */
   readonly counts = computed(() => {
-    const ts = this.tasks().filter((t) => !isChore(t));
+    const ts = this.tasks().filter((t) => !isChore(t) && !isInbox(t));
     const n = (f: (t: Task) => boolean) => ts.filter(f).length;
     const live = ts.filter((t) => t.state !== 'dropped');
     const chores = this.tasks().filter((t) => isChore(t) && t.state !== 'dropped');
@@ -196,6 +207,7 @@ export class Store {
       ready: n((t) => t.ready && t.status === 'todo' && !t.hold),
       waiting: n((t) => t.state === 'todo' && !t.ready),
       dropped: n((t) => t.state === 'dropped'),
+      inbox: this.tasks().filter(isInbox).length,
     };
   });
 

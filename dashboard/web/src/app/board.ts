@@ -1,6 +1,6 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { KINDS, LiveAgent, Store, Task, isChore, kindOf, openAssumptions } from './store';
+import { KINDS, LiveAgent, Store, Task, isChore, isInbox, kindOf, openAssumptions } from './store';
 import { Ui } from './ui';
 import { AgoPipe, dur, plural } from './util';
 
@@ -93,6 +93,28 @@ interface Column { key: string; title: string; help: string; empty: string; task
         </section>
       }
     </div>
+    @if (inbox().length) {
+      <section class="inbox" aria-label="Inbox">
+        <header>
+          <h3>Inbox <span class="count">{{ inbox().length }}</span></h3>
+          <p>Proposed from outside the plan (scanners, ops, people). Not claimable until a human accepts, merges or closes them: <code>python tasks.py inbox</code>.</p>
+        </header>
+        <div class="inbox-list">
+          @for (t of inbox(); track t.id) {
+            <button class="inbox-item" (click)="ui.open(t.id)">
+              <span class="card-top">
+                <span class="mono id">{{ t.id }}</span>
+                @if (kindOfItem(t) !== 'feature') { <span class="tag kind" [attr.data-kind]="kindOfItem(t)">{{ kindOfItem(t) }}</span> }
+                @if (t.occurrences > 1) { <span class="tag" title="Times this signature was proposed">seen {{ t.occurrences }}x</span> }
+              </span>
+              <span class="card-title">{{ t.title }}</span>
+              @if (t.source) { <span class="card-why">from {{ t.source }}</span> }
+              <span class="inbox-proposal" [class.none]="!t.proposal">{{ t.proposal ? 'proposal: ' + t.proposal : 'no triage proposal yet' }}</span>
+            </button>
+          }
+        </div>
+      </section>
+    }
     @if (chores().length) {
       <section class="chores">
         <header>
@@ -128,7 +150,7 @@ export class BoardView {
   readonly kinds = KINDS;
   readonly kindCounts = computed(() => {
     const m = new Map<string, number>();
-    for (const t of this.store.tasks()) if (t.state !== 'dropped') m.set(kindOf(t), (m.get(kindOf(t)) ?? 0) + 1);
+    for (const t of this.store.tasks()) if (t.state !== 'dropped' && !isInbox(t)) m.set(kindOf(t), (m.get(kindOf(t)) ?? 0) + 1);
     return m;
   });
 
@@ -151,16 +173,22 @@ export class BoardView {
 
   readonly dropped = computed(() => this.filtered().filter((t) => t.state === 'dropped'));
 
+  /** The inbox, apart from the plan: most often seen first. */
+  readonly inbox = computed(() =>
+    this.filtered().filter(isInbox).sort((a, b) => b.occurrences - a.occurrences || a.id.localeCompare(b.id)),
+  );
+  readonly kindOfItem = kindOf;
+
   /** Chores apart from the required columns: active first, then todo, done last. */
   readonly chores = computed(() => {
     const rank: Record<string, number> = { hold: 0, stale: 0, in_progress: 1, todo: 2, done: 3 };
     return this.filtered()
-      .filter((t) => isChore(t) && t.state !== 'dropped')
+      .filter((t) => isChore(t) && t.state !== 'dropped' && !isInbox(t))
       .sort((a, b) => rank[a.state] - rank[b.state] || +b.ready - +a.ready || (b.done_at ?? 0) - (a.done_at ?? 0) || a.id.localeCompare(b.id));
   });
 
   readonly columns = computed<Column[]>(() => {
-    const ts = this.filtered().filter((t) => !isChore(t));
+    const ts = this.filtered().filter((t) => !isChore(t) && !isInbox(t));
     const ids = new Set(ts.map((t) => t.id));
     const by = (f: (t: Task) => boolean) => ts.filter(f);
     const human = by((t) => t.state === 'hold');

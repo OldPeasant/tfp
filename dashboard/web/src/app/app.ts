@@ -83,6 +83,9 @@ type Theme = 'system' | 'light' | 'dark';
             <span><b>{{ counts().waiting }}</b> waiting</span>
             @if (counts().stale) { <span class="warn"><b>{{ counts().stale }}</b> stale</span> }
             @if (counts().human) { <span class="warn"><b>{{ counts().human }}</b> {{ counts().human === 1 ? 'needs' : 'need' }} a human</span> }
+            @if (counts().inbox) {
+              <span title="Proposed from outside the plan, waiting for a human (python tasks.py inbox); not counted in the progress">inbox: <b>{{ counts().inbox }}</b></span>
+            }
             @if (counts().chores) {
               <span title="Optional extras (more tests, small refactors), not counted in the progress above">chores: <b>{{ counts().choresDone }}</b>/{{ counts().chores }} done</span>
             }
