@@ -204,6 +204,8 @@ export interface RepoSummary {
   fetch_error: string | null;
   fetched_at: number | null;
   polled_at: number | null;
+  /** Its dashboard is still reading the board for the first time. */
+  starting: boolean;
   ok: boolean;
   ref: string | null;
   head: string | null;

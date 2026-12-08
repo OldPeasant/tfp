@@ -328,6 +328,16 @@ class Summary(unittest.TestCase):
         s = self.S.summarize(None, 1000)
         self.assertEqual((s["ok"], s["total"], s["agents"], s["holds"]), (False, 0, [], []))
 
+    def test_starting_is_not_an_error(self):
+        r = self.S.Repo("/x/proj", 1, 20)
+        s = r.summary(1000)
+        self.assertEqual((s["starting"], s["error"], s["ok"]), (True, None, False))
+        r.error = "its dashboard stopped (exit 1): not a git repo"
+        self.assertFalse(r.summary(1000)["starting"])
+        r.state, r.error = self.state(), None
+        s = r.summary(1000)
+        self.assertEqual((s["starting"], s["ok"], s["name"]), (False, True, "proj"))
+
     def test_repo_names_qualify_duplicates(self):
         self.assertEqual(self.S.repo_names(["/a/x", "/b/x", "/c/y"]), ["a/x", "b/x", "y"])
 

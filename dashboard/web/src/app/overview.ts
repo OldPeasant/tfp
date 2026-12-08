@@ -34,7 +34,7 @@ const STATES: [string, string][] = [
         @if (ov(); as o) {
           <p class="hero-stats">
             <span><b>{{ totals().done }}</b>/{{ totals().total }} required done in {{ plural(o.repos.length, 'repo') }}</span>
-            <span><b>{{ totals().live }}</b> {{ totals().live === 1 ? 'agent' : 'agents' }} working</span>
+            <span title="Agents that run and are not offline: working, waiting for work, or paused by a usage limit"><b>{{ totals().live }}</b> {{ totals().live === 1 ? 'agent' : 'agents' }} running</span>
             @if (waits().length) { <span class="warn"><b>{{ waits().length }}</b> waiting for you</span> }
             @if (totals().broken) { <span class="warn"><b>{{ totals().broken }}</b> not readable</span> }
           </p>
@@ -72,12 +72,13 @@ const STATES: [string, string][] = [
           <h2>Repos</h2>
           <div class="ov-repos">
             @for (r of ov()!.repos; track r.name) {
-              <article class="panel ov-card" [class.broken]="!r.ok">
+              <article class="panel ov-card" [class.broken]="!r.ok && !r.starting">
                 <div class="row-between">
                   <h3><a [href]="url(r)" target="_blank" rel="noopener" [title]="'Open the full board of ' + r.root">{{ r.name }}</a></h3>
                   @if (r.ok) { <span class="ov-frac"><b>{{ r.done }}</b>/{{ r.total }}</span> }
                 </div>
                 <p class="muted small mono" [title]="r.root">{{ r.root }}@if (r.ref) { · {{ r.ref }} &#64; {{ r.head }} }</p>
+                @if (r.starting) { <p class="muted small">Starting: reading its board…</p> }
                 @if (r.error) { <p class="banner bad small">{{ r.error }}</p> }
                 @if (r.fetch_error) { <p class="banner warn small">{{ r.fetch_error }} Showing the last board it read.</p> }
                 @if (r.frozen) { <p class="banner warn small"><b>Frozen:</b> {{ r.frozen }}</p> }
@@ -97,7 +98,7 @@ const STATES: [string, string][] = [
                     @if (r.problems) { <span class="warn">{{ plural(r.problems, 'board problem') }}</span> }
                   </p>
                   <p class="small">
-                    <b>{{ r.agents_live }}</b> {{ r.agents_live === 1 ? 'agent' : 'agents' }} working
+                    <b>{{ r.agents_live }}</b> {{ r.agents_live === 1 ? 'agent' : 'agents' }} running
                     @if (r.holds.length) { · <span class="warn">{{ r.holds.length }} on hold</span> }
                     @if (r.stale.length) { · <span class="warn">{{ r.stale.length }} stale</span> }
                   </p>
@@ -157,7 +158,7 @@ export class OverviewView {
       done: rs.reduce((n, r) => n + r.done, 0),
       total: rs.reduce((n, r) => n + r.total, 0),
       live: rs.reduce((n, r) => n + r.agents_live, 0),
-      broken: rs.filter((r) => !r.ok).length,
+      broken: rs.filter((r) => !r.ok && !r.starting).length,
     };
   });
 
@@ -173,7 +174,7 @@ export class OverviewView {
     if (!o) return 'Reading the repos…';
     const t = this.totals();
     const w = this.waits().length;
-    let s = `${plural(o.repos.length, 'repo')}, ${t.live ? plural(t.live, 'agent') + ' working' : 'no agent working'}.`;
+    let s = `${plural(o.repos.length, 'repo')}, ${t.live ? plural(t.live, 'agent') + ' running' : 'no agent running'}.`;
     if (w) s += ` ${w} ${w === 1 ? 'needs' : 'need'} you.`;
     return s;
   });

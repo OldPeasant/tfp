@@ -501,8 +501,9 @@ class Repo:
             st = self.call("/api/state")
         except Exception as e:
             with self.lock:
-                self.error = ("starting: reading its board…" if self.state is None and "refused" in str(e).lower()
-                              else f"its dashboard does not answer: {e}")
+                if not (self.state is None and "refused" in str(e).lower()):
+                    self.error = f"its dashboard does not answer: {e}"
+                # else: still starting (reading its board): no error, or the last exit's reason until it answers
             return
         with self.lock:
             self.state, self.error, self.polled_at = st, None, time.time()
@@ -520,7 +521,7 @@ class Repo:
         with self.lock:
             st, error, polled = self.state, self.error, self.polled_at
         return dict(summarize(st, now or time.time()), name=self.name, root=str(self.root), port=self.port,
-                    error=error, polled_at=polled)
+                    error=error, polled_at=polled, starting=st is None and error is None)
 
 
 DONE_STATES = ("stopped", "finished")
