@@ -191,9 +191,9 @@ class Migration(Project):
         self.assertIsNone(self.on_remote("main", "tasks/b.md"))
 
     def test_taskedit_create_puts_a_complete_task_on_board_in_one_push(self):
-        """AGENTS.md step 7 on a migrated board: `taskedit.py <id> --create < /tmp/<id>.md` lands the whole task
-        (title, deps, touches, body) as one commit on `board`, with protocol fields from the protocol, not from
-        the file; main is untouched, and an id that exists already is refused without a push."""
+        """AGENTS.md step 7 on a migrated board: `taskedit.py <id> --create` with the task on stdin lands the whole
+        task (title, deps, touches, body) as one commit on `board`, with protocol fields from the protocol, not
+        from stdin; main is untouched, and an id that exists already is refused without a push."""
         self.migrate()
         ag = self.clone("ag", "agent-1")
         main0, board0 = (self.remote("rev-parse", b).stdout.strip() for b in ("main", "board"))
@@ -227,6 +227,50 @@ class Migration(Project):
             self.assertIn(f"REFUSED: a task '{tid}' exists already", p.stderr)
         self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board)  # the refusals pushed nothing
         self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "title"), "Task C")
+
+    def test_agents_md_step7_heredoc_run_by_bash_creates_the_task(self):
+        """board-docs-heredoc: the `taskedit.py <id> --create <<'EOF'` block in AGENTS.md step 7, with its
+        placeholders filled in and run by bash exactly as written in the raw file (no indentation stripped),
+        creates the whole task on `board` (no scratch file)."""
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        doc = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        m = re.search(r"^```\n(python dashboard/taskedit\.py <id> --create <<'EOF'\n.*?\nEOF)\n```$", doc, re.S | re.M)
+        self.assertIsNotNone(m, "AGENTS.md step 7 has no taskedit --create heredoc block")
+        cmd = m.group(1)  # verbatim: the raw AGENTS.md text must be copy-paste safe
+        for old, new in (("<id>", "h"), ("<title>", "Heredoc task"), ("<folders/files>", "src/h.py")):
+            cmd = cmd.replace(old, new)
+        p = sh(ag, "bash", "-c", cmd, env=self.env(ag, "agent-1"))
+        self.assertIn("CREATED h: pushed to origin/board", p.stdout, p.stdout + p.stderr)
+        h = self.on_remote("board", "tasks/h.md")
+        self.assertEqual(field(h, "title"), "Heredoc task")
+        self.assertEqual(field(h, "deps"), "[a, b]")
+        self.assertEqual(field(h, "touches"), "[src/h.py]")
+        self.assertEqual(field(h, "status"), "todo")
+        self.assertIn("templates/kinds/<kind>.md", h)
+        self.assertNotIn("EOF", h)
+        self.assertEqual(sh(ag, "git", "status", "--porcelain").stdout, "")  # no scratch file in the clone
+
+    def test_agents_md_step7_heredoc_with_kind_chore_creates_a_chore(self):
+        """board-docs-heredoc: the Chores section sends agents on a migrated board to step 7 with `kind: chore`;
+        the step 7 heredoc with that optional front matter line added creates a chore on `board`."""
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        doc = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        m = re.search(r"^```\n(python dashboard/taskedit\.py <id> --create <<'EOF'\n.*?\nEOF)\n```$", doc, re.S | re.M)
+        self.assertIsNotNone(m, "AGENTS.md step 7 has no taskedit --create heredoc block")
+        cmd = m.group(1)  # verbatim: the raw AGENTS.md text must be copy-paste safe
+        for old, new in (("<id>", "k"), ("<title>", "Chore K"), ("<folders/files>", "src/k.py"),
+                         ("deps: [a, b]", "deps: []\nkind: chore")):
+            cmd = cmd.replace(old, new)
+        p = sh(ag, "bash", "-c", cmd, env=self.env(ag, "agent-1"))
+        self.assertIn("CREATED k: pushed to origin/board", p.stdout, p.stdout + p.stderr)
+        k = self.on_remote("board", "tasks/k.md")
+        self.assertEqual(field(k, "title"), "Chore K")
+        self.assertEqual(field(k, "kind"), "chore")
+        self.assertEqual(field(k, "status"), "todo")
+        sh(self.w, "git", "fetch", "-q")
+        self.assertIn("kind: chore", self.tp(self.w, "show", "k").stdout)
 
     def test_new_whose_push_keeps_failing_is_a_push_failure_not_a_lost_race(self):
         """A push that fails for another reason than a race (here: the push URL is unreachable, fetches

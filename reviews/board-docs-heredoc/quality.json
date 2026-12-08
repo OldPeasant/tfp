@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "task": "board-docs-heredoc",
+  "reviewed_revision": "121a7786b1fc864c8daa9b2f84feca9f0849846f",
+  "helpers": {
+    "test-writer":   {"status": "completed", "report": "reviews/board-docs-heredoc/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/board-docs-heredoc/review.md"},
+    "fixer":         {"status": "completed", "report": "reviews/board-docs-heredoc/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "R1/CR-1", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "Chores bullet 'A new test reveals a bug?' now also points to step 7's taskedit.py --create on a migrated board; covered by test_agents_md_chores_bullets_that_file_tasks_name_the_migrated_board_route."},
+    {"id": "R1/T-1", "source": "test-writer + code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "Step-7 heredoc was indented inside the list item, so a raw copy got an indented EOF; block moved to column 0, bash tests run it verbatim."},
+    {"id": "R1/T-2", "source": "test-writer", "severity": "nit", "disposition": "fixed",
+     "note": "Stale '< /tmp/<id>.md' docstring in test_taskedit_create_puts_a_complete_task_on_board_in_one_push reworded."}
+  ],
+  "validation": [
+    {"command": "python3 -I tests/test_board_docs.py", "result": "pass (18 tests)"},
+    {"command": "python3 -I tests/test_board_branch.py", "result": "pass (52 tests)"},
+    {"command": "python3 -I tests/test_kinds.py, test_extras.py, test_sync_merge.py", "result": "pass (25, 33, 4 tests)"},
+    {"command": ".taskcheck", "result": "run by tasks.py done on the merged result (sandbox refused running it directly)"}
+  ],
+  "notes": "Round-2 test-writer added one test after the round-2 review started; it only adds a test for the reviewed CR-1 fix. docs/QUALITY.md is not present in this project, so the gate is advisory."
+}

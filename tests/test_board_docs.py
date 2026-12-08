@@ -85,8 +85,45 @@ class AgentFacingDocs(unittest.TestCase):
         self.assertIn("tasks.py new", step7)
         self.assertRegex(step7, MIGRATED)
         self.assertRegex(step7, r"`new` commits and pushes the task to `board` itself")
-        # review CR-1: on a migrated board a task is created complete in one push, not new + a later edit
-        self.assertIn("python dashboard/taskedit.py <id> --create < /tmp/<id>.md", step7)
+        # review CR-1: on a migrated board a task is created complete in one push, not new + a later edit;
+        # board-docs-heredoc: via a heredoc, since a headless agent may not be allowed to write /tmp/<id>.md
+        self.assertIn("python dashboard/taskedit.py <id> --create <<'EOF'", step7)
+        self.assertNotIn("/tmp/", step7)
+
+    def test_agents_md_step7_heredoc_is_a_valid_task(self):
+        """The heredoc in step 7, as bash passes it on stdin, parses as front matter with title/deps/touches."""
+        text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        m = re.search(r"--create <<'EOF'\n(.*?)\nEOF\n", text, re.S)  # EOF at column 0 ends the heredoc
+        self.assertIsNotNone(m, "AGENTS.md has no taskedit --create heredoc")
+        stdin = m.group(1) + "\n"  # verbatim, as bash passes it
+        sys.path.insert(0, str(SRC / "dashboard"))
+        try:
+            from taskedit import split_front
+        finally:
+            sys.path.pop(0)
+        fields, body = split_front(stdin)
+        self.assertEqual([k for k, _ in fields], ["title", "deps", "touches"])
+        self.assertIn("templates/kinds/<kind>.md", body)
+
+    def test_agents_md_chores_point_to_step7_on_a_migrated_board(self):
+        """`new --chore` on a migrated board pushes an empty, claimable chore: the Chores section says so."""
+        text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        chores = text.split("## Chores", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(chores, MIGRATED)
+        self.assertIn("see step 7", chores)
+        self.assertIn("kind: chore", chores)
+
+    def test_agents_md_chores_bullets_that_file_tasks_name_the_migrated_board_route(self):
+        """Review CR-1 (board-docs-heredoc): every Chores bullet that tells an agent to file a task with `new`
+        (a bug a test reveals, an improvement seen on a required task) also names step 7's `taskedit.py --create`
+        for a migrated board, where `new` pushes an empty, claimable skeleton."""
+        text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        chores = text.split("## Chores", 1)[1].split("\n## ", 1)[0]
+        bullets = ["- " + b for b in chores.split("\n- ")[1:]]
+        filing = [b for b in bullets if re.search(r"\(`new[` ]", b)]
+        self.assertEqual(len(filing), 2, bullets)  # the bug bullet and the "While on a required task" bullet
+        for b in filing:
+            self.assertIn("step 7's `taskedit.py --create` on a migrated board", " ".join(b.split()), b)
 
     def test_scratch_task_files_stay_out_of_the_working_tree(self):
         """Review CR-3: `show <id> > t.md` in the repo root can be committed by a later `git add -A`."""
@@ -139,6 +176,15 @@ class HumanDocs(unittest.TestCase):
         setup = (SRC / "SETUP.md").read_text(encoding="utf-8")
         self.assertIn("tasks.py board where", setup)
         self.assertIn("`freeze` first", setup)
+
+    def test_readme_creates_tasks_on_a_migrated_board_with_a_heredoc(self):
+        """board-docs-heredoc criterion 1: README's migrated-board paragraph shows the heredoc form of
+        `taskedit.py --create`, and no longer the scratch-file form (`--create < /tmp/<id>.md`)."""
+        readme = (SRC / "README.md").read_text(encoding="utf-8")
+        section = readme.split("## The board on its own branch", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("python dashboard/taskedit.py <id> --create <<'EOF'", section)
+        self.assertIn("AGENTS.md step 7", section)
+        self.assertNotRegex(readme, r"--create\s*<\s*/tmp/")
 
 
 if __name__ == "__main__":

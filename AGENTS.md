@@ -28,11 +28,19 @@ with `python tasks.py show <id>`, which works either way. Git is the only source
    fill in its Goal and criteria, then commit and push the new `tasks/<id>.md`. On a migrated board
    (`board where` names a branch) `new` commits and pushes the task to `board` itself, as an empty
    skeleton that another agent could claim before you fill it in. So there, create the task complete in
-   one push instead: write it to a file outside the repo, e.g. `/tmp/<id>.md` (front matter `title:`,
-   `deps: [a, b]`, `touches: [...]`, optional `kind:` and `prio:`, then the body of
-   `templates/kinds/<kind>.md` filled in), and run
-   `python dashboard/taskedit.py <id> --create < /tmp/<id>.md`. It refuses an existing id or a task
-   that would break the board. Never add a `tasks/` folder to your branch (`done` refuses it).
+   one push instead, passing the whole task on stdin with a heredoc (no scratch file to write):
+```
+python dashboard/taskedit.py <id> --create <<'EOF'
+---
+title: <title>
+deps: [a, b]
+touches: [<folders/files>]
+---
+<body of templates/kinds/<kind>.md, filled in>
+EOF
+```
+   (optional front matter: `kind:`, e.g. `kind: chore`, and `prio:`). It refuses an existing id or a
+   task that would break the board. Never add a `tasks/` folder to your branch (`done` refuses it).
    `--touches` names what the task will change, so agents avoid working on two tasks that touch the
    same files at the same time; `python tasks.py check` warns about such tasks without a dep.
 8. If any command prints `REFUSED` or `LOST`, the task was taken over by someone else (your lease
@@ -41,16 +49,18 @@ with `python tasks.py show <id>`, which works either way. Git is the only source
    but claim nothing new. Stop.
 
 ## Chores
-Chores (`kind: chore`, created with `python tasks.py new <id> "<title>" --chore`) are optional extras:
+Chores (`kind: chore`, created with `python tasks.py new <id> "<title>" --chore`; on a migrated board
+with `taskedit.py --create` and `kind: chore`, see step 7) are optional extras:
 more tests, small refactors. `next`/`claim` offer one only when no required task is ready, and only to
 some of the agents at once, so required work always comes first.
 - **Behaviour-preserving only**: no new features, no public API or signature changes.
 - **Small diffs with concrete acceptance criteria** ("cover `parse_date` with invalid input tests"), never
   "improve module X".
-- **A new test reveals a bug?** Don't fix it in the chore: file a task for it (`new`), or record it with
-  `assume`, and keep the test out of the way (e.g. marked as expected failure).
+- **A new test reveals a bug?** Don't fix it in the chore: file a task for it (`new`, or step 7's
+  `taskedit.py --create` on a migrated board), or record it with `assume`, and keep the test out
+  of the way (e.g. marked as expected failure).
 - **While on a required task**, don't do improvements you notice: write them down as chores
-  (`new --chore`) and stay on the task.
+  (`new --chore`, or step 7's `taskedit.py --create` on a migrated board) and stay on the task.
 
 ## Evidence
 A criterion is met only when you saw it work. `verify` records what you ran and what came out, so a
