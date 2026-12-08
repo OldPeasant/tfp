@@ -54,7 +54,7 @@ const STATES: [string, string][] = [
           <p class="lede">Tasks on hold and claims whose lease ran out, in every repo. Open the repo's board to act on them.</p>
           @if (waits().length) {
             <ul class="ov-waits panel">
-              @for (w of waits(); track w.repo.name + w.id) {
+              @for (w of waits(); track w.repo.port + ':' + w.id) {
                 <li [attr.data-k]="w.kind">
                   <span class="pill" [attr.data-s]="w.kind === 'hold' ? 'paused' : 'offline'">{{ w.kind === 'hold' ? 'on hold' : 'stale' }}</span>
                   <a class="ov-repo" [href]="url(w.repo)" target="_blank" rel="noopener">{{ w.repo.name }}</a>
@@ -71,7 +71,7 @@ const STATES: [string, string][] = [
         <section class="block">
           <h2>Repos</h2>
           <div class="ov-repos">
-            @for (r of ov()!.repos; track r.name) {
+            @for (r of ov()!.repos; track r.port) {
               <article class="panel ov-card" [class.broken]="!r.ok && !r.starting">
                 <div class="row-between">
                   <h3><a [href]="url(r)" target="_blank" rel="noopener" [title]="'Open the full board of ' + r.root">{{ r.name }}</a></h3>
@@ -119,7 +119,7 @@ const STATES: [string, string][] = [
               <table class="ov-table">
                 <thead><tr><th>Repo</th><th>Agent</th><th>State</th><th>Task</th><th>Last activity</th><th>Usage windows</th></tr></thead>
                 <tbody>
-                  @for (a of ov()!.agents; track a.repo + a.owner) {
+                  @for (a of ov()!.agents; track a.port + ':' + a.owner) {
                     <tr [class.dead]="!a.alive">
                       <td><a [href]="url(a)" target="_blank" rel="noopener">{{ a.repo }}</a></td>
                       <td><b>{{ name(a) }}</b>@if (host(a)) { <span class="muted"> &#64; {{ host(a) }}</span> }

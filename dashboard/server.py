@@ -457,12 +457,20 @@ class Repo:
                 "-n", str(self.interval), "--no-browser", *(["--ref", self.ref] if self.ref else [])]
 
     def start(self):
+        # no prompts: git's own (GIT_TERMINAL_PROMPT) nor ssh's (BatchMode; ssh reads /dev/tty, so the child also
+        # gets its own session without a controlling terminal): a fetch that needs input fails and shows its error
+        env = {**os.environ, "TFP_DASHBOARD_TOKEN": self.token, "GIT_TERMINAL_PROMPT": "0", "PYTHONUNBUFFERED": "1"}
+        ssh = env.get("GIT_SSH_COMMAND") or subprocess.run(["git", "-C", str(self.root), "config", "core.sshCommand"],
+                                                           capture_output=True, text=True).stdout.strip()
+        if ssh or not env.get("GIT_SSH"):  # keep the user's ssh command (env or core.sshCommand), only add BatchMode
+            ssh = ssh or "ssh"
+            env["GIT_SSH_COMMAND"] = ssh if "batchmode" in ssh.lower() else ssh + " -o BatchMode=yes"
         if self.log:
             Path(self.log).unlink(missing_ok=True)
         fd, self.log = tempfile.mkstemp(prefix=f"tfp-dashboard-{re.sub(r'[^A-Za-z0-9._-]', '_', self.name)}-", suffix=".log")
-        env = {**os.environ, "TFP_DASHBOARD_TOKEN": self.token, "GIT_TERMINAL_PROMPT": "0", "PYTHONUNBUFFERED": "1"}
         try:
-            self.proc = subprocess.Popen(self.argv(), stdout=fd, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
+            self.proc = subprocess.Popen(self.argv(), stdout=fd, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+                                         start_new_session=True)
         finally:
             os.close(fd)
         self.exited_at = None
@@ -492,8 +500,8 @@ class Repo:
         if code is not None:  # the child died (not a TFP repo, port taken, ...): show why, retry later
             self.exited_at = self.exited_at or time.time()
             why = " | ".join(l for l in tail(self.log, 4) if l.strip())
-            with self.lock:
-                self.error = f"its dashboard stopped (exit {code}): {why or 'no output'}"
+            with self.lock:  # its last board is no longer updated: don't show it (or its agents) as live
+                self.state, self.error = None, f"its dashboard stopped (exit {code}): {why or 'no output'}"
             if time.time() - self.exited_at >= self.RESTART_AFTER:
                 self.start()
             return
@@ -537,7 +545,8 @@ def summarize(st, now):
     for t in req:
         counts[t.get("state")] = counts.get(t.get("state"), 0) + 1
     chores = [t for t in ts if t.get("kind") == "chore" and t.get("state") != "dropped"]
-    holds = [dict(id=t["id"], title=t.get("title", ""), reason=t.get("hold", ""), kind=t.get("kind") or "feature")
+    holds = [dict(id=t["id"], title=t.get("title", ""), kind=t.get("kind") or "feature",
+                  reason=t.get("hold") or "depends on dropped " + ", ".join(t.get("orphaned") or []))
              for t in ts if t.get("state") == "hold"]
     stale = [dict(id=t["id"], title=t.get("title", ""), owner=t.get("owner", ""), lease_end=t.get("lease_end"))
              for t in ts if t.get("state") == "stale"]
@@ -577,9 +586,12 @@ def repo_agents(st, now):
         r.update(here=True, alive=bool(la.get("alive")))
         if not la.get("alive"):
             r.update(state="stopped", doing=None)
-        elif s:
-            r.update(state=s.get("state") or r["state"], task=s.get("task") or r["task"], doing=s.get("doing"),
-                     at=s.get("doing_at") or s.get("updated") or r["at"], limits=s.get("limits") or r["limits"])
+        else:
+            if s:
+                r.update(state=s.get("state") or r["state"], task=s.get("task") or r["task"], doing=s.get("doing"),
+                         at=s.get("doing_at") or s.get("updated") or r["at"], limits=s.get("limits") or r["limits"])
+            if not s.get("state") and r["state"] in ("offline",) + DONE_STATES:
+                r["state"] = "starting"  # running here again, no status of its own yet: the pushed one is an old run's
     out = []
     for r in rows.values():
         if r["state"] in ("offline",) + DONE_STATES or not r["alive"]:
@@ -609,9 +621,17 @@ def overview(repos, now=None):
 
 
 def repo_names(roots):
-    """Folder names, qualified by their parent folder where two repos share one."""
+    """Folder names, qualified by their parent folder where two repos share one; ' (2)', ' (3)', ... where that is
+    still not unique (the same path twice, or the same parent and folder name in different places)."""
     names = [Path(r).name for r in roots]
-    return [f"{Path(r).parent.name}/{n}" if names.count(n) > 1 else n for r, n in zip(roots, names)]
+    names = [f"{Path(r).parent.name}/{n}" if names.count(n) > 1 else n for r, n in zip(roots, names)]
+    out = []
+    for n in names:
+        u, i = n, 2
+        while u in out or (u != n and u in names):
+            u, i = f"{n} ({i})", i + 1
+        out.append(u)
+    return out
 
 
 # ---------- http ----------
