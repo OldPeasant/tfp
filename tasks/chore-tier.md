@@ -28,9 +28,10 @@ Tier and priority
       (`agents.py` main loop). Required progress in `status`, `list` and `BOARD.md` excludes them; chores are
       listed in their own section.
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (exits_as_all_done, reports_blocked, takes_chore_instead_of_waiting) + tests/test_chores.py test_status_list_and_board_keep_chores_apart + tests/test_board_limits.py -> all OK; python tasks.py status prints 'required done: 9/23'
-- [ ] Capacity: at most half of the active agents (rounded down, at least 1) hold a chore at the same time,
+- [x] Capacity: at most half of the active agents (rounded down, at least 1) hold a chore at the same time,
       so there is always spare capacity when required tasks become ready. Chores may be taken while an agent
       would otherwise sit in "waiting for dependencies to finish". No human setting is needed for any of this.
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chores.py (cap_is_half_of_active_agents_rounded_down, three_agents_allow_one_chore, no_known_agent_counts_as_one) + tests/test_chore_runner.py (waits_at_capacity, takes_chore_instead_of_waiting) -> OK
 
 Token budget (automatic, no configuration)
 - [ ] The runner records the latest `rate_limit_event` from each session's stream-json output
