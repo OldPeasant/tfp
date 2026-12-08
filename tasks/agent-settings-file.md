@@ -15,8 +15,9 @@ Claude session is bound by rules meant for headless agents (e.g. "agents never p
 agents their own settings file that Claude Code doesn't load by itself.
 
 ## Acceptance criteria
-- [ ] The agents' rules live in `.claude/agent-settings.json`; `agents.py` passes that file with
+- [x] The agents' rules live in `.claude/agent-settings.json`; `agents.py` passes that file with
       `--settings` (default command), and refuses to start with a clear message if it is missing.
+  - verified (2026-12-08 07:32+0100 by dell26/agent-3): python3 -I tests/test_agent_settings.py -> 14 OK (DefaultCmd.test_agent_settings, StartCommand default: --settings .claude/agent-settings.json; missing-file test: exit 'missing .claude/agent-settings.json ...', no clone); TFP's settings moved via git mv to .claude/agent-settings.json
 - [ ] Agents' `git push` is a hard `deny` again in that file (today it is `ask`, see Notes).
       `.claude/settings.json` no longer carries agent rules (or is removed if nothing else is in it).
 - [ ] Projects set up before this change keep working: if only `.claude/settings.json` exists,
