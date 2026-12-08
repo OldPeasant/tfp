@@ -17,8 +17,9 @@ Goal: the dashboard (board.html of `tasks.py watch`, and the Angular app in dash
 ## Acceptance criteria
 - [x] board.html agent cards show both windows' utilization and time to reset when an agent published `limits`.
   - verified (2026-12-07 21:50+0100 by dell26/agent-1): sh .taskcheck at 3b82e59 (runs tests/test_board_limits.py: LimitRows.* 9 tests, BoardHtml.test_agent_card_shows_both_windows, test_owner_without_status_has_no_limits) -> pass, no output
-- [~] The Angular agents view shows the same; `npm run build` output committed in dashboard/app.
+- [x] The Angular agents view shows the same; `npm run build` output committed in dashboard/app.
   - skipped (2026-12-07 21:50+0100 by dell26/agent-1): npm/npx/node are not permitted in this agent sandbox (every call needs approval), so npm run build cannot run and dashboard/app cannot be rebuilt; Angular source changes are committed in dashboard/web/src
+  - verified (2026-12-08 07:19+0100 by dell26/agent-1): cd dashboard/web && npm ci && npm run build -> clean build (main-AGAXBZRZ.js), committed in dashboard/app (f7e2770); E2E: python3 dashboard/server.py --ref HEAD with a local status ref whose status.json has limits {five_hour .82, seven_day .31}, firefox --headless --screenshot #agents -> card shows '5h 82% resets in 2 h 09 min' (amber) and '7d 31% resets in 71 h 59 min'
 - [x] Required progress in the dashboards excludes chores.
   - verified (2026-12-07 21:50+0100 by dell26/agent-1): sh .taskcheck at 3b82e59 (test_board_limits.py: progress/todo/ready/in-progress counts and longest chain exclude chores in board.html; test_dashboard_snapshot_chain_counts_required_only for dashboard/server.py snapshot) -> pass. Angular store.ts/app.ts side checked by code review only (not compiled: npm blocked)
 
