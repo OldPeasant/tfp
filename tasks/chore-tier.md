@@ -61,8 +61,9 @@ The extras branch
 - [x] Before marking a chore done, `done` runs the check several times (default 3, configurable) and refuses if
       any run fails, so flaky tests don't reach `extras`.
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_extras.py (check_runs_three_times_by_default_and_is_configurable, a_flaky_check_refuses_and_nothing_moves, chore_checks_setting) -> OK
-- [ ] A chore's work never reaches `main`: `done` for chores never pushes `main`. The task-file status change
+- [x] A chore's work never reaches `main`: `done` for chores never pushes `main`. The task-file status change
       (the chore's `status: done`) still goes to `main` like any other board change.
+  - verified (2026-12-08 08:01+0100 by dell26/agent-1): python3 -I tests/test_extras.py (done_on_chore_creates_extras_and_leaves_main_without_its_code, task_files_committed_by_a_chore_go_to_main_not_only_extras) -> OK
 - [ ] `tasks.py status` shows how far `extras` is ahead of `main` (number of chores, changed files) and how
       many chores have been merged into `extras`.
 - [ ] `repos sync` publishes `main` only (unchanged behaviour); publishing `extras` is left to humans.
