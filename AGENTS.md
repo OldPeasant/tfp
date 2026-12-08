@@ -1,6 +1,8 @@
 # Task protocol (read first)
 
-Work is tracked in `tasks/*.md`, one file per task. Git is the only source of truth. Never edit the
+Work is tracked as one Markdown file per task, in `tasks/` on main or, on a migrated board, on its own
+branch `board` (`python tasks.py board where` says which; main then has no `tasks/` folder). Read a task
+with `python tasks.py show <id>`, which works either way. Git is the only source of truth. Never edit the
 `status`/`owner` fields by hand; use `python tasks.py`.
 
 1. `python tasks.py next` - ready tasks, most-blocking first. Prefer the top one.
@@ -23,8 +25,11 @@ Work is tracked in `tasks/*.md`, one file per task. Git is the only source of tr
 6. Stuck or abandoning? Commit your work, then `python tasks.py release <id> --note "<what is done, what blocks>"`.
    Your unfinished commits go to `wip/<id>` for the next owner, not to main.
 7. Missing task discovered? `python tasks.py new <id> "<title>" --deps a,b --touches <folders/files>`,
-   commit, push. `--touches` names what the task will change, so agents avoid working on two tasks that
-   touch the same files at the same time; `python tasks.py check` warns about such tasks without a dep.
+   then commit and push the new `tasks/<id>.md`. On a migrated board (`board where` names a branch)
+   `new` commits and pushes the task to `board` itself: there is nothing to commit or push, and never
+   add a `tasks/` folder to your branch (`done` refuses it); write its Goal and criteria with
+   `python tasks.py show <id> > t.md`, edit t.md, `python dashboard/taskedit.py <id> < t.md`.
+   `--touches` names what the task will change, so agents avoid working on two tasks that touch the same files at the same time; `python tasks.py check` warns about such tasks without a dep.
 8. If any command prints `REFUSED` or `LOST`, the task was taken over by someone else (your lease
    expired) or a human changed the plan (dropped it or put it on hold): stop working on it immediately.
 9. If `next` or `claim` prints `FROZEN`, humans are changing the plan: finish a task you already own,

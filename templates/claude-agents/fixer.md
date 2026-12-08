@@ -58,9 +58,12 @@ If you cannot proceed, return the reason to the parent agent.
 
 # Step 1: Determine the task context
 
-If this repository uses TFP, identify the current claimed task and read:
+If this repository uses TFP, identify the current claimed task and read it with:
 
-`tasks/<task-id>.md`
+`python tasks.py show <task-id>`
+
+(This works whether the board is in `tasks/` on main or on its own `board` branch, where main has no
+`tasks/` folder: do not look for the task file in the working tree.)
 
 Record:
 

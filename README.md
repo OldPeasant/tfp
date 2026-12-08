@@ -1,11 +1,12 @@
 # TFP (Task Flow Protocol): git-native task board for human + AI-agent teams
 
-Git is the source of truth. One file per task in `tasks/`, claimed atomically via `git push`.
+Git is the source of truth. One file per task in `tasks/` (on main, or on its own branch `board`, see
+"The board on its own branch"), claimed atomically via `git push`.
 Needs only Python 3 and git.
 
 | File | Purpose |
 |---|---|
-| `tasks.py` | task CLI: `new list next claim verify done release redo extend split hold unhold drop undrop freeze unfreeze assume assumptions confirm reject heartbeat check status graph watch repos` |
+| `tasks.py` | task CLI: `new show list next claim verify done release redo extend split hold unhold drop undrop freeze unfreeze assume assumptions confirm reject heartbeat check status graph watch repos board` |
 | `board.py` | the dashboard behind `tasks.py watch` / `graph` |
 | `repos.py` | `tasks.py repos`: work on several repos as folders of one repo, synced back to them |
 | `templates/gitlab-ci-sync.yml` | GitLab CI job that runs the repo sync every 30 min |
@@ -35,6 +36,7 @@ force-pushes `wip/*`, `status/*` and `sync-status`.
 ```bash
 git clone git@gitlab.com:org/contest.git && cd contest
 cp ../tfp/{tasks.py,agents.py,board.py,repos.py,AGENTS.md,.gitignore} .
+mkdir -p dashboard && cp ../tfp/dashboard/taskedit.py dashboard/   # edits tasks on a migrated board
 mkdir -p templates && cp -r ../tfp/templates/kinds templates/   # starting criteria for `new --kind`
 mkdir -p docs && cp -r ../tfp/templates/adr docs/adr          # decision records (ADRs)
 git add -A && git commit -m "TFP" && git branch -M main && git push -u origin main
@@ -180,7 +182,9 @@ again within a minute, with a fresh budget.
 ## Changing the plan while agents work
 An agent reads its task file when it claims the task, and never again. So you change the plan by changing
 the board:
-- **Not started (todo):** edit the task file, commit, push. Or `drop` / `hold` it.
+- **Not started (todo):** edit the task file, commit, push (on a migrated board: `python tasks.py show
+  <id> > t.md`, edit t.md, `python dashboard/taskedit.py <id> < t.md`, or the dashboard's editor). Or
+  `drop` / `hold` it.
 - **In progress:** `hold <id> "<why>" --force` or `drop <id> --note "<why>" --force`. The agent's runner
   notices at its next heartbeat (within ~5 min, `--lease`/4), stops the session, and the work so far stays
   on `wip/<id>`. To change the spec of a running task: hold it, edit the task file, unhold: the next
@@ -199,6 +203,30 @@ newest first, numbered per task (`#n`). A human confirms a right one (`tasks.py 
 rejects a wrong one (`tasks.py reject <id> <n> --note "<why>"`, then edits or adds a task to change what was
 built). Either way the line stays in the Notes, marked with who reviewed it, and leaves the list (`assumptions --all`
 shows everything); the dashboard has Confirm / Reject buttons for the same.
+
+## The board on its own branch
+By default the board is `tasks/` on main, so every claim, heartbeat and `verify` is a commit on main
+next to the code. `python tasks.py board init` moves `tasks/` to a new branch `board`: one commit on
+each side, pushed together (`--atomic`), so nobody sees the board in both places or in neither. From
+then on main holds code only (that is what the sync publishes to the original repos) and every board
+change goes to `board`, with the same compare-and-swap and LOST RACE as before. Nobody checks `board`
+out: `tasks.py`, the runner, `watch` and the dashboard read it from `origin/board` after a fetch.
+`python tasks.py board where` says where the board is (`board on branch origin/board`, or `board on
+main (tasks/): not migrated`). Projects that never run `board init` keep working as before.
+
+**When to migrate:** when the board's commits get in the way on main (busy history, a sync that
+publishes them), best before a long run. Migrate at a quiet moment:
+1. `python tasks.py freeze "moving the board to its own branch"` and let running tasks finish (or
+   hold them): an agent mid-task still has the old `tasks/` in its clone.
+2. Make sure every clone (agents, dashboards, the sync) has the `tasks.py` that knows about `board`.
+3. In a clean clone with nothing unpushed: `python tasks.py board init`; it prints `MIGRATED`.
+4. `python tasks.py board where`, then `unfreeze`.
+
+On a migrated board: read a task with `python tasks.py show <id>` (there is no `tasks/` in the
+working tree), `new` pushes the new task to `board` itself (nothing to commit), and you edit a task
+with `python tasks.py show <id> > t.md`, edit t.md, `python dashboard/taskedit.py <id> < t.md` (or
+the dashboard's editor). A branch that has a `tasks/` folder again (an old commit replayed by a
+rebase) is refused by `done`: pushed to main, it would move the board back for everyone.
 
 ## Usage limits
 When an agent's Claude subscription runs out (e.g. the 5-hour limit), its runner notices and hands the

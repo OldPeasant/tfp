@@ -161,6 +161,12 @@ Goal / Acceptance criteria into each file). Rules for good tasks:
 Then `python tasks.py check` and `python tasks.py graph`, and walk me through board.html: the critical
 path, how many tasks can run in parallel, and anything unclear. Revise until I approve. Push.
 
+Optional: keep the board off main with `python tasks.py board init` (moves `tasks/` to its own branch
+`board`; `python tasks.py board where` shows where it is). Best now, before any agent runs; on a board
+that is already in use, `freeze` first and wait for running tasks to finish (README "The board on its
+own branch"). After that, read tasks with `python tasks.py show <id>` and edit them with
+`dashboard/taskedit.py` or the dashboard, not in `tasks/`.
+
 ## E. Dry run (30 min)
 1. Set up the sync: README step 6 (GitLab CI template, or `repos sync --every 30m` in a spare clone).
    Run one sync by hand and check the original repos.
