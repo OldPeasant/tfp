@@ -608,6 +608,21 @@ exit 0
         self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board0)
         self.assertEqual(field(self.on_remote("board", "tasks/a.md"), "status"), "in_progress")
 
+    def test_tasks_folder_refusal_gives_the_board_edit_recipe_with_a_scratch_file_outside_the_repo(self):
+        """The tasks/ refusal (stray_tasks) prints BOARD_EDIT too: its scratch file is /tmp/<id>.md, never a
+        `t.md` in the working tree that a later `git add -A` could commit back as stray work."""
+        ag = self.claimed_with_code()
+        (ag / "tasks").mkdir()
+        (ag / "tasks" / "x.md").write_text("---\nid: x\nstatus: todo\n---\n# x\n")
+        sh(ag, "git", "add", "tasks/x.md")
+        sh(ag, "git", "commit", "-qm", "new task: x (old style)")
+        p = self.tp(ag, "done", "a", "--force", "--skip-check", who="agent-1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("REFUSED", p.stderr, p.stdout + p.stderr)
+        self.assertIn("python tasks.py show <id> > /tmp/<id>.md", p.stderr)
+        self.assertIn("python dashboard/taskedit.py <id> < /tmp/<id>.md", p.stderr)
+        self.assertNotRegex(p.stderr, r"[<>] t\.md")
+
     def test_tasks_folder_committed_during_the_check_is_never_pushed_to_main(self):
         """A tasks/ folder that appears on the branch after done's first look (here: the check commits one)
         is caught by the push itself: nothing reaches main or `board`, the board stays migrated."""
