@@ -48,8 +48,9 @@ Token budget (automatic, no configuration)
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py test_no_numbers_is_allowed -> OK
 - [x] A running chore is not interrupted when the numbers change; the check applies only to taking the next one.
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (resumes_the_chore_without_no_chores_verdict, over_pace_after_a_chore_waits_instead_of_taking_the_next) -> OK
-- [ ] Once all required tasks are done, a runner that may not take a chore (cap, pace or reserve) waits and
+- [x] Once all required tasks are done, a runner that may not take a chore (cap, pace or reserve) waits and
       re-checks (pace improves as the window runs out); it exits when no chore is ready or open.
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (waits_then_exits_when_the_chore_is_done, takes_the_chore_and_exits, exits_as_all_done, stops_without_taking_the_chore) -> OK
 
 The extras branch
 - [ ] `done` on a chore targets `extras`, not `main`: it creates `extras` from `main` if it does not exist,
