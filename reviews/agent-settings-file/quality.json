@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "task": "agent-settings-file",
+  "reviewed_revision": "6677dca43e94024e83e3432de6389c32bd7e9910",
+  "helpers": {
+    "test-writer":   {"status": "completed", "report": "reviews/agent-settings-file/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/agent-settings-file/review.md"},
+    "fixer":         {"status": "not_required", "reason": "only finding (CR-1, testbed docs) is outside this task's touches and moved to follow-up task testbed-agent-settings; test-writer found no production bugs"}
+  },
+  "fixes_required": false,
+  "findings": [
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P2", "disposition": "out_of_scope",
+     "note": "testbed/README.md and testbed/project/README.md still name .claude/settings.json; follow-up task testbed-agent-settings (legacy fallback keeps them working meanwhile)"}
+  ],
+  "validation": [
+    {"command": "python3 -I tests/test_agent_settings.py", "result": "pass"},
+    {"command": "sh .taskcheck", "result": "pass"}
+  ]
+}

@@ -4,21 +4,23 @@ Date: 2026-12-08
 
 Task: agent-settings-file - Separate settings for agents, so a human's Claude session in the same checkout isn't bound by them
 
-Scope: `git diff d651efd 7e2ab0f` (single task commit 7e2ab0f; the claim commit 1da361d only touches task state)
+Scope: `git diff d651efd 6677dca -- . ':!tasks' ':!reviews'` (final code, revision 6677dca). Re-review after the earlier review on 7e2ab0f; the only code change since then is the test-writer's `StartCommand` test class in `tests/test_agent_settings.py` (commit 6677dca). Commit 008bdf2 touches only `tasks/`.
 
 Requirements:
 - tasks/agent-settings-file.md (acceptance criteria and recorded assumptions in Notes)
+- tasks/testbed-agent-settings.md (follow-up filed for the earlier CR-1)
 - AGENTS.md
 - SETUP.md / README.md (existing documentation conventions)
-- Parent instructions (do not run `.taskcheck` or `claude`)
+- Parent instructions (re-review the final code; do not run `.taskcheck` or `claude`; criterion 6 will be skipped with a reason)
 
 Git range:
 - Branch: main
-- HEAD: e71cc81133d19c4b817f60e5bb4a8a198cd3e7a8 (later commits after 7e2ab0f touch only `tasks/`)
+- HEAD: 6677dca
 - Base/start: d651efd
-- Commits reviewed: 1 (7e2ab0f)
+- Commits reviewed: 2 code commits (e71cc81 implementation, 6677dca tests); the others in the range touch only `tasks/` or `reviews/`
+- Uncommitted changes: only the untracked `.scratch/` directory, which is outside the scope
 
-Summary: 0 P0, 0 P1, 1 P2, 0 P3
+Summary: 0 P0, 0 P1, 0 P2, 0 P3
 
 ## P0 Critical
 
@@ -30,12 +32,12 @@ None.
 
 ## P2 Medium
 
-- [ ] **CR-1 | Testbed setup docs still tell humans to create the agents' rules as `.claude/settings.json`**
+None open. The earlier finding's disposition is below.
+
+- [x] **CR-1 (earlier review, 7e2ab0f) | Testbed setup docs still tell humans to create the agents' rules as `.claude/settings.json`**
     - File: `testbed/README.md:33`, `testbed/README.md:39`, `testbed/project/README.md:33`
     - Category: Integration
-    - Problem: After this change, SETUP.md step 5 says the agents' rules belong in `.claude/agent-settings.json` and explicitly warns "Don't put the agents' rules into `.claude/settings.json`: a `deny` there would bind every human's Claude too". The testbed instructions, which per `testbed/README.md` step 1 are still an open, to-be-done human step for the demo repos, still instruct committing `.claude/settings.json` with "TFP's base list (SETUP.md A.5)" (which now contains the hard `git push` deny) and say `agents.py` passes that file with `--settings`. The recorded assumption leaves this to the testbed owners because `testbed/` is outside `touches`, but no follow-up task exists for it.
-    - Why it matters: A human following the testbed docs will set up fresh demo repos the legacy way, recreating exactly the problem this task fixes (the push deny binds the human's interactive Claude in that checkout), and will get the rename hint on every `agents.py start`. The documentation no longer matches the configuration it describes.
-    - Suggested fix: File a follow-up task (or chore) touching `testbed/README.md` and `testbed/project/README.md` to name `.claude/agent-settings.json`, or update both files within this task if the parent decides it is in scope.
+    - Disposition: Deferred to a tracked follow-up. Task `testbed-agent-settings` (commit 008bdf2) covers it. It touches `testbed/README.md` and `testbed/project/README.md`, depends on `agent-settings-file`, and its acceptance criterion is that both files name `.claude/agent-settings.json`. `testbed/` is outside this task's `touches`, and the legacy fallback with the rename hint keeps testbed repos set up from the old docs working in the meantime. I accept this disposition, so the finding no longer blocks this task.
 
 ## P3 Low
 
@@ -43,12 +45,18 @@ None.
 
 ## Notes (not findings)
 
-- Verified: `default_cmd()` (agents.py:360-370) returns the `agent-settings.json` command when that file exists, falls back to `.claude/settings.json` with a single-line rename hint, and exits with a clear message otherwise; it is only used for the default path, so `--cmd`, `AGENT_CMD` and `--yolo` are unaffected (consistent with the recorded assumption). Because `cmd_start` already refuses uncommitted or unpushed state before this check, a file present in the human's checkout is also present in the agents' fresh clones.
-- Verified: `.claude/agent-settings.json` has `Bash(git push:*)` under `deny`; TFP's own `.claude/settings.json` is removed (it held only agent rules).
-- Verified: SETUP.md step 5 and phase E, and README step 5, describe the new file; the sentence "It also applies to Claude in your own clone..." is gone and replaced with the current behavior.
-- `python3 -I tests/test_agent_settings.py` -> 7 tests OK (run by the reviewer). The test is added to `.taskcheck`.
-- Criterion 6 (live `agents.py start 1` push denial plus an unblocked interactive session) has no recorded evidence yet (`tasks.py verify` shows all criteria unchecked). It must be executed as named or marked skipped with a reason before `done`; it is not claimed, so it is not a finding here.
+- Implementation, unchanged since the earlier review: `default_cmd()` (agents.py:360-370) returns the `agent-settings.json` command when that file exists. If only `.claude/settings.json` exists, it uses that file and prints a one-line rename hint. If neither exists, it exits with a message that names `--cmd` and `--yolo`. `cmd_start` (agents.py:386) calls it only on the default path, so `--cmd`, `AGENT_CMD` and `--yolo` are unaffected. `cmd_start` already refuses uncommitted or unpushed state before it builds the command, so the file the check finds in the human's checkout is also in the agents' fresh clones.
+- `.claude/agent-settings.json` lists `Bash(git push:*)` under `deny`. TFP's own `.claude/settings.json` has been removed. SETUP.md step 5 and README step 5 describe the new file, and the sentence "It also applies to Claude in your own clone..." has been replaced.
+- New `StartCommand` tests (6677dca): they run `agents.main()` in-process against a scratch bare remote and clone in a temp dir. Only the `agents.py run` runner launch is intercepted, and the git calls go through, so they exercise the real `cmd_start` preconditions and command selection. They cover these cases:
+    - the default command with `agent-settings.json`;
+    - the legacy fallback, where every runner gets `settings.json` and the hint is printed once per start, not once per agent;
+    - bypass via `--cmd`, `AGENT_CMD` and `--yolo`, and `--cmd` taking precedence over `AGENT_CMD`;
+    - the missing-file exit, which creates no clone.
+
+  The tests use `mock.patch.dict` and `addCleanup` to restore `os.environ` and cwd, and everything is written under the temp dir, which is removed afterwards. No `claude` is launched. Together with the earlier unit tests they cover criterion 5 at both the unit level and the `start` level.
+- I ran `python3 -I tests/test_agent_settings.py`: 14 tests OK in 0.38 s. Afterwards the working tree was unchanged apart from the pre-existing untracked `.scratch/`. The test file is listed in `.taskcheck`. I did not run `.taskcheck` itself (parent instruction).
+- Criterion 6 (a live `agents.py start 1` push denial plus an interactive session that is not blocked) cannot be run here because running `claude` needs approval. The parent plans to mark it skipped with a reason. Under AGENTS.md "Evidence" that is the correct handling, as long as an `assume` entry records what was relied on instead: the `deny` rule in the agents' file and Claude Code's not loading `agent-settings.json` by itself. It must not be ticked as verified. `tasks.py verify agent-settings-file` currently shows all six criteria unrecorded, so the parent still has to record criteria 1-5 before `done`.
 
 ## Review conclusion
 
-Material issues found; fix before completing the task. (One P2 documentation-integration gap; it may be resolved either in this task or by filing a tracked follow-up task.)
+No material issues found.
