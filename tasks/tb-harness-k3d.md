@@ -6,7 +6,7 @@ deps: [tb-harness]
 touches: [testbed/bin,testbed/observability]
 prio: 2
 lease_until: 
-hold: Cannot run here: this machine has Podman as 'docker' (no Docker Engine) and no k3d/kubectl/helm, and every criterion needs the real k3d path; criterion 2 also needs tba-deploy's chart (not done). A hu
+hold: 
 releases: 0
 extended: 
 ---
