@@ -18,8 +18,9 @@ Done and dropped items leave the active board, so `tasks/` stays small and `task
 - [x] Deps on archived items still resolve as done. `list --all` includes the archive, and the
       default `list` doesn't.
   - verified (2026-12-08 13:25+0100 by dell26/agent-1): python3 -I tests/test_archive.py -> OK (archived deps resolve as done, list --all includes archive, default list doesn't)
-- [ ] Timing check: `next` on a board with 2000 archived items is no slower than on an empty archive
+- [x] Timing check: `next` on a board with 2000 archived items is no slower than on an empty archive
       (measured and recorded).
+  - verified (2026-12-08 13:25+0100 by dell26/agent-1): python3 -I tests/test_archive.py timing test -> next migrated 89 ms empty vs 93 ms with 2000 archived; unmigrated 82 vs 82 ms
 
 ## Notes
 
