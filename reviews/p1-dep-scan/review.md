@@ -4,22 +4,22 @@ Date: 2026-12-08
 
 Task: p1-dep-scan - Security findings into the inbox (Trivy)
 
-Scope: the whole task diff `git diff a78039ba..57e6e4f` (scan.py, templates/ci/github-scan.yml, templates/ci/gitlab-scan.yml, tests/test_scan.py, .taskcheck). The review focuses on the fixes for the earlier findings CR-1..CR-3 (previous review.md) and TW-1..TW-4 (tests.md), as described in fixes.md, and checks for regressions. Committed changes only. The untracked `.scan-demo/` was not reviewed.
+Scope: the whole task diff `git diff a78039ba..4fc7731` (scan.py, templates/ci/github-scan.yml, templates/ci/gitlab-scan.yml, tests/test_scan.py, .taskcheck). This is the final review. It focuses on what changed since the previous review at 57e6e4f: templates/ci/gitlab-scan.yml (the fix for the previous CR-1) and tests/test_scan.py (new CiSnippets tests, plus a stricter assertion in the non-UTF-8 test). The rest of the task diff is unchanged since the previous review and was checked again for regressions. Committed changes only. The untracked `.scan-demo/` and an uncommitted change to tests/test_scan.py in the working tree are not part of the reviewed revision (see Notes).
 
 Requirements:
 - Task acceptance criteria and notes (`python tasks.py show p1-dep-scan`)
 - Recorded assumptions for p1-dep-scan (cap = SCAN_MAX_NEW, urgent = `URGENT:` title prefix, known findings don't count toward the cap, test beds replaced by a local Trivy report)
 - AGENTS.md (task protocol, evidence rules)
-- Integration contract in tasks.py: `cmd_propose`, `ID_RE`, `dedup_match`, `seen_again`, `load`, `sync`, `me`
+- reviews/p1-dep-scan/fixes.md (second fix cycle) and reviews/p1-dep-scan/tests.md
 - The repository has no SPEC.md, docs/ARCHITECTURE.md or docs/QUALITY.md
 
 Git range:
 - Branch: main
-- HEAD: 57e6e4fcd72a2731689554bf4329fa2e9c421b59
+- HEAD: 4fc77319e6438c099f44f2a9b39bfe78d127861d
 - Base/start: a78039ba72ed3107badb1d557e7666a59ee901fe
-- Commits reviewed: 4 (9e8e290, 9fd91ea, 764de4e, 57e6e4f)
+- Commits reviewed: 5 (9e8e290, 9fd91ea, 764de4e, 57e6e4f, 4fc7731)
 
-Summary: 0 P0, 0 P1, 1 P2, 0 P3
+Summary: 0 P0, 0 P1, 0 P2, 1 P3
 
 ## P0 Critical
 
@@ -31,33 +31,29 @@ None.
 
 ## P2 Medium
 
-- [ ] **CR-1 | The GitLab self-trigger rule also stops scheduled and manual scans when main's last commit was made by the scan**
-    - File: `templates/ci/gitlab-scan.yml:20-22`
-    - Category: Integration
-    - Problem: The fix for the earlier CR-1 adds `- if: $CI_COMMIT_AUTHOR =~ /^dependency-scan </` with `when: never` as the first rule. The rule doesn't check the pipeline source. In GitLab, `CI_COMMIT_AUTHOR` is the author of the commit the pipeline runs for, and that is the branch head in every pipeline type, including `schedule` and `web`. With the board on main, every scan that finds anything pushes at least one commit to main: a `propose:` commit for each new item, or a `seen:` commit for each known one. Those commits are made as `dependency-scan` (tasks.py `publish` commits with the git identity that before_script sets). From then on, the daily pipeline schedule (setup step 2 in the snippet header) and the manual "Run pipeline" both see a `dependency-scan` head commit, and the job is skipped. Scanning only starts again after a human pushes to main. With a migrated board, the scan's commits go to `board` and this does not happen.
-    - Why it matters: The snippet says the schedule exists to catch "new advisories between builds". With the board on main, which the header names as a supported setup, the scheduled scan stops running after its first successful run, and nothing reports it. This partly breaks criterion #4 for the setup the snippet documents.
-    - Suggested fix: Only skip pipelines that the scan's own pushes started: `- if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_AUTHOR =~ /^dependency-scan </` with `when: never`. Keep the comment, and say there that schedules and manual runs still run.
+None.
 
 ## P3 Low
 
-None.
+- [ ] **CR-1 | The committed GitLab rule test doesn't check the pipeline-source condition that the fix added**
+    - File: `tests/test_scan.py:334-347` (revision 4fc7731)
+    - Category: Tests
+    - Problem: `test_gitlab_rule_skips_own_commits_only` finds the rule with the regex `\$CI_COMMIT_AUTHOR =~ /(.+)/\s*\n\s*when: never`, and then checks only the author pattern and the rule order. If someone removed `$CI_PIPELINE_SOURCE == "push" &&`, which is the previous CR-1 regression, this test would still pass.
+    - Why it matters: Without the condition, the scheduled scan silently stops running after the scan's first push to main. The test's name and docstring say it guards this rule, but it doesn't guard the part that was just fixed.
+    - Suggested fix: Assert that the never-rule line also has `$CI_PIPELINE_SOURCE == "push" &&`. The uncommitted working-tree change to tests/test_scan.py does exactly this, with an assertion on the `if:` line, a check that no other sources are named, and a check that there is exactly one never-rule. Commit it with the evidence.
 
-## Verification of the earlier findings
+## Status of earlier findings
 
-- **CR-1 (GitLab pipeline loop)**: fixed for push pipelines. The rule matches `Name <email>` against the name that before_script sets, and tasks.py commits with that git identity, so the job's own pushes no longer start the scan again. The side effect on schedule and web pipelines is reported above as the new CR-1. This was read from the YAML and GitLab's variable semantics. It was not run in a real GitLab instance, and fixes.md says so too.
-- **CR-2 / TW-1 / TW-2 (id collisions, re-proposal after the dedup window)**: fixed. `board_state()` loads the board once and builds `taken` from every id on it (the same `analyze(load())` map that `cmd_propose` uses for its `exists:` check). `free_id()` then gives each new finding a free id and adds it to `taken`, so findings in the same run can't collide either. Candidates are `base`, then `stem-<sha1[:8]>`, then `...-<hash>-N`. They stay within ID_MAX, match `ID_RE`, and the loop always ends. A long base id that already ends in the same hash falls through to `-2` correctly. Covered by test_similar_package_names_get_separate_items, test_finding_back_after_dedup_window_is_proposed_again, test_id_taken_by_an_unrelated_item_gets_another_id (Scan and ScanMigrated) and Unit.test_free_id_avoids_taken_ids. A different process could still take an id between `board_state` and the `propose` subprocess. In that case the finding is reported as FAILED for that run and gets a free id on the next run. That is acceptable.
-- **CR-3 (`--dry-run` pulls)**: fixed. `board_state(..., sync=not a.dry_run)` skips `t.sync()`, and the help text now says "no pull, no push". test_dry_run_does_not_pull checks that HEAD is unchanged after a remote commit.
-- **TW-3 (malformed Vulnerabilities)**: fixed. A non-list `Vulnerabilities` value is treated as empty, and entries that aren't objects are skipped (scan.py `parse_trivy`). Covered by test_malformed_vulnerability_entries_do_not_crash.
-- **TW-4 (non-UTF-8 report)**: fixed. `UnicodeDecodeError` is caught before `JSONDecodeError`. That order matters, because UnicodeDecodeError is a ValueError but not a JSONDecodeError. The run exits with a clear message. Covered by test_report_not_utf8_is_a_clean_error.
-- **Test change**: test_failed_propose_is_reported_and_exits_nonzero now makes propose fail through a `,` in the package name, which tasks.py still refuses. The test still checks the FAILED summary and exit code 1, so the failure path keeps its coverage. The test was changed for a valid reason and was not weakened.
+- **First review CR-1 (GitLab pipeline loop)**: fixed in 57e6e4f and still fixed. The never-rule matches the `dependency-scan` identity that before_script sets.
+- **First review CR-2 / TW-1 / TW-2 (id collisions, re-proposal after the dedup window)**: fixed in 57e6e4f. No change since then, and no regression.
+- **First review CR-3 (`--dry-run` pulls)**: fixed in 57e6e4f. No change since then, and no regression.
+- **TW-3 / TW-4 (malformed Vulnerabilities, non-UTF-8 report)**: fixed in 57e6e4f. In 4fc7731, the non-UTF-8 test also checks the "not UTF-8" message now, so it is stronger.
+- **Second review CR-1 (P2, the self-trigger rule also stopped scheduled and manual scans)**: fixed. `templates/ci/gitlab-scan.yml:22` is now `- if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_AUTHOR =~ /^dependency-scan </` with `when: never`. Pushes made with SCAN_TOKEN start pipelines with source `push`, so the loop is still prevented. `schedule`, `web`, `api` and `trigger` pipelines no longer match, so they fall through to `$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH` and scan. GitLab `rules:if` supports combining `==` and `=~` with `&&`. The comment above the rule describes the behavior correctly. As in the earlier cycles, this was checked against the YAML and GitLab's documented variable semantics, not run on a GitLab instance. fixes.md says the same.
 
 ## Notes (not findings)
 
-- No regressions found in criteria #1-#3. Each signature gets one item after `merge_findings`. The kind and the `URGENT:` mark follow the severity. The cap is applied most severe first, and findings over the cap are listed in the SUMMARY. A rerun only records occurrences, because `dedup_match` runs before the id is used.
-- I ran `python3 -I tests/test_scan.py`: 61 tests, OK. tests/test_scan.py is in `.taskcheck`.
-- Security: `tasks.py propose` runs with an argument list and no shell. `SCAN_TOKEN` is documented as masked and protected. I found no secrets in the diff.
-- Evidence: `python tasks.py verify p1-dep-scan` still shows nothing recorded for criteria #1-#5. Criterion #5 (test beds `tba-ci`/`tbb-ci`) was not run there, according to the assumption. It must be recorded with `--skip` and a reason, not as verified.
-
-## Review conclusion
-
-Material issues found; fix before completing the task. CR-1 is a one-line change to the GitLab rule. Everything else from the earlier review and test report is correctly fixed.
+- Regression check: the only production change since 57e6e4f is the YAML rule. scan.py and github-scan.yml are unchanged. Criteria #1-#4 behave as in the previous review.
+- New CiSnippets tests: `test_snippets_run_scan_and_import_only` statically checks that both snippets call `python3 scan.py import trivy.json`, set `SCAN_MAX_NEW: "10"` in the job env, don't call `tasks.py propose` directly, and contain no tabs. `test_gitlab_rule_skips_own_commits_only` checks that the author pattern matches the configured git user name in the `Name <email>` form and doesn't match similar names, and that the never-rule comes first. These are reasonable static checks for criterion #4, given that no CI runner is available here.
+- `python3 -I tests/test_scan.py`: 63 tests, OK. The working tree was used, which includes the uncommitted extra assertions from CR-1. Those only add checks inside an existing test, so the committed revision runs the same 63 tests.
+- Working tree: `tests/test_scan.py` has an uncommitted 7-line addition (see CR-1), and `.scan-demo/` is untracked. Neither is part of revision 4fc7731.
+- Security: I found no secrets in the diff. SCAN_TOKEN is still documented as masked and protected.

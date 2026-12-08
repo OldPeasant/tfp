@@ -343,6 +343,13 @@ class CiSnippets(unittest.TestCase):
         for human in ("Erika Example <erika@example.test>", "dependency-scanner <x@example.test>",
                       "Bot dependency-scan <x@example.test>"):
             self.assertFalse(pattern.search(human), human)
+        # only push pipelines are skipped: schedules and manual runs must still scan even when main's
+        # newest commit is the scan's own (otherwise the scheduled scan silently never runs)
+        line = text[text.rindex("\n", 0, rule.start()) + 1:rule.end()]
+        self.assertRegex(line, r'-\s*if:\s*\$CI_PIPELINE_SOURCE\s*==\s*"push"\s*&&\s*\$CI_COMMIT_AUTHOR', line)
+        for src in ("schedule", "web", "api", "trigger"):
+            self.assertNotIn(f'"{src}"', line, src)
+        self.assertEqual(text.count("when: never"), 1, "exactly one never-rule")
         # the never-rule must come before the rule that runs the job
         self.assertLess(text.index("when: never"), text.index("$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"))
 
