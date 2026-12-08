@@ -23,8 +23,9 @@ Difficulty
       already uses `level` for the layer in the dependency graph.
       1 = mechanical (Haiku), 2 = normal (Sonnet), 3 = hard (Opus), 4 = needs the best available model (Fable).
   - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py (HEAD 85c5797) -> 77 OK; Difficulty.test_default_and_new_flag, test_check_reports_bad_difficulty, Constants.test_difficulty_is_not_the_graph_level pass
-- [ ] `tasks.py new <id> "<title>" --difficulty N`; `split` subtasks inherit the parent's difficulty unless the
+- [x] `tasks.py new <id> "<title>" --difficulty N`; `split` subtasks inherit the parent's difficulty unless the
       split file gives a `difficulty:` line per subtask (next to `deps:`).
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py (HEAD 85c5797) -> 77 OK; Difficulty.test_default_and_new_flag, Split.test_subtasks_inherit_unless_the_file_says, SplitInheritsDefault pass
 - [ ] Escalation: each `release` (not `--handoff`) and each `redo` raises the difficulty by one (max 4),
       recorded in the task's log line, so a task that failed on Sonnet runs on Opus next. `unhold` doesn't reset it.
 - [ ] `list`, `next`, `BOARD.md` and board.html show the difficulty.
