@@ -1,11 +1,13 @@
 ---
 title: Model-aware picking: task difficulty, per-task model, reserve scarce models
-status: in_progress
-owner: dell26/agent-2
+status: todo
+owner: 
 deps: [chore-tier]
 prio: 2
-lease_until: 2026-12-08T08:48:02Z
-extended: dell26/agent-2
+lease_until: 
+extended: 
+releases: 1
+difficulty: 3
 ---
 ## Goal
 
@@ -76,3 +78,4 @@ Guidance and docs
 - Possible follow-up (not in this task): use the `rate_limit_event` numbers from `chore-tier` to step down to a
   cheaper model when an account is over pace.
 - extended by dell26/agent-2: Implementation, CR-1..CR-3 fixes, re-review (0 findings) and CR-2/CR-3 regression tests are committed (80211ed); tests/test_model_picking.py: 77 OK. Left: refresh reviews/model-aware-picking/tests.md for the re-run tests (test-writer), run full .taskcheck, record verify for all 17 criteria, write quality.json, then done.
+- release by dell26/agent-2: Implementation complete (difficulty, escalation, model-aware ranking/reservation, per-task --model in runner, dashboard, AGENTS.md/TEAM.md). Code review + CR-1..CR-3 fixes + re-review (0 findings) committed; tests/test_model_picking.py 77 OK. The test-writer's re-run report on the final code is committed as reviews/model-aware-picking/tests.md.new (47940d6): move it to tests.md (git mv). Left, no code changes: run .taskcheck (not run this session), record verify for all 17 criteria (none recorded yet; tests.md.new maps each criterion to tests), then done. No docs/QUALITY.md, so no quality.json gate. Releasing because of the session budget, not because of a problem. (difficulty 2 -> 3)
