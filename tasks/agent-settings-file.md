@@ -30,9 +30,10 @@ agents their own settings file that Claude Code doesn't load by itself.
 - [x] Test: the command `agents.py` builds uses `agent-settings.json` when present, falls back to
       `settings.json` with the hint, and fails clearly when neither exists.
   - verified (2026-12-08 07:32+0100 by dell26/agent-3): python3 -I tests/test_agent_settings.py -> Ran 14 tests OK (agent-settings used, settings.json fallback + hint, clear failure without either); added to .taskcheck; sh .taskcheck -> CHECK OK
-- [ ] Evidence: an agent started with `agents.py start 1` against a scratch board is refused a
+- [~] Evidence: an agent started with `agents.py start 1` against a scratch board is refused a
       `git push` (session log shows the denial), while an interactive session in the same checkout
       is not blocked by the agents' rules.
+  - skipped (2026-12-08 07:32+0100 by dell26/agent-3): running claude (directly or via agents.py start) needs approval in this environment, so no live agent session could be started
 
 ## Notes
 
