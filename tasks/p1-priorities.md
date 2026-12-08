@@ -12,8 +12,9 @@ lease_until: 2026-12-08T10:15:13Z
 What is offered next follows the kind first (D29), then today's ranking within a kind.
 
 ## Acceptance criteria
-- [ ] `ranked()` orders by kind class first (decision 2 above), then by today's rules inside the
+- [x] `ranked()` orders by kind class first (decision 2 above), then by today's rules inside the
       class. Chore rules from `chore-tier` still apply.
+  - verified (2026-12-08 10:59+0100 by dell26/agent-1): python3 -I tests/test_priorities.py (test_kind_classes, test_class_beats_unblocks_and_prio, test_bug_and_feature_share_a_class_ranked_by_todays_rules, test_investigation_and_infra_share_a_class, test_cli_next_follows_the_kind_classes, test_hardest_first_stays_inside_the_kind_class, chore tests) + tests/test_chores.py, test_model_picking.py -> Ran 28 OK, 18 OK, 77 OK
 - [ ] `incident` items are offered before anything else, also to a runner that is waiting on deps.
 - [ ] `proposal` items are never offered for implementation.
 - [ ] Tests cover each rule.
