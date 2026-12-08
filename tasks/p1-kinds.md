@@ -22,3 +22,4 @@ Every item has a `kind` that drives ranking, display and later gates.
 
 - D29 (kinds, no `release` before phase 3; missing kind = `feature`). Builds on `kind: chore` from `chore-tier`.
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
+- ASSUMPTION (2026-12-08 08:29+0100 by dell26/agent-1): Kind templates live in templates/kinds/<kind>.md; new looks first in the project's own templates/kinds, then next to tasks.py, else uses the old empty skeleton. Projects that copy only tasks.py get the skeleton until they copy templates/kinds too (SETUP.md not changed here, p1-board-docs/p1-living-spec can add it).
