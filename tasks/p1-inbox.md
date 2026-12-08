@@ -1,11 +1,11 @@
 ---
 title: Inbox status and human confirmation
-status: in_progress
+status: done
 owner: dell26/agent-3
 deps: [p1-kinds]
 touches: [tasks.py,board.py,dashboard,tests/test_inbox.py]
 prio: 2
-lease_until: 2026-12-08T09:29:56Z
+lease_until: 
 extended: dell26/agent-3
 ---
 ## Goal
@@ -40,3 +40,4 @@ New items from outside the plan wait in `inbox` until a human confirms them (D13
 - extended by dell26/agent-3: Implementation, tests, review + fixes (CR-1..CR-7) and re-review (0 P0-P2) are committed and rebased on main (.taskcheck conflict resolved: test_board_docs.py + test_inbox.py). Left: decide review P3 (undrop of a merged item leaves occurrences on the target; file a chore or assume) and TW-3 (done --force on an inbox item; assume as escape hatch or refuse), run .taskcheck, verify AC1-5 with tasks.py verify, write reviews/p1-inbox/quality.json (reviewed_revision = new hash after rebase), then done.
 - ASSUMPTION (2026-12-08 09:46+0100 by dell26/agent-3): Review P3 (undrop of a merged item leaves its signatures/occurrences on the merge target, so a re-merge counts them twice) is left as is: undrop of a merged item is a rare undo path, the only effect is an inflated occurrence count, and fixing it needs a reverse-merge design; a human may file a bug task.
 - ASSUMPTION (2026-12-08 09:46+0100 by dell26/agent-3): TW-3: 'done --force' on an inbox item is allowed as the explicit human escape hatch (--force already bypasses the plan checks); normal 'done' and 'claim' never reach inbox items because they cannot be claimed.
+- done by dell26/agent-3: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py tests/test_board_docs.py tests/test_model_picking.py tests/test_inbox.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 497s on 5fbd7d917; criteria verified 5/5
