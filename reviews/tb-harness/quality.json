@@ -1,0 +1,25 @@
+{
+  "task_id": "tb-harness",
+  "reviewed_revision": "1668380d14cbafd29da2fa2dfbf5d4b8b1c17663",
+  "note": "code-reviewer reviewed production code at 853e273; production code (testbed/) unchanged since, only tests added by test-writer and task/report files",
+  "helpers": {
+    "test_writer": {"status": "completed", "report": "reviews/tb-harness/tests.md"},
+    "code_reviewer": {"status": "completed", "report": "reviews/tb-harness/review.md"},
+    "fixer": {"status": "completed", "report": "reviews/tb-harness/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "review-2026-12-08a CR-1", "severity": "P2", "summary": "no unit tests for Podman paths", "disposition": "fixed (tests IsPodman, ComposeSupportsWait, RemoveComposeProject, EnsureImages)"},
+    {"id": "review-2026-12-08a CR-2", "severity": "P3", "summary": "up passes shell FAULT_* to all envs", "disposition": "fixed in 0ed8ee3 (faults={}), tests added"},
+    {"id": "review-2026-12-08a CR-3", "severity": "P3", "summary": "down reports success when engine unreachable", "disposition": "fixed in 0ed8ee3 (leftovers raises Fail), tests added"},
+    {"id": "review-2026-12-08a CR-4", "severity": "P3", "summary": "safe_members fallback symlink through earlier link", "disposition": "fixed in 0ed8ee3, tests added"},
+    {"id": "review-final CR-1", "severity": "P3", "summary": "safe_members fallback order-dependent (link before the link it passes through)", "disposition": "deferred to task tb-harness-hardening (fallback only on old Pythons; data filter used on 3.14)"},
+    {"id": "review-final CR-2", "severity": "P3", "summary": "README shows up --wait unconditionally", "disposition": "deferred to task tb-harness-hardening (docs only)"},
+    {"id": "tests TW-1", "severity": "low", "summary": "k3d cluster listing in leftovers() not checked", "disposition": "deferred to task tb-harness-k3d (k3d path untestable here)"}
+  ],
+  "validation": [
+    {"command": "python3 tests/test_testbed_harness.py", "result": "86 tests OK"},
+    {"command": "python3 tests/e2e_testbed.py (Podman 5.8, podman-compose 1.6, project b)", "result": "1 test OK in 117s; 0 tfp-testbed containers/volumes/networks left"},
+    {"command": ".taskcheck", "result": "run by tasks.py done (direct run not permitted in this session)"}
+  ]
+}
