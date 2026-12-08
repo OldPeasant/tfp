@@ -1,0 +1,17 @@
+{
+  "task_id": "board-edit-hint-tmp",
+  "reviewed_revision": "69f53ded197126983ab4e28ce806b75735651cf3",
+  "base_revision": "657d05a0632fc60624138ac3d5330a1c03895b1d",
+  "helpers": {
+    "test_writer": {"result": "completed", "report": "reviews/board-edit-hint-tmp/tests.md", "bugs_found": 0},
+    "code_reviewer": {"result": "completed (re-run on final revision 69f53de)", "report": "reviews/board-edit-hint-tmp/review.md", "findings": 0},
+    "fixer": {"result": "not required", "reason": "no findings from test-writer or code-reviewer"}
+  },
+  "fixes_required": false,
+  "findings": [],
+  "validation": [
+    {"command": "python3 -m unittest <all 16 .taskcheck python test modules>", "result": "Ran 370 tests, OK"},
+    {"command": "python3 -I tests/test_board_branch.py", "result": "51 tests OK"},
+    {"command": "python3 -I tests/test_board_docs.py", "result": "14 tests OK"}
+  ]
+}
