@@ -151,6 +151,29 @@ class Priorities(unittest.TestCase):
         out = self.py(f"ts = {{t['id']: t for t in {board!r}}}\nwhy = []\ntasks.ranked(ts, ['opus'], why)\nprint(why)")
         self.assertEqual(eval(out), [])  # nothing hidden as easy
 
+    def test_incident_does_not_rescue_tasks_below_the_fallback(self):  # TW-1 follow-up
+        # opus (level 3) falls back to difficulty 2 at most: a difficulty-1 feature stays hidden as easy,
+        # whether or not an incident is ready; the incident is offered either way
+        board = [task("f", "feature", difficulty=1), task("x", "incident", difficulty=3)]
+        self.assertEqual(self.ranked_of(board, "['opus']"), ["x"])
+        out = self.py(f"ts = {{t['id']: t for t in {board!r}}}\nwhy = []\ntasks.ranked(ts, ['opus'], why)\n"
+                      "print(why)")
+        why = eval(out)
+        self.assertEqual(len(why), 1, why)
+        self.assertIn("left to weaker models", why[0])
+        self.assertEqual(why[0].rsplit(": ", 1)[1], "f")  # only f hidden, never the incident
+
+    def test_only_an_easy_incident_is_still_offered_to_a_strong_agent(self):  # TW-1 follow-up: plain set empty
+        self.assertEqual(self.ranked_of([task("x", "incident", difficulty=1)], "['opus']"), ["x"])
+        board = [task("x", "incident", difficulty=1), task("y", "incident", difficulty=3)]
+        self.assertEqual(self.ranked_of(board, "['opus']"), ["y", "x"])  # hardest first among incidents
+
+    def test_plain_fit_decided_without_incidents(self):  # TW-1 follow-up: incidents don't change which plain tasks fit
+        plain = [task("h", difficulty=3), task("m", difficulty=2)]
+        self.assertEqual(self.ranked_of(plain, "['opus']"), ["h"])  # m: easy, h exists at level 3
+        board = plain + [task("x", "incident", difficulty=1)]
+        self.assertEqual(self.ranked_of(board, "['opus']"), ["x", "h"])
+
     def test_incident_never_reserved_for_fable_agents(self):
         pre = "tasks.strong_agents = lambda: ['x/fable']\ntasks.ready_since = lambda t: time.time()"
         board = [task("f", difficulty=4), task("x", "incident", difficulty=4)]
