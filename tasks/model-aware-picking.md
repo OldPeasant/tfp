@@ -33,9 +33,10 @@ Difficulty
   - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py (HEAD 85c5797) -> 77 OK (list/next/BOARD.md/board.html difficulty tests); python3 -I tests/test_kinds.py -> 25 OK; npx ng build in dashboard/web -> success, rebuilt dashboard/app bundle identical to committed (git status clean), board.ts renders 'difficulty N'
 
 Per-task model (runner)
-- [ ] `agents.py start ... --models <list>` (default `haiku,sonnet,opus`) sets the models the agent may use.
+- [x] `agents.py start ... --models <list>` (default `haiku,sonnet,opus`) sets the models the agent may use.
       A mapping difficulty -> model lives in one place in `agents.py` and can be overridden with
       `--model-map 1=haiku,2=sonnet,3=opus,4=claude-fable-5-1`.
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; ModelChoice.test_model_map_overrides, SessionModelNames, AgentsStartValidatesModels, RunnerModelMap pass
 - [ ] After `CLAIMED`, the runner starts the session with `--model <m>`, where m is the model for the task's
       difficulty; if the agent doesn't have that model, the nearest stronger one it has, else its strongest.
       With a custom `--cmd`/`AGENT_CMD` that already contains `--model`, the runner does not add one.
