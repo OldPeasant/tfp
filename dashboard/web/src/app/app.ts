@@ -6,7 +6,7 @@ import { TaskDrawer } from './drawer';
 import { TaskEditor } from './editor';
 import { GraphView } from './graph';
 import { SplitDialog } from './split';
-import { Job, Store, openAssumptions } from './store';
+import { Job, Store, isChore, openAssumptions } from './store';
 import { Ui, View } from './ui';
 import { AgoPipe, plural } from './util';
 import { ActivityView, AssumptionsView, ReposView } from './views';
@@ -66,7 +66,7 @@ type Theme = 'system' | 'light' | 'dark';
                 <button class="next-task" (click)="ui.open(t.id)"><span class="mono">{{ t.id }}</span> {{ t.owner }}</button>
               }
             } @else if (counts().total && counts().done === counts().total) {
-              <span class="label">Nothing left</span>
+              <span class="label">{{ counts().chores > counts().choresDone ? 'Nothing required left' : 'Nothing left' }}</span>
               <button class="btn ghost-on-dark" (click)="ui.act('new')">Add a task</button>
             }
           </div>
@@ -83,6 +83,9 @@ type Theme = 'system' | 'light' | 'dark';
             <span><b>{{ counts().waiting }}</b> waiting</span>
             @if (counts().stale) { <span class="warn"><b>{{ counts().stale }}</b> stale</span> }
             @if (counts().human) { <span class="warn"><b>{{ counts().human }}</b> {{ counts().human === 1 ? 'needs' : 'need' }} a human</span> }
+            @if (counts().chores) {
+              <span title="Optional extras (more tests, small refactors), not counted in the progress above">chores: <b>{{ counts().choresDone }}</b>/{{ counts().chores }} done</span>
+            }
             <span title="The longest chain of unfinished tasks that depend on each other: at least this many rounds to go">longest chain to go: <b>{{ board()!.critical_path }}</b></span>
           </p>
         }
@@ -216,9 +219,10 @@ export class App {
     if (!b) return 'Reading the board…';
     const c = this.counts();
     if (!c.total) return 'The board is empty. Add the first task.';
-    if (c.done === c.total) return 'Everything is done.';
+    if (c.done === c.total) return c.choresDone < c.chores ? 'All required tasks done.' : 'Everything is done.';
+    const n = this.next();
     const parts = [
-      c.ready ? `${c.ready} ready` : 'Nothing ready',
+      c.ready ? `${c.ready} ready` : n && isChore(n) ? 'Nothing required ready (a chore is)' : 'Nothing ready',
       c.working ? `${c.working} in progress` : 'nobody working',
     ];
     let s = parts.join(', ') + '.';

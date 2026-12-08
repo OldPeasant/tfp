@@ -1,0 +1,23 @@
+{
+  "task_id": "chore-dashboard",
+  "reviewed_revision": "a13117e9743dffc1b939b040ba4f67044150f541",
+  "base_commit": "eff83699eff33c0eb0ce6865d050c7704a864a70",
+  "helpers": {
+    "test-writer": {"result": "completed: .taskcheck pass, test_board_limits.py 21 passed, npm run build reproduces the committed bundle; no new tests, no defects", "report": "reviews/chore-dashboard/tests.md"},
+    "code-reviewer": {"result": "completed: 0 P0/P1/P2/P3; CR-1 resolved by the committed build", "report": "reviews/chore-dashboard/review.md"},
+    "fixer": {"result": "earlier run fixed CR-2, CR-3; final round: fixer not required (no open findings)", "report": "reviews/chore-dashboard/fixes.md"}
+  },
+  "fixes_required": false,
+  "findings": [
+    {"id": "CR-1", "severity": "P1", "disposition": "fixed in f7e2770 (npm ci && npm run build, dashboard/app committed)"},
+    {"id": "CR-2 (first review)", "severity": "P2", "disposition": "fixed earlier (longest chain counts required tasks only), see fixes.md"},
+    {"id": "CR-3 (first review)", "severity": "P3", "disposition": "fixed earlier (headline wording with chores), see fixes.md"},
+    {"id": "TW gap", "severity": "info", "disposition": "not fixed: Angular has no test runner; past-reset and >=90% (red) states unchecked in the browser, covered in board.html by tests"}
+  ],
+  "validation": [
+    {"command": "cd dashboard/web && npm ci && npm run build", "result": "clean build, committed in f7e2770"},
+    {"command": "dashboard/server.py --ref HEAD + firefox --headless --screenshot #agents / #board (fake status ref with limits, worktree with 2 chores)", "result": "5h 82% / 7d 31% bars with reset times; 7/21 done, 0 ready, chores 1/2 done, separate Chores section"},
+    {"command": "sh .taskcheck (test-writer, at dd6c2c3)", "result": "pass"},
+    {"command": "sh .taskcheck (parent, after merging main with test_agent_settings.py)", "result": "pass (tests/test_overbudget.py failed once under load during done, then passed 3 times alone; unrelated to this task)"}
+  ]
+}
