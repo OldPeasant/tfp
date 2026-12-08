@@ -29,16 +29,16 @@ with `python tasks.py show <id>`, which works either way. Git is the only source
    (`board where` names a branch) `new` commits and pushes the task to `board` itself, as an empty
    skeleton that another agent could claim before you fill it in. So there, create the task complete in
    one push instead, passing the whole task on stdin with a heredoc (no scratch file to write):
-   ```
-   python dashboard/taskedit.py <id> --create <<'EOF'
-   ---
-   title: <title>
-   deps: [a, b]
-   touches: [<folders/files>]
-   ---
-   <body of templates/kinds/<kind>.md, filled in>
-   EOF
-   ```
+```
+python dashboard/taskedit.py <id> --create <<'EOF'
+---
+title: <title>
+deps: [a, b]
+touches: [<folders/files>]
+---
+<body of templates/kinds/<kind>.md, filled in>
+EOF
+```
    (optional front matter: `kind:`, e.g. `kind: chore`, and `prio:`). It refuses an existing id or a
    task that would break the board. Never add a `tasks/` folder to your branch (`done` refuses it).
    `--touches` names what the task will change, so agents avoid working on two tasks that touch the
@@ -56,8 +56,9 @@ some of the agents at once, so required work always comes first.
 - **Behaviour-preserving only**: no new features, no public API or signature changes.
 - **Small diffs with concrete acceptance criteria** ("cover `parse_date` with invalid input tests"), never
   "improve module X".
-- **A new test reveals a bug?** Don't fix it in the chore: file a task for it (`new`), or record it with
-  `assume`, and keep the test out of the way (e.g. marked as expected failure).
+- **A new test reveals a bug?** Don't fix it in the chore: file a task for it (`new`, or step 7's
+  `taskedit.py --create` on a migrated board), or record it with `assume`, and keep the test out
+  of the way (e.g. marked as expected failure).
 - **While on a required task**, don't do improvements you notice: write them down as chores
   (`new --chore`, or step 7's `taskedit.py --create` on a migrated board) and stay on the task.
 

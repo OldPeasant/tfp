@@ -93,9 +93,9 @@ class AgentFacingDocs(unittest.TestCase):
     def test_agents_md_step7_heredoc_is_a_valid_task(self):
         """The heredoc in step 7, as bash passes it on stdin, parses as front matter with title/deps/touches."""
         text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
-        m = re.search(r"--create <<'EOF'\n(.*?)\n\s*EOF\n", text, re.S)
+        m = re.search(r"--create <<'EOF'\n(.*?)\nEOF\n", text, re.S)  # EOF at column 0 ends the heredoc
         self.assertIsNotNone(m, "AGENTS.md has no taskedit --create heredoc")
-        stdin = "\n".join(line.strip() for line in m.group(1).splitlines()) + "\n"
+        stdin = m.group(1) + "\n"  # verbatim, as bash passes it
         sys.path.insert(0, str(SRC / "dashboard"))
         try:
             from taskedit import split_front

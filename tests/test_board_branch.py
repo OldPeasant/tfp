@@ -191,9 +191,9 @@ class Migration(Project):
         self.assertIsNone(self.on_remote("main", "tasks/b.md"))
 
     def test_taskedit_create_puts_a_complete_task_on_board_in_one_push(self):
-        """AGENTS.md step 7 on a migrated board: `taskedit.py <id> --create < /tmp/<id>.md` lands the whole task
-        (title, deps, touches, body) as one commit on `board`, with protocol fields from the protocol, not from
-        the file; main is untouched, and an id that exists already is refused without a push."""
+        """AGENTS.md step 7 on a migrated board: `taskedit.py <id> --create` with the task on stdin lands the whole
+        task (title, deps, touches, body) as one commit on `board`, with protocol fields from the protocol, not
+        from stdin; main is untouched, and an id that exists already is refused without a push."""
         self.migrate()
         ag = self.clone("ag", "agent-1")
         main0, board0 = (self.remote("rev-parse", b).stdout.strip() for b in ("main", "board"))
@@ -230,13 +230,14 @@ class Migration(Project):
 
     def test_agents_md_step7_heredoc_run_by_bash_creates_the_task(self):
         """board-docs-heredoc: the `taskedit.py <id> --create <<'EOF'` block in AGENTS.md step 7, with its
-        placeholders filled in and run by bash as printed, creates the whole task on `board` (no scratch file)."""
+        placeholders filled in and run by bash exactly as written in the raw file (no indentation stripped),
+        creates the whole task on `board` (no scratch file)."""
         self.migrate()
         ag = self.clone("ag", "agent-1")
         doc = (SRC / "AGENTS.md").read_text(encoding="utf-8")
-        m = re.search(r"```\n(\s*python dashboard/taskedit\.py <id> --create <<'EOF'\n.*?\n\s*EOF)\n\s*```", doc, re.S)
+        m = re.search(r"^```\n(python dashboard/taskedit\.py <id> --create <<'EOF'\n.*?\nEOF)\n```$", doc, re.S | re.M)
         self.assertIsNotNone(m, "AGENTS.md step 7 has no taskedit --create heredoc block")
-        cmd = "\n".join(line.strip() for line in m.group(1).splitlines())
+        cmd = m.group(1)  # verbatim: the raw AGENTS.md text must be copy-paste safe
         for old, new in (("<id>", "h"), ("<title>", "Heredoc task"), ("<folders/files>", "src/h.py")):
             cmd = cmd.replace(old, new)
         p = sh(ag, "bash", "-c", cmd, env=self.env(ag, "agent-1"))
@@ -256,9 +257,9 @@ class Migration(Project):
         self.migrate()
         ag = self.clone("ag", "agent-1")
         doc = (SRC / "AGENTS.md").read_text(encoding="utf-8")
-        m = re.search(r"```\n(\s*python dashboard/taskedit\.py <id> --create <<'EOF'\n.*?\n\s*EOF)\n\s*```", doc, re.S)
+        m = re.search(r"^```\n(python dashboard/taskedit\.py <id> --create <<'EOF'\n.*?\nEOF)\n```$", doc, re.S | re.M)
         self.assertIsNotNone(m, "AGENTS.md step 7 has no taskedit --create heredoc block")
-        cmd = "\n".join(line.strip() for line in m.group(1).splitlines())
+        cmd = m.group(1)  # verbatim: the raw AGENTS.md text must be copy-paste safe
         for old, new in (("<id>", "k"), ("<title>", "Chore K"), ("<folders/files>", "src/k.py"),
                          ("deps: [a, b]", "deps: []\nkind: chore")):
             cmd = cmd.replace(old, new)
