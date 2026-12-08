@@ -1,11 +1,11 @@
 ---
 title: Ranking across kinds
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [p1-inbox]
 touches: [tasks.py,tests/test_priorities.py]
 prio: 2
-lease_until: 2026-12-08T10:25:17Z
+lease_until: 
 ---
 ## Goal
 
@@ -31,3 +31,4 @@ What is offered next follows the kind first (D29), then today's ranking within a
 - ASSUMPTION (2026-12-08 10:17+0100 by dell26/agent-1): offered(): an incident stays first even when it is crowded (same files as in-progress work) or in TASK_AVOID; for other kinds the existing crowded/avoid reordering still moves tasks to the end across classes, as before.
 - ASSUMPTION (2026-12-08 10:17+0100 by dell26/agent-1): agents.py still counts an open proposal as required work (required_open), so a runner may wait/exit 'blocked' when only proposals remain; left unchanged (agents.py outside touches).
 - ASSUMPTION (2026-12-08 10:36+0100 by dell26/agent-1): agents.py (outside touches) changed: proposals no longer count as required work in the runner (CR-1, a regression of not offering them); a runner whose only open work is a proposal (todo or force-claimed by a human) exits as all done instead of reporting blocked.
+- done by dell26/agent-1: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py tests/test_board_docs.py tests/test_model_picking.py tests/test_inbox.py tests/test_scan.py tests/test_priorities.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 542s on 1751b72f2; criteria verified 4/4
