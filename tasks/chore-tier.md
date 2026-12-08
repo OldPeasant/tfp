@@ -38,11 +38,12 @@ Token budget (automatic, no configuration)
       (`rate_limit_info.unifiedWindows.{five_hour,seven_day}.{utilization,resetsAt}`) and publishes it with its
       status, so `agents.py status` and the dashboard show per agent: utilization of each window, time to reset.
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (test_parse, latest_numbers_per_window, status_prints_windows_and_time_to_reset) -> OK; dashboard: tests/test_board_limits.py OK here, Angular view per chore-dashboard #2 evidence (firefox headless screenshot)
-- [ ] Before taking a new chore, the runner checks its own account's numbers. For each window:
+- [x] Before taking a new chore, the runner checks its own account's numbers. For each window:
       `elapsed = 1 - time_to_reset / window_length`. A chore is allowed only if, in both windows,
       utilization <= elapsed (we are on or under pace, so the tokens would otherwise expire unused) and
       utilization <= 1 - reserve, where reserve = 25% while required tasks are still open, 5% once they are all
       done. Required tasks are never gated by this.
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (under_pace_is_allowed 0.02@10%, over_pace_is_not 0.60@40%, reserve_while_required_open 0.80, seven_day_window_counts_too, reserve boundaries, required_task_taken_and_session_told_no_chores) -> OK
 - [ ] No numbers yet (no session run so far on this account): chores are allowed, still under the capacity cap.
 - [ ] A running chore is not interrupted when the numbers change; the check applies only to taking the next one.
 - [ ] Once all required tasks are done, a runner that may not take a chore (cap, pace or reserve) waits and
