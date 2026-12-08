@@ -1,0 +1,26 @@
+---
+title: Test bed harness: verify project (a) on k3d (up/deploy/reset-dev/load/down)
+status: todo
+owner:
+deps: [tb-harness]
+touches: [testbed/bin,testbed/observability]
+prio: 2
+---
+## Goal
+
+tb-harness was finished and verified for project (b) (compose) only: the machine it ran on has no
+Docker Engine (docker = Podman) and no k3d/kubectl/helm. This task runs and fixes the k3d path
+(project (a)) of `testbed/bin/testbed` on a machine that has them.
+
+## Acceptance criteria
+- [ ] `testbed/up a` creates the k3d cluster with DEV/QA/PROD namespaces joined to the shared
+      observability stack; `testbed/status` shows them.
+- [ ] `testbed/deploy a <env> <version>` and `testbed/reset-dev a` work (needs tba-deploy's chart).
+- [ ] `testbed/load a <env>` produces metrics in Prometheus and logs/traces in Loki/Tempo.
+- [ ] `testbed/down` leaves no k3d cluster, containers, volumes or networks behind.
+
+## Notes
+
+- Needs Docker Engine (k3d does not support rootless Podman well), k3d, kubectl, helm.
+- Untested assumptions from tb-harness: host.k3d.internal = gateway of tfp-testbed-obs,
+  compose.k3d.yaml publishes 4317/4318/3100 there; registry mirror config (environments.md).
