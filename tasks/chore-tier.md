@@ -34,9 +34,10 @@ Tier and priority
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chores.py (cap_is_half_of_active_agents_rounded_down, three_agents_allow_one_chore, no_known_agent_counts_as_one) + tests/test_chore_runner.py (waits_at_capacity, takes_chore_instead_of_waiting) -> OK
 
 Token budget (automatic, no configuration)
-- [ ] The runner records the latest `rate_limit_event` from each session's stream-json output
+- [x] The runner records the latest `rate_limit_event` from each session's stream-json output
       (`rate_limit_info.unifiedWindows.{five_hour,seven_day}.{utilization,resetsAt}`) and publishes it with its
       status, so `agents.py status` and the dashboard show per agent: utilization of each window, time to reset.
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (test_parse, latest_numbers_per_window, status_prints_windows_and_time_to_reset) -> OK; dashboard: tests/test_board_limits.py OK here, Angular view per chore-dashboard #2 evidence (firefox headless screenshot)
 - [ ] Before taking a new chore, the runner checks its own account's numbers. For each window:
       `elapsed = 1 - time_to_reset / window_length`. A chore is allowed only if, in both windows,
       utilization <= elapsed (we are on or under pace, so the tokens would otherwise expire unused) and
