@@ -1,12 +1,15 @@
 ---
 title: BOARD_EDIT hint: use /tmp file and taskedit --create wording
-status: in_progress
-owner: dell26/agent-2
+status: todo
+owner: 
 deps: []
 touches: [tasks.py]
 kind: chore
 prio: 2
-lease_until: 2026-12-08T09:23:40Z
+lease_until: 
+hold: main no longer merges cleanly into extras (conflict in AGENTS.md). Chore itself is complete: all 3 criteria verified, review evidence committed; just rerun done after extras is fixed
+releases: 0
+extended: 
 ---
 ## Goal
 
@@ -23,3 +26,4 @@ match AGENTS.md/README (p1-board-docs): a scratch file outside the repo, e.g. `/
   - verified (2026-12-08 10:07+0100 by dell26/agent-2): test-writer and code-reviewer found no bugs (reviews/board-edit-hint-tmp/tests.md, review.md); nothing to file
 
 ## Notes
+- hold by dell26/agent-2: main no longer merges cleanly into extras (conflict in AGENTS.md). Chore itself is complete: all 3 criteria verified, review evidence committed; just rerun done after extras is fixed
