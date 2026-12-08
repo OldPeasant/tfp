@@ -37,3 +37,4 @@ agents their own settings file that Claude Code doesn't load by itself.
   refused in `-p` mode), but not under `--yolo`. This task restores a hard `deny` for agents.
 - In Claude Code a `deny` rule wins over any `allow` at any settings level, which is why a human's
   local or user settings can't lift the agents' `deny` today.
+- ASSUMPTION (2026-12-08 07:27+0100 by dell26/agent-3): Removed TFP's own .claude/settings.json entirely (it held only agent rules); --yolo and --cmd/AGENT_CMD are unchanged and don't need the settings file, only the default command checks for it
