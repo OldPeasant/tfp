@@ -849,8 +849,8 @@ def cmd_run(a):
             publish(force=True, state="finished", task=None, doing=None)
             return log("all tasks done, exiting")
         mine = [t for t in ts.values() if t["status"] == "in_progress" and t["owner"] == a.owner]
-        # our verdict on taking a new chore, for this loop and the session (TASK_NO_CHORES); a chore we
-        # already hold is not interrupted, the token check only applies to taking the next one
+        # our verdict on taking a new chore, for this loop, the runner's claim and that task's first session
+        # (TASK_NO_CHORES); a chore we already hold is not interrupted, the token check only applies to taking the next one
         no_chore = None if mine else chore_budget(status["limits"], required_open)
         if no_chore:
             os.environ["TASK_NO_CHORES"] = f"token budget: {no_chore}"
@@ -936,7 +936,7 @@ def cmd_run(a):
             tid, said = claim_next()
             if tid:
                 spent[tid] = [0, 0]  # a fresh budget
-                claimed[tid] = said
+                claimed[tid] = (said, os.environ.get("TASK_NO_CHORES", ""))  # for its first session
                 held.add(tid)
                 publish(force=True, state="working", task=tid, doing=f"claimed {tid}", doing_at=int(time.time()))
             else:
@@ -945,27 +945,26 @@ def cmd_run(a):
         diff = mine[0]["difficulty"]
         model = None if has_model_flag(a.cmd) else session_model(diff, models, mapping, tasks.model_level)
         job = JOB_RESUME.format(id=mine[0]["id"])
-        if mine[0]["id"] in claimed:
-            job += JOB_CLAIMED.format(d=diff, said=claimed.pop(mine[0]["id"]))
-        if mine and tasks.merge_state():
+        said, verdict = claimed.pop(mine[0]["id"], (None, ""))
+        if said is not None:
+            job += JOB_CLAIMED.format(d=diff, said=said)
+        if tasks.merge_state():
             job += JOB_CONFLICT.format(op=tasks.merge_state(), files=" ".join(tasks.conflicted()) or "-")
         prompt = PROMPT.format(name=a.name, job=job)
         review = None  # over budget: this session must decide extend / split / release / hold instead of coding
-        if mine:
-            tid = mine[0]["id"]
-            n, secs = spent.get(tid, [0, 0])
-            extended = mine[0]["extended"] == a.owner
-            if n >= a.task_budget + extended:
-                review = (tid, extended)
-                prompt = REVIEW.format(name=a.name, id=tid, n=n, mins=int(secs // 60),
-                                       extend="" if extended else REVIEW_EXTEND.format(id=tid))
+        tid = mine[0]["id"]
+        n, secs = spent.get(tid, [0, 0])
+        extended = mine[0]["extended"] == a.owner
+        if n >= a.task_budget + extended:
+            review = (tid, extended)
+            prompt = REVIEW.format(name=a.name, id=tid, n=n, mins=int(secs // 60),
+                                   extend="" if extended else REVIEW_EXTEND.format(id=tid))
         log("session start: " + (f"REVIEW {review[0]} (over budget)" if review else f"resume {mine[0]['id']}")
             + f" (difficulty {diff}, model {model or 'chosen by --cmd'})")
         t0 = time.time()
         out = clone.parent / "logs" / f"{a.name}.session.txt"
-        publish(force=True, state="working", task=mine[0]["id"] if mine else None, error=None,
-                doing="reviewing: over budget" if review else "resuming" if mine else "claiming a task",
-                doing_at=int(t0))
+        publish(force=True, state="working", task=mine[0]["id"], error=None,
+                doing="reviewing: over budget" if review else "resuming", doing_at=int(t0))
         final, buf, errored = [None], [""], [False]
 
         def drain(reader):
@@ -990,6 +989,8 @@ def cmd_run(a):
 
         with open(out, "w", encoding="utf-8") as f, open(out, encoding="utf-8", errors="replace") as reader:
             env = {**os.environ, "TASK_AVOID": ",".join(sorted(avoid))}  # claim without id skips these
+            if verdict:  # the first session of a task the runner just claimed: told what the claim was told
+                env["TASK_NO_CHORES"] = verdict
             child[0] = p = subprocess.Popen(agent_argv(a.cmd, prompt, model), cwd=clone, stdout=f, env=env,
                                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **detached())
             why = None
