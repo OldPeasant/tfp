@@ -4,7 +4,7 @@ testbed/environments.md section 2 and observability/prometheus.yml, version vali
 checkouts, FAULT_* pass-through, the load mix and `load` against a local stub server, `status`,
 `down`/leftovers with a fake `docker`, CLI errors, port bindings of the shared stack and the sh
 wrappers. No Docker, k3d or network access needed. Run: python3 tests/test_testbed_harness.py"""
-import contextlib, io, json, os, random, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading
+import contextlib, io, itertools, json, os, random, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.machinery import SourceFileLoader
@@ -217,7 +217,7 @@ class SafeMembers(unittest.TestCase):
                     t.addfile(info, io.BytesIO(b"x"))
                     continue
                 if kind == "dir":
-                    info.type = tarfile.DIRTYPE
+                    info.type, info.mode = tarfile.DIRTYPE, 0o755
                 elif kind == "sym":
                     info.type, info.linkname = tarfile.SYMTYPE, target
                 elif kind == "hard":
@@ -281,6 +281,65 @@ class SafeMembers(unittest.TestCase):
         for case, entries in cases.items():
             with self.subTest(case=case), self.tar(*entries) as t:
                 self.assertEqual(len(tb.safe_members(t, self.dest)), len(entries))
+
+    def test_rejection_does_not_depend_on_entry_order(self):
+        # CR-1 (tb-harness-hardening): every order of an unsafe archive is rejected
+        cases = {
+            "symlink target through a symlink": [("a", "sym", "b/.."), ("b", "sym", ".")],
+            "nested symlink target through a symlink": [("s", "dir", None),
+                                                        ("s/e", "sym", "d/../.."),
+                                                        ("s/d", "sym", ".")],
+            "hardlink target through a symlink": [("x", "file", None), ("h", "hard", "d/../x"),
+                                                  ("d", "sym", ".")],
+            "file through a symlink": [("d/x", "file", None), ("d", "sym", "src")],
+            "write through a symlink": [("d", "sym", "."), ("d/e", "sym", "..")],
+            "entry at a symlink's path": [("d", "sym", "src"), ("d", "file", None)],
+            "directory at a symlink's path": [("d", "sym", "src"), ("d", "dir", None)],
+            "symlink listed twice": [("d", "sym", "src"), ("d", "sym", "src")],
+            "symlink listed twice under another spelling": [("d", "sym", "src"),
+                                                            ("./d", "sym", "src")],
+            "file through a symlink spelled with ./": [("./d/x", "file", None),
+                                                       ("d", "sym", "src")],
+        }
+        for case, entries in cases.items():
+            for order in itertools.permutations(entries):
+                with self.subTest(case=case, order=[e[0] for e in order]), \
+                        self.tar(*order) as t, self.assertRaisesRegex(tb.Fail, "unsafe entry"):
+                    tb.safe_members(t, self.dest)
+
+    def test_ordinary_archives_pass_in_any_order(self):
+        # the order-independent check must not reject a repo whose links precede their targets
+        cases = {
+            "link to a directory": [("src", "dir", None), ("src/x", "file", None),
+                                    ("d", "sym", "src")],
+            "link to a link": [("src", "dir", None), ("d", "sym", "src"), ("e", "sym", "d")],
+            "dotdot through a real directory": [("src", "dir", None), ("src/x", "file", None),
+                                                ("d", "sym", "."), ("f", "sym", "src/../src/x")],
+            "sibling via dotdot in a subdirectory": [("s", "dir", None), ("s/x", "file", None),
+                                                     ("d", "sym", "s"), ("s/y", "sym", "../s/x")],
+            "hardlink next to a symlink": [("src", "dir", None), ("src/x", "file", None),
+                                           ("d", "sym", "src"), ("h", "hard", "src/x")],
+            "a directory listed twice": [("src", "dir", None), ("src/x", "file", None),
+                                         ("src", "dir", None)],
+        }
+        for case, entries in cases.items():
+            for order in itertools.permutations(entries):
+                with self.subTest(case=case, order=[e[0] for e in order]), self.tar(*order) as t:
+                    self.assertEqual([m.name for m in tb.safe_members(t, self.dest)],
+                                     [e[0] for e in order])
+
+    def test_accepted_members_extract_inside_dest(self):
+        # what checkout() does with the fallback: extractall(members=safe_members(...))
+        entries = [("d", "sym", "src"), ("e", "sym", "src/x"), ("src", "dir", None),
+                   ("src/x", "file", None), ("h", "hard", "src/x")]
+        trusted = {"filter": "fully_trusted"} if hasattr(tarfile, "data_filter") else {}
+        with self.tar(*entries) as t:
+            t.extractall(self.dest, members=tb.safe_members(t, self.dest), **trusted)
+        root = os.path.realpath(self.dest)
+        for name in ("d", "e", "src", "src/x", "h"):
+            self.assertTrue(os.path.realpath(self.dest / name).startswith(root + os.sep), name)
+        self.assertEqual((self.dest / "e").read_bytes(), b"x")
+        self.assertEqual((self.dest / "h").read_bytes(), b"x")
 
     @unittest.skipUnless(hasattr(tarfile, "data_filter"), "needs tarfile.data_filter")
     def test_fallback_rejects_everything_the_data_filter_rejects(self):
