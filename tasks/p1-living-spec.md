@@ -1,12 +1,13 @@
 ---
 title: Living spec and ADRs
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: [p1-kinds]
 touches: [templates/adr,templates/kinds/feature.md,templates/kinds/bug.md,templates/kinds/infra.md,AGENTS.md,SETUP.md]
 quality: exempt
 quality_reason: templates and documentation only
 prio: 2
+lease_until: 2026-12-08T08:05:59Z
 ---
 ## Goal
 
