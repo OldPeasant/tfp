@@ -1,13 +1,13 @@
 ---
 title: Phase verification checklist, run for phase 0b
-status: todo
-owner: 
+status: in_progress
+owner: dell26/agent-2
 deps: [tb-harness,tb-repos]
 touches: [testbed/VERIFY.md]
 quality: exempt
 quality_reason: checklist and verification run, no code
 prio: 2
-lease_until: 
+lease_until: 2026-12-08T12:52:20Z
 hold: 
 releases: 0
 extended: 
