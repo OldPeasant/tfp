@@ -5,6 +5,7 @@ import { outcome, ActionDialog } from './dialog';
 import { TaskDrawer } from './drawer';
 import { TaskEditor } from './editor';
 import { GraphView } from './graph';
+import { OverviewView } from './overview';
 import { SplitDialog } from './split';
 import { Job, Store, isChore, openAssumptions } from './store';
 import { Ui, View } from './ui';
@@ -15,8 +16,15 @@ type Theme = 'system' | 'light' | 'dark';
 
 @Component({
   selector: 'app-root',
-  imports: [AgoPipe, BoardView, GraphView, AgentsView, ActivityView, AssumptionsView, ReposView, TaskDrawer, ActionDialog, TaskEditor, SplitDialog],
+  imports: [AgoPipe, OverviewView, BoardView, GraphView, AgentsView, ActivityView, AssumptionsView, ReposView, TaskDrawer, ActionDialog, TaskEditor, SplitDialog],
   template: `
+    @if (store.overviewMode) {
+      <tf-overview>
+        <button class="ghost-light theme" (click)="cycleTheme()" [title]="'Light or dark: ' + (theme() === 'system' ? 'follows your system' : theme()) + '. Click to change.'">
+          {{ theme() === 'system' ? 'auto' : theme() }}
+        </button>
+      </tf-overview>
+    } @else {
     <header class="hero">
       <div class="hero-in">
         <div class="hero-top">
@@ -202,6 +210,7 @@ type Theme = 'system' | 'light' | 'dark';
         </div>
       }
     </div>
+    }
   `,
 })
 export class App {
@@ -259,6 +268,12 @@ export class App {
     effect(() => {
       const b = this.board();
       const c = this.counts();
+      const o = this.store.overview();
+      if (this.store.overviewMode) {
+        const w = (o?.repos ?? []).reduce((n, r) => n + r.holds.length + r.stale.length, 0);
+        document.title = o ? `${w ? '⚠ ' : ''}${o.repos.length} repos · TFP` : 'TFP';
+        return;
+      }
       document.title = b ? `${c.human ? '⚠ ' : ''}${c.done}/${c.total} · ${this.local()?.name ?? 'tfp'}` : 'TFP';
     });
     addEventListener('keydown', (e) => {

@@ -539,6 +539,41 @@ fieldset.sub .link { margin-bottom: 10px; font-size: 13px; color: var(--bad); }
 .spin { width: 12px; height: 12px; border: 2px solid var(--on-navy-2); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ---------- overview of several repos (server.py --repo A --repo B) ---------- */
+.ov-waits { list-style: none; margin: 0; padding: 4px 0; }
+.ov-waits li {
+  display: grid; grid-template-columns: 74px minmax(90px, 160px) minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px;
+  align-items: baseline; padding: 9px 16px; border-bottom: 1px solid var(--rule); font-size: 14px;
+}
+.ov-waits li:last-child { border-bottom: 0; }
+.ov-waits .pill { justify-self: start; }
+.ov-repo { font-weight: 600; color: var(--ink); }
+.ov-why { color: var(--ink-2); }
+.ov-waits li[data-k='hold'] .ov-why { color: var(--warn); }
+.ov-repos { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.ov-card { padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ov-card h3 { font: 600 19px var(--display); margin: 0; }
+.ov-card h3 a { color: var(--ink); text-decoration: none; }
+.ov-card h3 a:hover { color: var(--clay); }
+.ov-card .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-card .banner { margin: 0; }
+.ov-card.broken { background: transparent; border-style: dashed; }
+.ov-frac { font: 500 15px var(--display); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ov-frac b { font-size: 22px; color: var(--ink); }
+.ov-progress { margin-top: 2px; background: var(--sand); }
+.ov-counts { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 13.5px; color: var(--ink-2); }
+.ov-counts b, .ov-card .small b { color: var(--ink); }
+.ov-card .warn, .ov-card .warn b { color: var(--warn); }
+.ov-table-wrap { overflow-x: auto; }
+.ov-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ov-table th { text-align: left; font: 600 12.5px var(--body); color: var(--ink-3); padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+.ov-table td { padding: 10px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.ov-table tr:last-child td { border-bottom: 0; }
+.ov-table tr.dead td { color: var(--ink-3); }
+.ov-table td a { color: var(--ink); font-weight: 600; }
+.ov-table .doing { margin-top: 4px; max-width: 360px; }
+.ov-table .limits { min-width: 200px; }
+
 /* ---------- small screens ---------- */
 @media (max-width: 760px) {
   .hero-in, main { padding-left: 16px; padding-right: 16px; }
@@ -551,6 +586,8 @@ fieldset.sub .link { margin-bottom: 10px; font-size: 13px; color: var(--bad); }
   .local-agents { grid-template-columns: 1fr; }
   .drawer > section, .drawer > dl, .dr-head { padding-left: 18px; padding-right: 18px; }
   .menu-list { right: 16px; }
+  .ov-repos { grid-template-columns: 1fr; }
+  .ov-waits li { grid-template-columns: auto 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {

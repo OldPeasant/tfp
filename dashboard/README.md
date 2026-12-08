@@ -10,6 +10,26 @@ python dashboard/server.py          # opens http://127.0.0.1:8765/
 Needs only Python 3 and git, like the rest of TFP: the built app is committed in `app/`.
 Options: `--port`, `--interval` (seconds between fetches, default 20), `--ref`, `--repo`, `--no-browser`.
 
+## Several repos at once
+With agents in more than one repo (say TFP and the two test bed repos), give `--repo` once per clone:
+
+```bash
+python dashboard/server.py --repo ~/work/tfp --repo ~/work/tfp-testbed-compose --repo ~/work/tfp-testbed-k8s
+```
+
+The page on `--port` (8765) is then an overview, and each repo also gets its own full dashboard on
+the next ports (8766, 8767, ... in the order given), linked from the overview. Use those for actions:
+the overview only reads.
+- **Overview:** each repo's progress (required done / total), counts per status, its holds and stale
+  tasks, and how many agents work in it. "Waiting for you" lists the holds and stale claims of all repos.
+- **Agents in all repos:** every agent, qualified by its repo (the same `<host>/agent-N` exists in each),
+  with its task, last activity, usage windows and state. Agents this machine runs show whether they
+  still run; agents on other machines show what their status branch last reported.
+- **Each repo on its own:** every repo's dashboard is a separate process with its own fetch loop. A repo
+  that fails to fetch (offline, auth) shows the error and its last known board; one that can't be read at
+  all (not a clone, no `tasks.py`) shows why. Neither blocks the others. The repos need `tasks.py`,
+  `board.py` and `agents.py`, not `dashboard/`.
+
 ## How it works
 - **Reading:** the server fetches origin every 20 s and reads the board exactly like `tasks.py watch`
   (it imports `tasks.py` and `board.py`), plus this laptop's agents (`../<repo>-agents/`).
