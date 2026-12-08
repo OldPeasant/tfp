@@ -1,10 +1,11 @@
 ---
 title: Security findings into the inbox (Trivy)
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: [p1-inbox]
 touches: [scan.py,templates/ci,tests/test_scan.py]
 prio: 2
+lease_until: 2026-12-08T09:34:25Z
 ---
 ## Goal
 
