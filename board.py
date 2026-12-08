@@ -22,7 +22,10 @@ def tasks_at(T, ref):
         if name.endswith(".md"):
             t = T.parse_text(T.git("show", f"{ref}:tasks/{name}").stdout, name[:-3])
             ts[t["id"]] = t
-    return T.analyze(ts)
+    for t in ts.values():
+        t["archived"] = False
+    # archived items the deps name (tasks/archive/<yyyy>/): their deps resolve, render() doesn't show them
+    return T.analyze(T.with_archived(ts, [d for t in ts.values() for d in t["deps"]], ref))
 
 
 def history(T, ref, ts):
@@ -282,11 +285,12 @@ def svg(ts, now, T):
         cols.setdefault(t["level"], []).append(t)
     order = {"in_progress": 0, "todo": 1, "done": 2, "dropped": 3}
     pos = {}
+    low = min(cols, default=0)  # deps on archived items (not shown) leave no empty first column
     for lv, items in cols.items():
         items.sort(key=lambda t: (order.get(t["status"], 3), -t["dependents"], t["id"]))
         for r, t in enumerate(items):
-            pos[t["id"]] = (10 + lv * (W + GX), 10 + r * (H + GY))
-    width = 20 + (max(cols, default=0) + 1) * (W + GX) - GX
+            pos[t["id"]] = (10 + (lv - low) * (W + GX), 10 + r * (H + GY))
+    width = 20 + (max(cols, default=0) - low + 1) * (W + GX) - GX
     height = 20 + max((len(v) for v in cols.values()), default=1) * (H + GY) - GY
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">',
          '<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">'
@@ -333,6 +337,8 @@ def inbox_html(inbox):
 
 
 def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=None, base="main", frozen=None):
+    known = ts  # with the archived items deps name: a dep on one shows as done
+    ts = {i: t for i, t in ts.items() if not t.get("archived")}  # the archive isn't on the board
     inbox = sorted((t for t in ts.values() if t["status"] == "inbox"), key=lambda t: (-(t.get("occurrences") or 0), t["id"]))
     ts = {i: t for i, t in ts.items() if t["status"] != "inbox"}  # the plan; the inbox has its own section
     req = [t for t in ts.values() if not is_chore(t)]  # progress counts required work only
@@ -403,7 +409,7 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
             time_ = dur(now - t["claimed_at"]) + " so far"
         else:
             time_ = ""
-        deps = " ".join(f'<span class="{"dep-done" if ts.get(d, {}).get("status") == "done" else ""}">{e(d)}</span>' for d in t["deps"])
+        deps = " ".join(f'<span class="{"dep-done" if known.get(d, {}).get("status") == "done" else ""}">{e(d)}</span>' for d in t["deps"])
         saved = (tries or {}).get(t["id"], [])
         links = []
         for n_, br in saved:

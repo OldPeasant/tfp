@@ -112,13 +112,126 @@ def is_stale(t):
     return t["status"] == "in_progress" and end is not None and end < time.time()
 
 
-def load():
-    """Every task on the board. A migrated board (branch `board`, D12) is read from the remote branch as
-    last fetched (sync() fetches), through this process's own copy of its tasks/ (board_files())."""
+def load(archived=False):
+    """Every task on the active board, plus the archived items their deps name (flagged `archived`: so a
+    dep on an archived item still resolves, D-archive), or with `archived` the whole archive too. A migrated
+    board (branch `board`, D12) is read from the remote branch as last fetched (sync() fetches), through this
+    process's own copy of its tasks/ (board_files())."""
     global DIR
     loc = board_loc()
     DIR = board_files(loc[0]) if loc else ROOT / "tasks"
-    return {t["id"]: t for t in map(parse, sorted(DIR.glob("*.md")))}
+    ts = {t["id"]: t for t in map(parse, sorted(DIR.glob("*.md")))}
+    for t in ts.values():
+        t["archived"] = False
+    if archived:
+        return with_archived(ts, archive_ids(loc[0] if loc else None), loc[0] if loc else None)
+    return with_archived(ts, [d for t in ts.values() for d in t["deps"]], loc[0] if loc else None)
+
+
+# ---------- the archive ----------
+# Done and dropped items older than archive_days() move to tasks/archive/<yyyy>/<id>.md (`archive`, and after
+# every `done`), so tasks/ stays small: load() reads tasks/*.md only and looks up archived items by id (one
+# path per archive year), never by listing the archive, so its size doesn't slow anything down.
+ARCHIVE = "archive"
+ARCHIVE_DAYS = 30  # default; project setting: .taskarchive (first line, days), TASK_ARCHIVE_DAYS overrides
+
+
+def archive_days(root=None):
+    """Days a done/dropped item stays on the active board: $TASK_ARCHIVE_DAYS, else the first line of
+    .taskarchive in the project root, else ARCHIVE_DAYS."""
+    raw, where = os.environ.get("TASK_ARCHIVE_DAYS", "").strip(), "TASK_ARCHIVE_DAYS"
+    f = Path(root or ROOT) / ".taskarchive"
+    if not raw and f.exists():
+        lines = [l.strip() for l in f.read_text().splitlines() if l.strip() and not l.startswith("#")]
+        raw, where = (lines[0] if lines else ""), ".taskarchive"
+    if not raw:
+        return ARCHIVE_DAYS
+    try:
+        days = float(raw)
+    except ValueError:
+        days = -1
+    if days < 0:
+        sys.exit(f"{where} must be a number of days (0 or more), not '{raw}'")
+    return days
+
+
+def archive_years(ref=None):
+    """The year folders of the archive (in tasks/ here, or on git `ref`), newest first."""
+    if ref is None:
+        d = DIR / ARCHIVE
+        names = [p.name for p in d.iterdir() if p.is_dir()] if d.is_dir() else []
+    else:
+        names = git("ls-tree", "--name-only", "-z", f"{ref}:tasks/{ARCHIVE}", check=False).stdout.split("\0")
+    return sorted((n for n in names if n.isdigit()), reverse=True)
+
+
+def read_blobs(specs):
+    """The contents of git objects `specs` (e.g. `ref:path`), in order; None for each that doesn't exist."""
+    if not specs:
+        return []
+    p = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch"], capture_output=True, check=True,
+                       input="".join(f"{s}\n" for s in specs).encode())
+    data, pos, out = p.stdout, 0, []
+    for _ in specs:  # "<sha> blob <size>\n<content>\n", or "<spec> missing\n"
+        nl = data.index(b"\n", pos)
+        head = data[pos:nl].split()
+        if len(head) == 3 and head[1] == b"blob":
+            size = int(head[2])
+            out.append(data[nl + 1:nl + 1 + size].decode("utf-8", "replace"))
+            pos = nl + 1 + size + 1
+        else:
+            out.append(None)
+            pos = nl + 1
+    return out
+
+
+def with_archived(ts, ids, ref="board"):
+    """Add the archived items among `ids` that aren't in ts to ts (flagged archived=True); returns ts.
+    Looked up on the board (default: as load() reads it), in tasks/archive/ here (ref None), or on git `ref`
+    (a migrated board, board.py); on a ref, they are also
+    written to this process's copy of the board (DIR) when that is where ts came from, so `show` can print them."""
+    want = sorted({i for i in ids if i not in ts and ID_RE.fullmatch(i)})
+    if not want:
+        return ts
+    if ref == "board":
+        loc = board_loc()
+        ref = loc[0] if loc else None
+    years = archive_years(ref)
+    if not years:
+        return ts
+    if ref is None:
+        for i in want:
+            for y in years:
+                p = DIR / ARCHIVE / y / f"{i}.md"
+                if p.is_file():
+                    ts[i] = dict(parse(p), archived=True)
+                    break
+        return ts
+    specs = [(i, y) for i in want for y in years]
+    copy = _board_dir and DIR == _board_dir[0] / "tasks"
+    for (i, y), text in zip(specs, read_blobs([f"{ref}:tasks/{ARCHIVE}/{y}/{i}.md" for i, y in specs])):
+        if text is None or i in ts:
+            continue
+        path = None
+        if copy:
+            path = DIR / ARCHIVE / y / f"{i}.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write(path, text)
+        ts[i] = dict(parse_text(text, i, path), archived=True)
+    return ts
+
+
+def archive_ids(ref=None):
+    """Every archived id, in tasks/archive/ here or on git `ref` (lists the whole archive: `list --all`)."""
+    if ref is None:
+        return [p.stem for p in (DIR / ARCHIVE).glob("*/*.md")]
+    out = git("ls-tree", "-r", "--name-only", "-z", f"{ref}:tasks/{ARCHIVE}", check=False).stdout
+    return [n.rsplit("/", 1)[-1][:-3] for n in out.split("\0") if n.endswith(".md")]
+
+
+def active(ts):
+    """The tasks on the active board: without the archived items load() added for their deps."""
+    return {i: t for i, t in ts.items() if not t.get("archived")}
 
 
 def write(path, text):
@@ -258,6 +371,8 @@ def overlap_warnings(ts):
 def problems(ts):
     out = []
     for t in ts.values():
+        if t.get("archived"):  # closed and checked while it was on the board; its own deps aren't loaded
+            continue
         if t["status"] not in STATUSES:
             out.append(f"{t['id']}: bad status '{t['status']}'")
         if t["status"] == "in_progress" and not t["owner"]:
@@ -770,6 +885,8 @@ def update(tid, msg, guard, append=None, extra=None, with_code=False, **fields):
         ts = analyze(load())
         if tid not in ts:
             sys.exit(f"no such task: {tid}")
+        if ts[tid].get("archived"):  # loaded for a dep only: the archive is history, nothing changes there
+            sys.exit(f"REFUSED: {tid} is archived (tasks/{ARCHIVE}/): it was done or dropped long ago")
         t = ts[tid]
         err = guard(t)
         if err:
@@ -1116,7 +1233,7 @@ def cmd_board(a):
 
 def cmd_show(a):
     """Print a task file as it is on the board (on a migrated board there is no tasks/ folder to read)."""
-    t = load().get(a.id) or sys.exit(f"no such task: {a.id}")
+    t = with_archived(load(), [a.id]).get(a.id) or sys.exit(f"no such task: {a.id}")
     print(t["path"].read_text(), end="")
 
 
@@ -1125,7 +1242,7 @@ def cmd_new(a):
     if board_loc():  # migrated: the new task goes straight to `board` (there is no tasks/ here to commit)
         sync()
         for _ in range(5):
-            if a.id in load():
+            if a.id in with_archived(load(), [a.id]):
                 sys.exit("exists")
             write_new(a, DIR / f"{a.id}.md")
             if publish_board([str(DIR / f"{a.id}.md")], f"new task: {a.id} by {me()}"):
@@ -1141,7 +1258,7 @@ def cmd_new(a):
         sys.exit(f"BUSY: could not add {a.id} to the board: {RACE_HINT} 5 times; try again.")
     DIR.mkdir(exist_ok=True)
     p = DIR / f"{a.id}.md"
-    if p.exists():
+    if p.exists() or a.id in with_archived({}, [a.id], None):  # an archived id stays taken: deps name it
         sys.exit("exists")
     write_new(a, p)
     print(f"created {p.relative_to(ROOT)}")
@@ -1201,8 +1318,8 @@ def progress(ts):
 
 
 def cmd_list(a):
-    ts = analyze(load())
-    shown = kind_filter(a, ts)
+    ts = analyze(load(archived=a.all))  # the archive only with --all
+    shown = kind_filter(a, ts if a.all else active(ts))
     header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} DIFF READY  {'KIND':13} TITLE"
     print(header)
     inbox = [t for t in shown.values() if t["status"] == INBOX]  # not part of the plan yet: `inbox` lists them
@@ -1218,7 +1335,7 @@ def cmd_list(a):
             print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} {t['difficulty']:<4} "
                   f"{'yes' if t['ready'] else '-':6} {t['kind']:13} {t['title']}")
         if not chores:
-            print(f"\nrequired done: {progress(ts)}")
+            print(f"\nrequired done: {progress(ts if a.all else active(ts))}")
     if inbox and a.status in (None, INBOX):
         print(f"\ninbox ({len(inbox)}, waiting for a human: python tasks.py inbox): "
               + ", ".join(t["id"] for t in sorted(inbox, key=lambda t: t["id"])))
@@ -1720,13 +1837,15 @@ def done_chore(a, t):
         return (f"- done by {me()} (chore, merged into {EXTRAS} as {new[:9]}): {checked}; criteria verified "
                 f"{sum(m == 'x' for _, m, _ in cs)}/{len(cs)}" + (f", skipped {' '.join(skipped)}" if skipped else ""))
     _, err = update(a.id, f"done: {a.id} by {me()}", lambda t: None if a.force else owned_by_me(t),
-                    append=note, status="done", lease_until="")  # only the task file goes to main
+                    append=note, status="done", lease_until="", closed_at=time.strftime(LEASE_FMT, time.gmtime()))
+    # only the task file goes to main
     if err:
         sys.exit(f"REFUSED: {err}. The task is no longer yours: stop working on it. (Its work is on {EXTRAS} "
                  f"as {new[:9]} already: a human may revert it there.)")
     git("reset", "-q", "--hard", "@{u}")  # the chore's commits are on extras: never let them reach main
     delete_wip(a.id, src=new)
     print(f"DONE {a.id} (on {EXTRAS}, not main)")
+    auto_archive()
 
 
 def cmd_done(a):
@@ -1768,7 +1887,7 @@ def cmd_done(a):
             return (f"- done by {me()}: {checked}; criteria verified {sum(m == 'x' for _, m, _ in cs)}/{len(cs)}"
                     + (f", skipped {' '.join(skipped)}" if skipped else ""))
         t, err = update(a.id, f"done: {a.id} by {me()}", guard, append=note, with_code=True, status="done",
-                        lease_until="")
+                        lease_until="", closed_at=time.strftime(LEASE_FMT, time.gmtime()))  # archive_days counts from it
         if err != "RETEST":
             break
         print("main changed while checking; checking again")
@@ -1779,6 +1898,7 @@ def cmd_done(a):
     if remote():  # the backup is on main now; abandoned attempts (wip/<id>-attemptN) are kept as history
         delete_wip(a.id)
     print(f"DONE {a.id}")
+    auto_archive()
 
 
 def cmd_redo(a):
@@ -2018,6 +2138,7 @@ def cmd_split(a):
     if ts[a.id]["parent"]:
         sys.exit(f"REFUSED: {a.id} is already a subtask of {ts[a.id]['parent']}: don't split further, "
                  f"put it on hold: python tasks.py hold {a.id} \"<why>\"")
+    with_archived(ts, ids + [d for s in subs for d in s["deps"]])  # archived ids are taken, and fine as deps
     clash = [i for i in ids if i in ts or ids.count(i) > 1]
     if clash:
         sys.exit(f"task ids already exist or repeat: {clash}")
@@ -2153,6 +2274,93 @@ def closed_time(t):
     return int(out) if out.isdigit() else None
 
 
+def closed_times(items):
+    """closed_time() of many closed items at once ({id: epoch s or None}): their closed_at, else one pass
+    over the `done:`/`drop:` commits for all of them, else closed_time()'s own fallback per item."""
+    out, rest = {}, []
+    for t in items:
+        try:
+            out[t["id"]] = calendar.timegm(time.strptime(t["closed_at"], LEASE_FMT))
+        except ValueError:
+            rest.append(t)
+    if rest:
+        ref = (board_loc() or ["HEAD"])[0]
+        seen = {}
+        for line in git("log", "--format=%ct %s", "-E", "--grep=^(done|drop): ", ref, check=False).stdout.splitlines():
+            ct, _, subject = line.partition(" ")
+            m = re.match(r"(?:done|drop): (\S+) ", subject)
+            if m and ct.isdigit():
+                seen.setdefault(m.group(1), int(ct))  # newest first: the commit that closed it last
+        for t in rest:
+            out[t["id"]] = seen.get(t["id"]) or closed_time(t)
+    return out
+
+
+def archivable(ts, days, now=None):
+    """[(task, year)] of the active done/dropped items closed at least `days` days ago, with the (UTC) year
+    they closed in. An item whose closing time can't be told, or with assumptions still to review, stays."""
+    now = time.time() if now is None else now
+    closed = [t for t in active(ts).values() if t["status"] in CLOSED]
+    times = closed_times(closed) if closed else {}
+    return [(t, time.strftime("%Y", time.gmtime(times[t["id"]]))) for t in closed
+            if times.get(t["id"]) is not None and times[t["id"]] <= now - days * 86400
+            and not assumptions(t)]  # assumptions a human hasn't reviewed keep it on the board
+
+
+def publish_files(paths, msg):
+    """publish_file() for several files (new, changed or removed) in one commit."""
+    if board_loc():
+        return publish_board(paths, msg)
+    if upstream():
+        return publish(paths, msg)
+    git("add", "-A", "--", *paths)
+    git("commit", "-qm", msg, "--", *paths)
+    return True
+
+
+def archive_board():
+    """Move every archivable item to tasks/archive/<yyyy>/ in one pushed commit, retrying lost races.
+    Returns the ids moved ([] if none)."""
+    days = archive_days()
+    for _ in range(5):
+        sync()
+        moving = archivable(load(), days)
+        if not moving:
+            return []
+        paths = []
+        for t, year in moving:
+            dest = DIR / ARCHIVE / year / f"{t['id']}.md"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            write(dest, t["path"].read_text())
+            t["path"].unlink()
+            paths += [str(t["path"]), str(dest)]
+        if publish_files(paths, f"archive: {len(moving)} item(s) closed over {days:g} days ago by {me()}"):
+            return [t["id"] for t, _ in moving]
+        if refused():
+            sys.exit(f"could not archive: the remote refuses the push ({push_error[0]})")
+        if not lost_race():
+            time.sleep(RETRY_PAUSE)
+    sys.exit(f"BUSY: could not archive: {RACE_HINT} 5 times; try again")
+
+
+def cmd_archive(a):
+    no_unfinished_merge()
+    moved = archive_board()
+    where = f"tasks/{ARCHIVE}/<yyyy>/" + (f" on branch {board_name()}" if board_loc() else "")
+    print(f"ARCHIVED {len(moved)} item(s) to {where}: {', '.join(moved)}" if moved else
+          f"nothing to archive (done/dropped items move after {archive_days():g} days)")
+
+
+def auto_archive():
+    """After `done`: archive what is due. Never fails the done (it is recorded already): says why instead."""
+    try:
+        moved = archive_board()
+    except (SystemExit, Exception) as e:  # e.g. a git error: the done stands either way
+        return print(f"note: archiving skipped ({e}); run python tasks.py archive later", file=sys.stderr)
+    if moved:
+        print(f"archived {len(moved)} item(s) closed over {archive_days():g} days ago: {', '.join(moved)}")
+
+
 def dedup_match(ts, sig):
     """The item a signature belongs to: an open one (inbox, todo, in progress) first, else the one closed
     most recently within TASK_DEDUP_DAYS (default 30). None: it is new (or its item closed long ago)."""
@@ -2192,6 +2400,7 @@ def accept_fields(kind, prio, deps, ts, tid):
     except (TypeError, ValueError):
         sys.exit(f"prio must be a number, not '{prio}'")
     deps = [d.strip() for d in (deps or "").split(",") if d.strip()]
+    with_archived(ts, deps)  # a dep on an archived (done) item resolves as done
     bad = [d for d in deps if d not in ts or d == tid]
     if bad:
         sys.exit(f"unknown dependency: {', '.join(bad)}")
@@ -2504,7 +2713,8 @@ def cmd_assumptions(a):
     """Assumptions waiting for a human (with --all: reviewed ones too), newest first."""
     if a.pull:
         sync()
-    rows = sorted(((e["at"], i, e) for i, t in load().items() for e in assumption_entries(t)
+    rows = sorted(((e["at"], i, e) for i, t in (load(archived=True) if a.all else active(load())).items()
+                   for e in assumption_entries(t)
                    if a.all or not e["review"]), key=lambda r: (r[0], r[1], r[2]["n"]), reverse=True)
     for w, i, e in rows:
         rev = (f"  [{e['review']} by {e['reviewed_by']}" + (f": {e['note']}" if e["note"] else "") + "]"
@@ -2596,7 +2806,7 @@ def cmd_graph(a):
     if a.pull:
         sync()
     ts = analyze(load())
-    shown = kind_filter(a, ts)  # BOARD.md only: board.html always shows the whole board
+    shown = kind_filter(a, active(ts))  # BOARD.md only: board.html always shows the whole (active) board
     inbox = sorted((t for t in shown.values() if t["status"] == INBOX), key=lambda t: (-t["occurrences"], t["id"]))
     shown = {i: t for i, t in shown.items() if t["status"] != INBOX}  # not on the plan yet: a section of its own
     # Mermaid (renders on GitHub / GitLab)
@@ -2611,7 +2821,7 @@ def cmd_graph(a):
                 md.append(f'  {d.replace("-", "_")} --> {t["id"].replace("-", "_")}')
     md += [f"  classDef todo fill:{COLORS['todo']}", f"  classDef in_progress fill:{COLORS['in_progress']}",
            f"  classDef done fill:{COLORS['done']}", f"  classDef dropped fill:{COLORS['dropped']}", "```", "",
-           f"Required tasks done: {progress(ts)}", ""]
+           f"Required tasks done: {progress(active(ts))}", ""]
     for chores in (False, True):
         items = [t for t in sorted(shown.values(), key=lambda t: (-t["dependents"], t["id"])) if is_chore(t) == chores]
         if chores:
@@ -2676,7 +2886,7 @@ def cmd_watch(a):
 
 
 def cmd_status(a):
-    ts = analyze(load())
+    ts = active(analyze(load()))
     shown = kind_filter(a, ts)
     if a.kind:
         print(f"kind {a.kind}: {len(shown)} of {len(ts)} tasks")
@@ -2732,6 +2942,7 @@ def main():
                    "the default), 3 hard (Opus), 4 needs the best available model (Fable)")
     s.set_defaults(f=cmd_new)
     s = sp.add_parser("list"); s.add_argument("--status"); s.add_argument("--kind", help="only this kind")
+    s.add_argument("--all", action="store_true", help=f"also the archive (done/dropped items, tasks/{ARCHIVE}/)")
     s.set_defaults(f=cmd_list)
     s = sp.add_parser("next"); s.add_argument("-n", type=int, default=5); s.set_defaults(f=cmd_next)
     s = sp.add_parser("claim"); s.add_argument("id", nargs="?"); s.add_argument("--who")
@@ -2813,6 +3024,9 @@ def main():
     s.add_argument("--skip-check", action="store_true"); s.set_defaults(f=cmd_repos)
     s = sp.add_parser("board", help="init: move tasks/ from main to its own branch `board`; where: say where it is")
     s.add_argument("action", choices=["init", "where"]); s.set_defaults(f=cmd_board)
+    s = sp.add_parser("archive", help="move done/dropped items closed over N days ago (.taskarchive, default "
+                      f"{ARCHIVE_DAYS}) to tasks/{ARCHIVE}/<yyyy>/ (done does it too)")
+    s.set_defaults(f=cmd_archive)
     s = sp.add_parser("show", help="print a task file as it is on the board")
     s.add_argument("id"); s.set_defaults(f=cmd_show)
     s = sp.add_parser("watch"); s.add_argument("-n", "--interval", type=int, default=20)

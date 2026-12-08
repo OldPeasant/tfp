@@ -104,6 +104,8 @@ def snapshot(ref):
     problems = T.problems(ts)
     out = []
     for t in ts.values():
+        if t.get("archived"):  # loaded only so deps on it resolve: not on the board
+            continue
         d = {k: v for k, v in t.items() if k != "path"}
         d.update(state=B.state_of(t), health=B.health(T, t, now), lease_end=T.lease_end(t),
                  assumptions=T.assumption_entries(t), criteria=T.criteria_entries(t),

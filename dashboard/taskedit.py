@@ -52,6 +52,10 @@ def main():
         ts = T.load()
         path = T.DIR / f"{a.id}.md"  # after load(): on a migrated board, its copy of the branch `board`
         cur = ts.get(a.id)
+        if cur and cur.get("archived"):  # load() added it for a dep: archived items aren't edited
+            sys.exit(f"REFUSED: {a.id} is archived (done or dropped long ago): add a new task instead")
+        if a.create and T.with_archived({}, [a.id]):
+            sys.exit(f"REFUSED: a task '{a.id}' exists already in the archive: pick another id")
         if a.create and cur:
             sys.exit(f"REFUSED: a task '{a.id}' exists already: pick another id")
         if not a.create and not cur:
@@ -72,6 +76,7 @@ def main():
             fields.append(("deps", "[]"))
         text = compose(fields, body)
         after = T.parse_text(text, a.id, path)
+        T.with_archived(ts, after["deps"])  # a dep on an archived item resolves
         before = set(T.problems(ts))
         new = [x for x in T.problems({**ts, a.id: after}) if x not in before]
         if new:
