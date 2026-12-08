@@ -27,8 +27,9 @@ who is doing what.
       alive/stopped state. Repos whose agents run on another machine show what their status
       branches report.
   - verified (2026-12-08 11:02+0100 by dell26/agent-3): python3 -I dashboard/test_dashboard.py OverviewHttp AgentRows CombinedAgents -> OK (test_agents_are_qualified_by_repo, test_status_branch_details, test_local_agent_overrides_its_status_branch, test_1_agents_of_all_repos_from_status_branches_and_this_machine); live run listed 7 agents qualified by repo with task, last activity, 7d window and running/waiting/not running state
-- [ ] Each repo is fetched on its own; a repo that fails to fetch (offline, auth) is shown with the
+- [x] Each repo is fetched on its own; a repo that fails to fetch (offline, auth) is shown with the
       error and doesn't block the others.
+  - verified (2026-12-08 11:02+0100 by dell26/agent-3): python3 -I dashboard/test_dashboard.py Combined RepoChild -> OK (test_overview_lists_every_repo_and_isolates_the_broken_one: a repo with an unreachable origin shows its error while the other repo is ok; test_a_child_that_exits_keeps_showing_why..., test_poll_..._reports_a_lost_child, test_children_get_no_terminal_and_no_ssh_prompts); each repo runs in its own child server process
 - [ ] Holds and stale tasks of all repos are visible from the overview, so a human sees in one
       place what waits for them.
 - [ ] Tests in `dashboard/test_dashboard.py` cover several repos, one failing repo, and the
