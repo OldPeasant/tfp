@@ -1,0 +1,13 @@
+{
+  "task": "p1-archive",
+  "reviewed_revision": "9161ccdca8483ccefd9c155335eba46ea8d9fc1e",
+  "test_writer": {"result": "pass, no new tests needed", "report": "reviews/p1-archive/tests.md"},
+  "code_reviewer": {"result": "no P0-P2 findings; CR-1..CR-4 fixed; CR-5 evidence recorded", "report": "reviews/p1-archive/review.md"},
+  "fixes_required": true,
+  "fixer": "not used: parent applied the CR-1..CR-4 fixes directly, re-review was clean",
+  "findings": [
+    {"id": "CR-1..CR-4", "disposition": "fixed"},
+    {"id": "CR-5", "disposition": "fixed: verify recorded"}
+  ],
+  "validation": [{"cmd": "python3 -I tests/test_archive.py", "result": "34 tests OK"}]
+}
