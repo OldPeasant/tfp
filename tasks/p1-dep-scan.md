@@ -12,9 +12,10 @@ lease_until: 2026-12-08T09:54:34Z
 D26, phase 1 part: dependency scanner results become inbox items automatically.
 
 ## Acceptance criteria
-- [ ] `python scan.py import <report>` reads scanner output (Trivy JSON first, behind an adapter) and
+- [x] `python scan.py import <report>` reads scanner output (Trivy JSON first, behind an adapter) and
       proposes one inbox item per advisory and package, with signature `<advisory>:<package>`, a
       suggested kind (`bug` for high/critical, otherwise `chore`) and an urgent mark for critical.
+  - verified (2026-12-08 10:37+0100 by dell26/agent-2): python3 -I tests/test_scan.py -> 63 OK (Trivy schema 2 + legacy list adapter, signature <advisory>:<package>, kind bug for HIGH/CRITICAL else chore, URGENT: prefix for critical); python .scan-demo/run.py on real Trivy 0.77.0 report -> 13 items, e.g. sec-cve-2021-44906-minimist [bug] 'URGENT: Critical CVE-2021-44906 in minimist', signature CVE-2021-44906:minimist
 - [ ] At most N new items per run (project setting, default 10). The rest are reported in the
       summary, not dropped silently.
 - [ ] Re-running on the same report creates nothing new (dedup through `p1-inbox`).
