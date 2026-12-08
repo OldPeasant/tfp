@@ -17,7 +17,8 @@ empty claimable chore.
 ## Acceptance criteria
 - [x] AGENTS.md step 7 / README show `python dashboard/taskedit.py <id> --create <<'EOF' ... EOF` (no scratch file).
   - verified (2026-12-08 09:37+0100 by dell26/agent-1): python3 -I tests/test_board_branch.py Migration.test_agents_md_step7_heredoc_run_by_bash_creates_the_task (extracts the column-0 heredoc from AGENTS.md step 7, runs it verbatim with bash -c on a migrated test board) -> OK, task created on board, clean working tree; test_board_docs README heredoc test -> OK (README section shows --create <<'EOF', no '--create < /tmp/')
-- [ ] AGENTS.md Chores section points to step 7 for migrated boards; tests/test_board_docs.py updated.
+- [x] AGENTS.md Chores section points to step 7 for migrated boards; tests/test_board_docs.py updated.
+  - verified (2026-12-08 09:37+0100 by dell26/agent-1): python3 -I tests/test_board_docs.py -> 18 OK, incl. test_agents_md_chores_point_to_step7_on_a_migrated_board and the chores-bullets test; Migration.test_agents_md_step7_heredoc_with_kind_chore_creates_a_chore -> OK
 - [ ] Behaviour unchanged: the existing tests pass without changes to what they assert.
 - [ ] A bug a new test reveals is filed as its own task (`tasks.py new`), not fixed here.
 
