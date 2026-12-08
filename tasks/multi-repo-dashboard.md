@@ -45,3 +45,4 @@ who is doing what.
   lane (phase 3); this task is the small, read-mostly first step and should not anticipate them.
 - Depends on `p1-inbox` only because both change the dashboard.
 - ASSUMPTION (2026-12-08 10:22+0100 by dell26/agent-3): Combined mode runs one ordinary single-repo server.py per repo as a child process on --port+1, +2, ... and the overview polls their /api/state: isolates module imports (tasks.py reads TASKS_ROOT at import) and failures per repo, and reuses the full single-repo board for links/actions; the overview itself is read-only
+- ASSUMPTION (2026-12-08 10:22+0100 by dell26/agent-3): Overview 'agents running' counts alive agents not offline/stopped/finished (including waiting/limited), and remote agents' alive state comes from their status branch (offline after board.OFFLINE_AFTER)
