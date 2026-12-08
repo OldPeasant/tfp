@@ -15,8 +15,8 @@ takes a few hours, most of it in phases C and D. Don't start phase D before I ap
    Ask me for its URL and the URLs of the original repos.
 3. Follow README.md "Contest quick start", steps 2–3: clone, copy TFP, `repos add` for each repo.
 4. Copy `tfp/TEAM.md` into the repo root and fill in its `<working-repo-url>`.
-5. Commit `.claude/settings.json`, so that headless agents may run what they need (anything not
-   allowed is denied without asking). Adjust the list to the stack:
+5. Commit `.claude/agent-settings.json`, the agents' permission rules, so that headless agents may run
+   what they need (anything not allowed is denied without asking). Adjust the list to the stack:
    ```json
    {"permissions": {
      "allow": ["Bash(python tasks.py:*)", "Bash(python3 tasks.py:*)", "Bash(git:*)", "Bash(make:*)",
@@ -31,9 +31,13 @@ takes a few hours, most of it in phases C and D. Don't start phase D before I ap
    These permissions do not replace the requirement to invoke the helpers.
 
    The deny rule enforces "agents never push": `tasks.py done` pushes for them. `agents.py` passes this
-   file with `--settings`, because Claude Code ignores it in the agents' clones (untrusted folders).
-   It also applies to Claude in your own clone: from now on you push, Claude commits. Once agents run,
-   they push to main every minute, so push with a retry loop:
+   file with `--settings` and refuses to start without it. Claude Code never loads it by itself, so
+   your own Claude sessions in this checkout are not bound by the agents' rules: there your own
+   `.claude/settings.json` (if any), local and user settings apply as usual. Don't put the agents'
+   rules into `.claude/settings.json`: a `deny` there would bind every human's Claude too. Projects
+   set up before this file existed keep their `.claude/settings.json`: `agents.py` still uses it and
+   prints a hint to rename it (`git mv .claude/settings.json .claude/agent-settings.json`). Once agents
+   run, they push to main every minute, so push with a retry loop:
    `for i in 1 2 3 4 5 6; do git pull -q --rebase && git push && break; sleep 3; done`.
 6. Install the TFP quality sub-agents into the working repo:
 
@@ -174,7 +178,7 @@ path, how many tasks can run in parallel, and anything unclear. Revise until I a
    If the next session already replaced the log, run another bounded implementation dry run and
    capture its session evidence. Do not invent reports or claim helper execution after the fact.
 4. Fix whatever went wrong (permissions denied, a failing check, vague tasks) in
-   `.claude/settings.json`, AGENTS.md or the task files. Repeat until one implementation task passes both the project check and the review-evidence checks.
+   `.claude/agent-settings.json`, AGENTS.md or the task files. Repeat until one implementation task passes both the project check and the review-evidence checks.
 
 ## F. Go autonomous
 Precondition: phase E verified helper execution, committed artifacts, and enforced rejection of

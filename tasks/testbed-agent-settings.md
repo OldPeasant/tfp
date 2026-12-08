@@ -1,0 +1,19 @@
+---
+title: Testbed docs: commit the agents' rules as .claude/agent-settings.json, not settings.json
+status: todo
+owner:
+deps: [agent-settings-file]
+touches: [testbed/README.md,testbed/project/README.md]
+prio: 2
+---
+## Goal
+
+Since agent-settings-file, agents' permission rules live in `.claude/agent-settings.json` (SETUP.md A.5).
+`testbed/README.md` (steps around line 33/39) and `testbed/project/README.md` (step 5) still tell a human to
+commit them as `.claude/settings.json`, which would bind the human's own Claude session (the push deny) and
+print agents.py's rename hint on every start.
+
+## Acceptance criteria
+- [ ] Both files name `.claude/agent-settings.json` for the agents' rules (grep finds no `.claude/settings.json` left as the agents' file).
+
+## Notes

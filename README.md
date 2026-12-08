@@ -65,6 +65,10 @@ python agents.py start 4                          # agents are named <host>/agen
 python agents.py status
 python tasks.py watch                             # live dashboard: open board.html, on any laptop
 ```
+The agents' permission rules are `.claude/agent-settings.json` (SETUP.md A.5): `agents.py` passes it
+with `--settings` and won't start without it. Claude Code never loads that file by itself, so your own
+Claude session in the same checkout is not bound by the agents' rules (e.g. their `git push` deny). An
+older project with only `.claude/settings.json` still works: `agents.py` uses it and hints to rename it.
 
 **6. Keep the original repos updated**, either way:
 - **GitLab CI (recommended):** copy `templates/gitlab-ci-sync.yml` to `.gitlab-ci.yml` and follow its
