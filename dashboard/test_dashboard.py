@@ -252,5 +252,192 @@ class Server(unittest.TestCase):
         self.assertEqual(set(Path(tempfile.gettempdir()).glob("split-spec-*")), before)
 
 
+def free_ports(n):
+    """A base port with the n ports from it free (the combined dashboard uses --port and the next ones)."""
+    import random, socket
+    for _ in range(50):
+        base = random.randint(20000, 40000)
+        socks = []
+        try:
+            for p in range(base, base + n):
+                s = socket.socket()
+                socks.append(s)
+                s.bind(("127.0.0.1", p))
+            return base
+        except OSError:
+            continue
+        finally:
+            for s in socks:
+                s.close()
+    raise RuntimeError("no free ports")
+
+
+class Summary(unittest.TestCase):
+    """The overview numbers and the combined agents list, from a repo dashboard's /api/state."""
+
+    def setUp(self):
+        sys.path.insert(0, str(HERE))
+        import server as S
+        self.S = S
+
+    def state(self):
+        t = lambda tid, state, **kw: dict(dict(id=tid, title=tid.upper(), status="todo", state=state, owner="", kind="feature",
+                                               hold="", ready=False, lease_end=None), **kw)
+        return dict(error=None, fetched_at=100, local=dict(agents=[
+            dict(name="agent-1", owner="lap/agent-1", alive=True, status=dict(state="working", task="b", doing="pytest", doing_at=990)),
+            dict(name="agent-2", owner="lap/agent-2", alive=False, status=dict(state="working", doing="old")),
+        ]), board=dict(ref="origin/main", head="abc", offline_after=180, problems=[], frozen=None, tasks=[
+            t("a", "done", status="done", owner="lap/agent-1"),
+            t("b", "in_progress", status="in_progress", owner="lap/agent-1"),
+            t("c", "stale", status="in_progress", owner="srv/agent-1"),
+            t("d", "hold", hold="needs a key"),
+            t("e", "todo", ready=True),
+            t("f", "dropped", status="dropped"),
+            t("g", "todo", kind="chore", ready=True),
+            t("h", "inbox", status="inbox"),
+        ], agents=[
+            dict(owner="lap/agent-1", state="working", task="b", doing="older", updated=900),
+            dict(owner="srv/agent-1", state="working", task="c", doing="x", updated=500),  # silent > 180 s: offline
+            dict(owner="srv/agent-2", state="working", task="e", doing="tests", updated=995, limits={"five_hour": None}),
+            dict(owner="srv/agent-3", state="stopped", task=None, updated=10),  # an old runner, nothing to show
+        ]))
+
+    def test_counts_holds_and_stale(self):
+        s = self.S.summarize(self.state(), 1000)
+        self.assertEqual((s["done"], s["total"]), (1, 5))  # required only: no chore, inbox or dropped
+        self.assertEqual(s["counts"], {"done": 1, "in_progress": 1, "stale": 1, "hold": 1, "todo": 1})
+        self.assertEqual((s["ready"], s["chores"], s["chores_done"], s["inbox"]), (1, 1, 0, 1))
+        self.assertEqual([(h["id"], h["reason"]) for h in s["holds"]], [("d", "needs a key")])
+        self.assertEqual([(x["id"], x["owner"]) for x in s["stale"]], [("c", "srv/agent-1")])
+        self.assertEqual(s["agents_live"], 2)
+
+    def test_agents_merge_local_and_status_branches(self):
+        ag = {a["owner"]: a for a in self.S.repo_agents(self.state(), 1000)}
+        self.assertEqual(set(ag), {"lap/agent-1", "lap/agent-2", "srv/agent-1", "srv/agent-2"})
+        a1 = ag["lap/agent-1"]  # here and alive: the local status is fresher than the pushed one
+        self.assertEqual((a1["here"], a1["alive"], a1["state"], a1["doing"], a1["at"], a1["task"], a1["title"]),
+                         (True, True, "working", "pytest", 990, "b", "B"))
+        a2 = ag["lap/agent-2"]  # here, not running
+        self.assertEqual((a2["here"], a2["alive"], a2["state"], a2["doing"]), (True, False, "stopped", None))
+        r1 = ag["srv/agent-1"]  # another machine, silent
+        self.assertEqual((r1["here"], r1["alive"], r1["state"], r1["doing"], r1["task"]), (False, False, "offline", None, "c"))
+        r2 = ag["srv/agent-2"]
+        self.assertEqual((r2["here"], r2["alive"], r2["state"], r2["task"]), (False, True, "working", "e"))
+
+    def test_no_state_yet(self):
+        s = self.S.summarize(None, 1000)
+        self.assertEqual((s["ok"], s["total"], s["agents"], s["holds"]), (False, 0, [], []))
+
+    def test_repo_names_qualify_duplicates(self):
+        self.assertEqual(self.S.repo_names(["/a/x", "/b/x", "/c/y"]), ["a/x", "b/x", "y"])
+
+
+class Combined(unittest.TestCase):
+    """`server.py --repo A --repo B --repo C`: one overview, a full dashboard per repo, one broken repo."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.a, cls.b = Sandbox(), Sandbox()
+        cls.b.tasks("hold", "ui", "waits for a decision")
+        run("git", "remote", "set-url", "origin", str(cls.b.dir / "gone.git"), cwd=cls.b.clone)  # fetch fails
+        cls.c = Path(tempfile.mkdtemp(prefix="tf-dash-plain-"))  # a folder that is not a TFP clone
+        cls.port = free_ports(4)
+        env = {**os.environ, "TFP_DASHBOARD_TOKEN": "tok"}
+        env.pop("TASKS_ROOT", None)
+        cls.proc = subprocess.Popen([PY, str(HERE / "server.py"), "--repo", str(cls.a.clone), "--repo", str(cls.b.clone),
+                                     "--repo", str(cls.c), "--port", str(cls.port), "--no-browser", "-n", "3600"],
+                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        out = cls.proc.communicate(timeout=10)[0]
+        if os.environ.get("TEST_VERBOSE"):
+            print(out)
+        for d in (cls.a.dir, cls.b.dir, cls.c):
+            shutil.rmtree(d, ignore_errors=True)
+
+    def get(self, path, port=None, token="tok"):
+        req = urllib.request.Request(f"http://127.0.0.1:{port or self.port}{path}")
+        if token:
+            req.add_header("X-TFP-Token", token)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                body = r.read()
+                return r.status, (json.loads(body) if path.startswith("/api/") else body.decode())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read() or b"{}")
+
+    def overview(self, until):
+        ov = None
+        for _ in range(300):
+            try:
+                ov = self.get("/api/overview")[1]
+                if until(ov):
+                    return ov
+            except (urllib.error.URLError, ConnectionError):
+                pass
+            time.sleep(0.1)
+        self.fail(f"overview never got there: {json.dumps(ov, indent=1)[:3000]}")
+
+    def test_overview_lists_every_repo_and_isolates_the_broken_one(self):
+        ov = self.overview(lambda o: o["repos"][0]["ok"] and o["repos"][1]["ok"] and o["repos"][2]["error"]
+                           and "stopped" in o["repos"][2]["error"])
+        a, b, c = ov["repos"]
+        self.assertEqual([r["port"] for r in ov["repos"]], [self.port + 1, self.port + 2, self.port + 3])
+        self.assertEqual((a["done"], a["total"], a["error"], a["fetch_error"]), (0, 3, None, None))
+        self.assertEqual([a["name"], b["name"]], [f"{self.a.dir.name}/proj", f"{self.b.dir.name}/proj"])  # both are "proj"
+        self.assertIn("could not fetch", b["fetch_error"])  # offline origin: shown, its last board still there
+        self.assertEqual([h["id"] for h in b["holds"]], ["ui"])
+        self.assertIn("waits for a decision", b["holds"][0]["reason"])
+        self.assertFalse(c["ok"])
+        self.assertIn("is not a git repo", c["error"])
+        self.assertEqual(ov["agents"], [])
+
+    def test_each_repo_has_its_own_full_board(self):
+        ov = self.overview(lambda o: o["repos"][0]["ok"])
+        page = self.get("/", port=ov["repos"][0]["port"], token=None)[1]
+        self.assertIn('name="tfp-token"', page)
+        self.assertNotIn("tfp-mode", page)  # the child is an ordinary single-repo dashboard
+        self.assertIn('content="overview"', self.get("/", token=None)[1])
+
+    def test_overview_is_read_only_and_needs_the_token(self):
+        self.assertEqual(self.get("/api/overview", token=None)[0], 401)
+        self.assertEqual(self.get("/api/state")[0], 404)
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/action", method="POST",
+                                     data=b'{"action": "check"}', headers={"X-TFP-Token": "tok"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(e.exception.code, 404)
+        e.exception.close()
+
+
+class SingleRepoUnchanged(unittest.TestCase):
+    def test_one_repo_flag_is_the_single_repo_dashboard(self):
+        sb = Sandbox()
+        port = free_ports(1)
+        env = {**os.environ, "TFP_DASHBOARD_TOKEN": "tok"}
+        p = subprocess.Popen([PY, str(HERE / "server.py"), "--repo", str(sb.clone), "--port", str(port), "--no-browser"],
+                             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            for _ in range(200):
+                try:
+                    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/state", headers={"X-TFP-Token": "tok"})
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        st = json.loads(r.read())
+                    break
+                except (urllib.error.URLError, ConnectionError):
+                    time.sleep(0.1)
+            else:
+                self.fail("single-repo dashboard did not start")
+            self.assertEqual({t["id"] for t in st["board"]["tasks"]}, {"spec", "api", "ui"})
+            self.assertEqual(st["local"]["root"], str(sb.clone.resolve()))
+        finally:
+            p.terminate()
+            p.communicate(timeout=10)
+            shutil.rmtree(sb.dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

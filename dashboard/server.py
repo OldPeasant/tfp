@@ -436,6 +436,183 @@ def need_agent(p):
     return v
 
 
+# ---------- several repos: one overview, a full dashboard per repo ----------
+class Repo:
+    """One repo of the combined view (`--repo` given more than once). It gets its own full dashboard: a child
+    `server.py --repo <clone>` on its own port, which fetches and reads that repo on its own (its own modules,
+    its own fetch loop), so a repo that is offline or broken never blocks the others. The overview polls each
+    child's /api/state; the overview page links to the child for the full board and its actions."""
+    RESTART_AFTER = 30  # s before a child that exited is started again
+
+    def __init__(self, root, port, interval, ref=None, name=None):
+        self.root, self.port, self.interval, self.ref = Path(root), port, interval, ref
+        self.name = name or self.root.name
+        self.token = secrets.token_urlsafe(24)
+        self.proc, self.log, self.exited_at = None, None, None
+        self.state, self.error, self.polled_at = None, None, None
+        self.lock, self.wake = threading.Lock(), threading.Event()
+
+    def argv(self):
+        return [sys.executable, str(HERE / "server.py"), "--repo", str(self.root), "--port", str(self.port),
+                "-n", str(self.interval), "--no-browser", *(["--ref", self.ref] if self.ref else [])]
+
+    def start(self):
+        if self.log:
+            Path(self.log).unlink(missing_ok=True)
+        fd, self.log = tempfile.mkstemp(prefix=f"tfp-dashboard-{re.sub(r'[^A-Za-z0-9._-]', '_', self.name)}-", suffix=".log")
+        env = {**os.environ, "TFP_DASHBOARD_TOKEN": self.token, "GIT_TERMINAL_PROMPT": "0", "PYTHONUNBUFFERED": "1"}
+        try:
+            self.proc = subprocess.Popen(self.argv(), stdout=fd, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
+        finally:
+            os.close(fd)
+        self.exited_at = None
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        if self.log:
+            Path(self.log).unlink(missing_ok=True)
+
+    def call(self, path, body=None, timeout=15):
+        import urllib.request
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method="POST" if body is not None else "GET",
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"X-TFP-Token": self.token, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+
+    def poll(self):
+        if self.proc is None:
+            self.start()
+        code = self.proc.poll()
+        if code is not None:  # the child died (not a TFP repo, port taken, ...): show why, retry later
+            self.exited_at = self.exited_at or time.time()
+            why = " | ".join(l for l in tail(self.log, 4) if l.strip())
+            with self.lock:
+                self.error = f"its dashboard stopped (exit {code}): {why or 'no output'}"
+            if time.time() - self.exited_at >= self.RESTART_AFTER:
+                self.start()
+            return
+        try:
+            st = self.call("/api/state")
+        except Exception as e:
+            with self.lock:
+                self.error = ("starting: reading its board…" if self.state is None and "refused" in str(e).lower()
+                              else f"its dashboard does not answer: {e}")
+            return
+        with self.lock:
+            self.state, self.error, self.polled_at = st, None, time.time()
+
+    def loop(self, every=5):
+        while True:
+            try:
+                self.poll()
+            except Exception:
+                traceback.print_exc()
+            self.wake.wait(every)
+            self.wake.clear()
+
+    def summary(self, now=None):
+        with self.lock:
+            st, error, polled = self.state, self.error, self.polled_at
+        return dict(summarize(st, now or time.time()), name=self.name, root=str(self.root), port=self.port,
+                    error=error, polled_at=polled)
+
+
+DONE_STATES = ("stopped", "finished")
+
+
+def summarize(st, now):
+    """The overview numbers of one repo from its dashboard's /api/state (None while it has none yet)."""
+    st = st or {}
+    b = st.get("board") or {}
+    ts = b.get("tasks") or []
+    req = [t for t in ts if t.get("kind") != "chore" and t.get("status") != "inbox" and t.get("state") != "dropped"]
+    counts = {}
+    for t in req:
+        counts[t.get("state")] = counts.get(t.get("state"), 0) + 1
+    chores = [t for t in ts if t.get("kind") == "chore" and t.get("state") != "dropped"]
+    holds = [dict(id=t["id"], title=t.get("title", ""), reason=t.get("hold", ""), kind=t.get("kind") or "feature")
+             for t in ts if t.get("state") == "hold"]
+    stale = [dict(id=t["id"], title=t.get("title", ""), owner=t.get("owner", ""), lease_end=t.get("lease_end"))
+             for t in ts if t.get("state") == "stale"]
+    agents = repo_agents(st, now)
+    return dict(ok=bool(b), ref=b.get("ref"), head=b.get("head"), frozen=b.get("frozen"),
+                fetch_error=st.get("error"), fetched_at=st.get("fetched_at"),
+                done=counts.get("done", 0), total=len(req), counts=counts,
+                ready=sum(1 for t in req if t.get("ready") and t.get("status") == "todo" and not t.get("hold")),
+                chores=len(chores), chores_done=sum(1 for t in chores if t.get("state") == "done"),
+                inbox=sum(1 for t in ts if t.get("status") == "inbox"), problems=len(b.get("problems") or []),
+                holds=holds, stale=stale, agents=agents,
+                agents_live=sum(1 for a in agents if a["alive"] and a["state"] not in ("offline",) + DONE_STATES))
+
+
+def repo_agents(st, now):
+    """The agents of one repo: what its status branches report (from any machine), merged with the agents this
+    machine runs for it (alive or stopped, and their fresher local status)."""
+    b, local = st.get("board") or {}, st.get("local") or {}
+    ts = b.get("tasks") or []
+    titles = {t["id"]: t.get("title", "") for t in ts}
+    working = {t.get("owner"): t["id"] for t in ts if t.get("status") == "in_progress"}
+    offline_after = b.get("offline_after") or 180
+    rows = {}
+    for a in b.get("agents") or []:
+        if not isinstance(a, dict) or not a.get("owner"):
+            continue
+        state = a.get("state") or "nostatus"
+        at = a.get("doing_at") or a.get("updated") or None
+        if state not in DONE_STATES + ("blocked",) and now - (a.get("updated") or 0) > offline_after:
+            state = "offline"
+        rows[a["owner"]] = dict(owner=a["owner"], state=state, task=a.get("task"), doing=a.get("doing"), at=at,
+                                limits=a.get("limits"), here=False, alive=state not in ("offline",) + DONE_STATES)
+    for la in local.get("agents") or []:
+        owner = la.get("owner") or la["name"]
+        s = la.get("status") or {}
+        r = rows.setdefault(owner, dict(owner=owner, state="starting", task=None, doing=None, at=None, limits=None))
+        r.update(here=True, alive=bool(la.get("alive")))
+        if not la.get("alive"):
+            r.update(state="stopped", doing=None)
+        elif s:
+            r.update(state=s.get("state") or r["state"], task=s.get("task") or r["task"], doing=s.get("doing"),
+                     at=s.get("doing_at") or s.get("updated") or r["at"], limits=s.get("limits") or r["limits"])
+    out = []
+    for r in rows.values():
+        if r["state"] in ("offline",) + DONE_STATES or not r["alive"]:
+            r["doing"] = None
+        r["task"] = r["task"] or working.get(r["owner"])
+        if r["state"] in DONE_STATES and not r["here"] and not r["task"]:
+            continue  # an old runner's last word: nothing to see
+        r["title"] = titles.get(r["task"], "") if r["task"] else ""
+        out.append(r)
+    return sorted(out, key=lambda r: (not r["alive"], r["owner"]))
+
+
+def refresh_repo(r):
+    try:
+        r.call("/api/refresh", {})
+        time.sleep(2)  # the child fetches in the background; poll after it had a moment
+    except Exception:
+        pass
+    r.wake.set()
+
+
+def overview(repos, now=None):
+    now = now or time.time()
+    rs = [r.summary(now) for r in repos]
+    agents = [dict(a, repo=r["name"], port=r["port"]) for r in rs for a in r["agents"]]
+    return dict(now=now, repos=rs, agents=agents)
+
+
+def repo_names(roots):
+    """Folder names, qualified by their parent folder where two repos share one."""
+    names = [Path(r).name for r in roots]
+    return [f"{Path(r).parent.name}/{n}" if names.count(n) > 1 else n for r, n in zip(roots, names)]
+
+
 # ---------- http ----------
 class Handler(BaseHTTPRequestHandler):
     server_version = "tfp-dashboard"
@@ -486,6 +663,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": "bad json"})
         path = urllib.parse.urlsplit(self.path).path
         srv = self.server
+        if getattr(srv, "repos", None):  # combined view: read-only; actions happen on each repo's own board
+            if path == "/api/refresh":
+                for r in srv.repos:
+                    threading.Thread(target=refresh_repo, args=(r,), daemon=True).start()
+                return self.send(202, {"ok": True})
+            return self.send(404, {"error": "the overview has no actions: open the repo's own board"})
         if path == "/api/refresh":
             threading.Thread(target=srv.board.refresh, daemon=True).start()
             return self.send(202, {"ok": True})
@@ -499,6 +682,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_get(self, path, q):
         srv = self.server
+        if getattr(srv, "repos", None):
+            if path == "/api/overview":
+                return self.send(200, overview(srv.repos))
+            return self.send(404, {"error": "no such endpoint"})
         if path == "/api/state":
             with srv.board.lock:
                 data, version = srv.board.data, srv.board.version
@@ -535,7 +722,8 @@ class Handler(BaseHTTPRequestHandler):
         data = f.read_bytes()
         ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
         if f.name == "index.html":
-            data = data.replace(b"</head>", f'<meta name="tfp-token" content="{self.server.token}"></head>'.encode(), 1)
+            mode = '<meta name="tfp-mode" content="overview">' if getattr(self.server, "repos", None) else ""
+            data = data.replace(b"</head>", f'<meta name="tfp-token" content="{self.server.token}">{mode}</head>'.encode(), 1)
             ctype = "text/html; charset=utf-8"
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8" if "charset" not in ctype else ""
@@ -545,14 +733,18 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--repo", help="clone to manage (default: the repo this dashboard folder is in)")
+    p.add_argument("--repo", action="append", help="clone to manage (default: the repo this dashboard folder is in). "
+                   "Give it more than once for a combined overview of several repos: each repo then gets its own "
+                   "full dashboard on the next ports (--port + 1, + 2, ...)")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("-n", "--interval", type=int, default=20, help="seconds between fetches from origin")
     p.add_argument("--ref", help="ref to show (default: the upstream of the checked-out branch, like tasks.py watch)")
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true", help="log every request")
     a = p.parse_args()
-    root = Path(a.repo).resolve() if a.repo else HERE.parent
+    if a.repo and len(a.repo) > 1:
+        return main_combined(a)
+    root = Path(a.repo[0]).resolve() if a.repo else HERE.parent
     top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     if top.returncode:
         sys.exit(f"{root} is not a git repo")
@@ -567,6 +759,39 @@ def main():
     threading.Thread(target=board.loop, daemon=True).start()
     url = f"http://127.0.0.1:{a.port}/"
     print(f"TFP dashboard for {ROOT} ({board.ref()}): {url}   (Ctrl-C to stop)", flush=True)
+    if not a.no_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print()
+
+
+def main_combined(a):
+    """`--repo` more than once: an overview of all repos on --port, and a full dashboard per repo on the next
+    ports. A repo that can't be read (not a clone, not a TFP repo, offline) shows its error in the overview."""
+    import atexit, signal
+    roots = [str(Path(r).expanduser().resolve()) for r in a.repo]
+    repos = [Repo(root, a.port + 1 + i, a.interval, a.ref, name)
+             for i, (root, name) in enumerate(zip(roots, repo_names(roots)))]
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    srv.daemon_threads = True
+    srv.repos, srv.board, srv.jobs, srv.verbose = repos, None, None, a.verbose
+    srv.token = os.environ.get("TFP_DASHBOARD_TOKEN") or os.environ.get("TASKFLOW_DASHBOARD_TOKEN") or secrets.token_urlsafe(24)
+    srv.hosts = {f"127.0.0.1:{a.port}", f"localhost:{a.port}"}
+
+    def stop_all():
+        for r in repos:
+            r.stop()
+    atexit.register(stop_all)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    for r in repos:
+        r.start()
+        threading.Thread(target=r.loop, daemon=True).start()
+    url = f"http://127.0.0.1:{a.port}/"
+    print(f"TFP dashboard for {len(repos)} repos: {url}   (Ctrl-C to stop)", flush=True)
+    for r in repos:
+        print(f"  {r.name}: http://127.0.0.1:{r.port}/  ({r.root})", flush=True)
     if not a.no_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:
