@@ -173,3 +173,80 @@ Remaining unresolved findings:
 ## Final status
 
 All validated findings fixed and validation passed. CR-2 was left unchanged by the parent's decision, and `.taskcheck` still has to be run by the parent worker.
+
+---
+
+# Fix Report (round 3: final review)
+
+Date: 2026-12-08
+
+Task: multi-repo-dashboard
+
+Scope: round 3 of `reviews/multi-repo-dashboard/review.md` (reviewed revision bf89e4f), findings CR-3 and CR-4, both P3.
+
+## Fixed findings
+
+### CR-3 — Under `nohup`, the SIGHUP handler stops the overview when the terminal closes
+
+Files changed:
+- `dashboard/server.py`
+- `dashboard/test_dashboard.py`
+
+Problem:
+`main_combined` installed its `sys.exit(0)` handler for SIGHUP without checking the inherited disposition. That replaced the SIG_IGN that `nohup` sets, so a combined dashboard started with `nohup` stopped, children included, when the terminal closed.
+
+Fix:
+SIGTERM is still always handled, and the Windows guard (`getattr(signal, "SIGHUP", None)`) is kept. The SIGHUP handler is now installed only when `signal.getsignal(signal.SIGHUP) != signal.SIG_IGN`. The comment in `main_combined` says why. New test `CombinedAgents.test_8_nohup_keeps_every_repo_dashboard_running_when_the_terminal_closes` is skipped where there is no SIGHUP. It starts its own overview with SIGHUP ignored (`preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)`, which is what `nohup` does) and sends SIGHUP. Then it asserts that the overview is still running and `/api/overview` still answers with both repos. Finally it sends SIGTERM and asserts that every child port refuses connections and the new log is removed.
+
+Validation:
+- `python3 -I dashboard/test_dashboard.py CombinedAgents`: Pass (6 tests, ~17 s)
+- Negative check: I temporarily changed the condition back to `if sig is not None:` and ran `python3 -I dashboard/test_dashboard.py CombinedAgents.test_8_nohup_keeps_every_repo_dashboard_running_when_the_terminal_closes`. The test failed as expected with `AssertionError: 0 is not None : the overview exited on an ignored SIGHUP`. The fix was then restored exactly (`git diff dashboard/server.py` shows only the intended change).
+
+### CR-4 — `test_8` leaks its child dashboards when it fails
+
+Files changed:
+- `dashboard/test_dashboard.py`
+
+Problem:
+The `finally` block in `test_8` used only `proc.kill()` (SIGKILL). That skips `atexit`, so on a failure the children stayed alive in their own sessions, and their temp logs stayed too.
+
+Fix:
+I moved the start and the readiness wait of test_8 into a helper, `CombinedAgents.own_overview(**popen)`, which both SIGHUP tests use. It registers `stop_own(proc)` with `addCleanup` right after `Popen`, so the cleanup also runs when the readiness wait or an assertion fails. `stop_own` sends SIGTERM first and waits up to 10 s, so `atexit` stops the children. It uses SIGKILL only as a fallback, then collects the output. The shared port/log assertions are now in `assert_children_gone`. The assertions of test_8 are unchanged.
+
+Validation:
+- `python3 -I dashboard/test_dashboard.py CombinedAgents`: Pass (6 tests)
+- During the failing negative-check run of the new test, no new dashboard process was left behind: `pgrep -af "agent-3/dashboard/server.py --repo"` showed the same set before and after my runs.
+
+## Not fixed
+
+### CR-2 (round 2) — A child that runs but no longer answers keeps its last board
+
+Status:
+Out of scope (requires decision)
+
+Reason:
+Still left unchanged by the parent's recorded decision. It was not part of this round's scope.
+
+## Validation summary
+
+Focused tests:
+- `python3 -I dashboard/test_dashboard.py CombinedAgents`: Pass (6 tests)
+- Negative check of the new test without the SIG_IGN check: Fail as expected, and the fix was restored
+
+Full test suite:
+- `python3 -I dashboard/test_dashboard.py`: Pass (44 tests, ~32 s). The `ResourceWarning: unclosed <socket>` at interpreter exit is the same one reported in earlier rounds.
+
+Lint/type-check/build:
+- Not applicable. No frontend change.
+
+`.taskcheck`:
+- `bash .taskcheck`: Pass
+
+Note: two dashboard processes from an earlier session are still running, serving `/tmp/tf-dash-*/proj` on ports 21377 and 21378 (PIDs 3240104 and 3240111). Neither my runs nor the full suite created or changed them, and I did not stop them. Their low PIDs suggest they come from an earlier test run that leaked, before this fix.
+
+Remaining unresolved findings:
+1 (CR-2, P3, left out by decision)
+
+## Final status
+
+All validated findings fixed and validation passed.

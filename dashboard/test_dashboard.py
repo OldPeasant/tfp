@@ -954,10 +954,9 @@ class CombinedAgents(unittest.TestCase):
         ov = self.overview(lambda o: o["repos"][1]["holds"])
         self.assertEqual([(h["id"], h["reason"]) for h in ov["repos"][1]["holds"]], [("api", "fictitious licence question")])
 
-    @unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on this platform")
-    def test_8_closing_the_terminal_stops_every_repo_dashboard(self):
-        """SIGHUP (terminal or ssh session closed) cleans up like SIGTERM: the children run in their own sessions."""
-        import socket
+    def own_overview(self, **popen):
+        """Starts a second combined dashboard on fresh ports and waits until it serves: (proc, port, overview, new logs).
+        Cleanup stops it with SIGTERM first, so even a failing test doesn't leave its repo dashboards running."""
         self.overview(self.ready)  # the shared overview's logs exist already: only the new ones count below
         glob = lambda: set(Path(tempfile.gettempdir()).glob(f"tfp-dashboard-{self.a.dir.name}_proj-*.log"))
         before = glob()
@@ -966,31 +965,60 @@ class CombinedAgents(unittest.TestCase):
         env.pop("TASKS_ROOT", None)
         proc = subprocess.Popen([PY, str(HERE / "server.py"), "--repo", str(self.a.clone), "--repo", str(self.b.clone),
                                  "--port", str(port), "--no-browser", "-n", "3600"],
-                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        try:
-            ov = None
-            for _ in range(400):
-                try:
-                    ov = self.get("/api/overview", port=port)[1]
-                    if all(r["ok"] for r in ov["repos"]):
-                        break
-                except (urllib.error.URLError, ConnectionError):
-                    pass
-                time.sleep(0.1)
-            else:
-                self.fail(f"overview never got ready: {json.dumps(ov)[:2000]}")
-            logs = glob() - before
-            self.assertEqual(len(logs), 1)
-            proc.send_signal(signal.SIGHUP)
-            proc.wait(20)
-        finally:
-            if proc.poll() is None:
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **popen)
+        self.addCleanup(self.stop_own, proc)
+        ov = None
+        for _ in range(400):
+            try:
+                ov = self.get("/api/overview", port=port)[1]
+                if all(r["ok"] for r in ov["repos"]):
+                    break
+            except (urllib.error.URLError, ConnectionError):
+                pass
+            time.sleep(0.1)
+        else:
+            self.fail(f"overview never got ready: {json.dumps(ov)[:2000]}")
+        logs = glob() - before
+        self.assertEqual(len(logs), 1)
+        return proc, port, ov, logs
+
+    @staticmethod
+    def stop_own(proc):
+        """SIGTERM first, so atexit stops the children (they run in their own sessions); SIGKILL only as a fallback."""
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
                 proc.kill()
-            proc.communicate(timeout=20)
+        proc.communicate(timeout=20)
+
+    def assert_children_gone(self, ov, logs):
+        import socket
         for r in ov["repos"]:
             with socket.socket() as s:
                 self.assertNotEqual(s.connect_ex(("127.0.0.1", r["port"])), 0, f"{r['name']} still serves")
         self.assertFalse(any(p.exists() for p in logs))
+
+    @unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on this platform")
+    def test_8_closing_the_terminal_stops_every_repo_dashboard(self):
+        """SIGHUP (terminal or ssh session closed) cleans up like SIGTERM: the children run in their own sessions."""
+        proc, _, ov, logs = self.own_overview()
+        proc.send_signal(signal.SIGHUP)
+        proc.wait(20)
+        self.assert_children_gone(ov, logs)
+
+    @unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on this platform")
+    def test_8_nohup_keeps_every_repo_dashboard_running_when_the_terminal_closes(self):
+        """Started with `nohup` (SIGHUP ignored), the overview outlives the terminal; SIGTERM still stops it all."""
+        proc, port, ov, logs = self.own_overview(preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        proc.send_signal(signal.SIGHUP)
+        time.sleep(0.5)
+        self.assertIsNone(proc.poll(), "the overview exited on an ignored SIGHUP")
+        self.assertEqual(len(self.get("/api/overview", port=port)[1]["repos"]), 2)
+        proc.terminate()
+        proc.wait(20)
+        self.assert_children_gone(ov, logs)
 
     def test_9_stopping_the_overview_stops_every_repo_dashboard(self):
         import socket

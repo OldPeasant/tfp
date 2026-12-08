@@ -805,9 +805,10 @@ def main_combined(a):
         for r in repos:
             r.stop()
     atexit.register(stop_all)
-    # SIGHUP too (a closed terminal or ssh session): the children run in their own sessions, so they don't get it
+    # SIGHUP too (a closed terminal or ssh session): the children run in their own sessions, so they don't get it.
+    # Not when SIGHUP is ignored (started with `nohup`): then the overview must outlive the terminal.
     for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):  # Windows has no SIGHUP
-        if sig is not None:
+        if sig is not None and (sig == signal.SIGTERM or signal.getsignal(sig) != signal.SIG_IGN):
             signal.signal(sig, lambda *_: sys.exit(0))
     for r in repos:
         r.start()
