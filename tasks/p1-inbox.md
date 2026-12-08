@@ -13,8 +13,9 @@ extended: dell26/agent-3
 New items from outside the plan wait in `inbox` until a human confirms them (D13).
 
 ## Acceptance criteria
-- [ ] `tasks.py propose <id> "<title>" [--kind] [--source <text>] [--signature <s>]` creates an
+- [x] `tasks.py propose <id> "<title>" [--kind] [--source <text>] [--signature <s>]` creates an
       `inbox` item. Inbox items are never offered by `next` or `claim`.
+  - verified (2026-12-08 10:04+0100 by dell26/agent-3): python3 -I tests/test_inbox.py on merge a0f81c7 (81 tests OK, 1 skipped): propose creates inbox items; next/claim never offer them; test_release_and_hold_refuse_inbox_items -> pass
 - [ ] A proposed signature that matches an open or recently closed item does not create a new item.
       It adds an occurrence to the existing one (dedup, D26 / 05-operations-loop "Finding floods").
 - [ ] A triage proposal is stored on the item: accept (kind, prio, deps), merge into `<id>`, or
