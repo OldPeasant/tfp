@@ -30,3 +30,4 @@ An agent that reads the inbox and writes proposals. It never accepts anything it
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
 - release by dell26/agent-2: claimed by mistake (double claim), no work done (difficulty 2 -> 3)
 - ASSUMPTION (2026-12-08 10:52+0100 by dell26/agent-2): Urgent = title starts with URGENT (scan.py's mark for critical advisories); triage order: urgent, then most occurrences, then id. No separate urgent field exists.
+- ASSUMPTION (2026-12-08 10:52+0100 by dell26/agent-2): Triage runner is a foreground loop 'agents.py triage [--once] [--interval 600]' in its own clone <repo>-agents/triage, one session per item (default model sonnet), not part of 'start/status/stop'; run it under nohup/systemd for background use.
