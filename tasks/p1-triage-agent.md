@@ -20,9 +20,10 @@ An agent that reads the inbox and writes proposals. It never accepts anything it
   - verified (2026-12-08 11:03+0100 by dell26/agent-2): python3 -I tests/test_triage.py (Runner: agents.py triage --once --cmd <fake agent> against a local bare remote; 5 seeded items -> one session each, proposal stored per item, status stays inbox; clone reuse, leftovers discarded, timeout, SIGTERM) -> 27 tests OK. Runner: python agents.py triage [--once] [--interval] [--model], role prompt templates/claude-agents/triage.md (reads board, SPEC.md/ADRs, git log)
 - [x] Items marked urgent (e.g. critical advisories) are triaged first.
   - verified (2026-12-08 11:03+0100 by dell26/agent-2): python3 -I tests/test_triage.py: Queue.test_urgent_first_then_most_seen_and_only_untriaged (tasks.py inbox --queue -> URGENT: item first, then most seen) and Runner.test_seeded_inbox_gets_one_proposal_per_item_urgent_first (first session = the URGENT critical advisory) -> OK
-- [ ] `accept`, `merge` and `close` refuse to run inside an agent session (`agents.py` marks its
+- [x] `accept`, `merge` and `close` refuse to run inside an agent session (`agents.py` marks its
       sessions with an environment variable). This is a guard against mistakes, not security:
       real enforcement comes with the sandbox (phase 2) and roles (phase 3).
+  - verified (2026-12-08 11:03+0100 by dell26/agent-2): python3 -I tests/test_triage.py: HumanOnly/GuardEdges: accept, merge, close with TASK_AGENT_SESSION set -> REFUSED, item stays inbox; triage/inbox still allowed; agents.py run and triage set TASK_AGENT_SESSION -> OK
 - [~] Evidence: a run over a seeded inbox of at least 5 items (a duplicate, a no-action item, a
       real bug) gives sensible proposals, recorded.
   - skipped (2026-12-08 10:54+0100 by dell26/agent-2): Needs a real Claude triage session over a seeded inbox; in this unattended session the permission system refused (no human to approve) running tasks.py/agents.py against a scratch board outside the test suite, and a nested claude run. Covered by tests/test_triage.py Runner (fake agent, 5 seeded items: duplicate->merge, no-action->close, real bug->accept, urgent->first) but that is not a real-model run. Human: seed 5 items with 'tasks.py propose', run 'python agents.py triage --once', check 'tasks.py inbox'.
