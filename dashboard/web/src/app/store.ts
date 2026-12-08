@@ -63,6 +63,8 @@ export interface Task {
   proposal: string;
   closed: string;
   merged_into: string;
+  /** 1 mechanical (Haiku), 2 normal (Sonnet, the default), 3 hard (Opus), 4 the best model (Fable). */
+  difficulty: number;
 }
 
 export const isInbox = (t: Pick<Task, 'status'>) => t.status === 'inbox';
@@ -95,6 +97,8 @@ export interface LiveAgent {
   doing_at: number | null;
   updated: number;
   limits?: Limits | null;
+  /** The models this agent may use (agents.py --models); each task runs on the one for its difficulty. */
+  models?: string[] | null;
 }
 
 export interface RepoSync {

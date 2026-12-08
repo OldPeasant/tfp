@@ -1,10 +1,10 @@
 ---
 title: Model-aware picking: task difficulty, per-task model, reserve scarce models
-status: in_progress
+status: done
 owner: dell26/agent-2
 deps: [chore-tier]
 prio: 2
-lease_until: 2026-12-08T09:03:31Z
+lease_until: 
 extended: 
 releases: 1
 difficulty: 3
@@ -77,10 +77,11 @@ Guidance and docs
       `python agents.py start 2 --host bob` and `python agents.py start 1 --first 3 --host bob --models fable`,
       and that both share one subscription limit.
   - verified (2026-12-08 09:46+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; DocsGuidance.test_team_md pass; TEAM.md shows start 2 --host bob and start 1 --first 3 --host bob --models fable, shared limit
-- [ ] Tests: model choice per difficulty (incl. fallback to stronger/strongest), escalation on release/redo,
+- [x] Tests: model choice per difficulty (incl. fallback to stronger/strongest), escalation on release/redo,
       fable-only agent skips difficulty 1-2 and falls back to 3, Opus agent skips a difficulty-4 task while a
       fable agent is alive and takes it after 30 min / with >= 5 dependents / when the fable agent's status is
       stale, `AGENT_MODELS` unset = old ranking, explicit `claim <id>` bypasses the filter.
+  - verified (2026-12-08 09:46+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK, all listed scenarios mapped in reviews/model-aware-picking/tests.md; sh .taskcheck (16 py files + test_publish.sh) -> exit 0
 
 ## Notes
 
@@ -95,3 +96,4 @@ Guidance and docs
   cheaper model when an account is over pace.
 - extended by dell26/agent-2: Implementation, CR-1..CR-3 fixes, re-review (0 findings) and CR-2/CR-3 regression tests are committed (80211ed); tests/test_model_picking.py: 77 OK. Left: refresh reviews/model-aware-picking/tests.md for the re-run tests (test-writer), run full .taskcheck, record verify for all 17 criteria, write quality.json, then done.
 - release by dell26/agent-2: Implementation complete (difficulty, escalation, model-aware ranking/reservation, per-task --model in runner, dashboard, AGENTS.md/TEAM.md). Code review + CR-1..CR-3 fixes + re-review (0 findings) committed; tests/test_model_picking.py 77 OK. The test-writer's re-run report on the final code is committed as reviews/model-aware-picking/tests.md.new (47940d6): move it to tests.md (git mv). Left, no code changes: run .taskcheck (not run this session), record verify for all 17 criteria (none recorded yet; tests.md.new maps each criterion to tests), then done. No docs/QUALITY.md, so no quality.json gate. Releasing because of the session budget, not because of a problem. (difficulty 2 -> 3)
+- done by dell26/agent-2: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py tests/test_board_docs.py tests/test_model_picking.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 429s on 6a4bba10b; criteria verified 17/17

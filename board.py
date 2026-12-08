@@ -379,6 +379,8 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
             if t["attempts"] > 1:
                 meta.append(f'attempt {t["attempts"]}')
         meta.append(f'{finished.get(owner, 0)} done')
+        if isinstance(a.get("models"), list) and a["models"]:
+            meta.append(f'models {e(",".join(map(str, a["models"])))}')
         if state == "offline":
             meta.insert(0, f'last seen {ago(a.get("updated"), now)}')
         doing = a.get("doing") if a["live"] and state not in ("stopped", "finished", "offline") else None
@@ -418,7 +420,7 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
         kind = "" if kind in ("feature", "chore") else f' <span class="kind k-{e(kind)}">{e(kind)}</span>'
         (chore_trs if is_chore(t) else trs).append(f'<tr><td><b>{e(t["id"])}</b>{kind}<div class="sub">{e(t["title"])}</div></td>'
                    f'<td><span class="st s-{st}">{e(label)}</span></td><td>{e(t["owner"]) if t["status"] != "todo" else ""}</td>'
-                   f'<td class="num">{t["dependents"] or ""}</td><td>{deps}</td><td class="num">{time_}</td>'
+                   f'<td class="num">{t["dependents"] or ""}</td><td class="num">{t.get("difficulty", "")}</td><td>{deps}</td><td class="num">{time_}</td>'
                    f'<td class="sub">{", ".join(x for x in extra if x)}</td></tr>')
 
     held = [t for t in ts.values() if state_of(t) == "hold"]
@@ -474,9 +476,9 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
 <div class="sub" style="margin-top:6px">Arrows point from a task to what it unblocks. Thicker border = unblocks more; red border = ready and blocking 3+.
 Left stripe on active tasks = heartbeat: green fresh, amber aging, red stale.</div>
 <div class="cols"><div><h2>Tasks</h2><div class="panel" style="overflow-x:auto"><table>
-<tr><th>Task</th><th>Status</th><th>Owner</th><th>Unblocks</th><th>Depends on</th><th>Time</th><th></th></tr>{"".join(trs)}</table></div>
+<tr><th>Task</th><th>Status</th><th>Owner</th><th>Unblocks</th><th title="1 Haiku, 2 Sonnet, 3 Opus, 4 Fable">Difficulty</th><th>Depends on</th><th>Time</th><th></th></tr>{"".join(trs)}</table></div>
 {f'<h2>Chores <span class="sub">optional extras, taken only when no required task is ready; not counted in the progress</span></h2><div class="panel chores" style="overflow-x:auto"><table>'
- f'<tr><th>Chore</th><th>Status</th><th>Owner</th><th>Unblocks</th><th>Depends on</th><th>Time</th><th></th></tr>{"".join(chore_trs)}</table></div>' if chore_trs else ""}</div>
+ f'<tr><th>Chore</th><th>Status</th><th>Owner</th><th>Unblocks</th><th title="1 Haiku, 2 Sonnet, 3 Opus, 4 Fable">Difficulty</th><th>Depends on</th><th>Time</th><th></th></tr>{"".join(chore_trs)}</table></div>' if chore_trs else ""}</div>
 <div><h2>Activity</h2><div class="panel"><ul class="feed">{"".join(items) or '<li class="empty">Nothing yet.</li>'}</ul></div></div></div>
 </main>{reload_js}</body></html>"""
 
