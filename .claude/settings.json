@@ -33,7 +33,7 @@
       "Task",
       "Skill"
     ],
-    "deny": [
+    "ask": [
       "Bash(git push:*)"
     ]
   }
