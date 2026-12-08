@@ -1,10 +1,11 @@
 ---
 title: Work item kinds
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: [chore-tier,p1-board-branch]
 touches: [tasks.py,board.py,dashboard,templates/kinds,tests/test_kinds.py]
 prio: 2
+lease_until: 2026-12-08T07:36:18Z
 ---
 ## Goal
 
