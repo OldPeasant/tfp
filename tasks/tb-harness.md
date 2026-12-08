@@ -23,8 +23,9 @@ One command brings everything up or down on a developer machine, so every later 
       latest main build plus the synthetic baseline).
   - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Not executed (python blocked); demo repos have no deploy files yet (tba/tbb-deploy). tests/e2e_testbed.py covers deploy/reset-dev for (b) with a fixture repo but was not run.
   - verified (2026-12-08 07:58+0100 by dell26/agent-2): python3 tests/e2e_testbed.py (Podman, project b fixture repo) -> 'testbed deploy b dev|qa cafa3ae4f0d1' exit 0 and served that version, FAULT_ERROR_RATE=1 pass-through on qa, bad versions ('main', unknown commit) exit 1 with clear message; 'testbed reset-dev b' -> redeployed latest main ac22fdd46c30 and 'b/dev holds the baseline (50 links, 12750 hits)'. (a) only unit-tested (mocked), see tb-harness-k3d
-- [~] `testbed/load <project> <env>`: steady synthetic traffic, so metrics aren't empty.
+- [x] `testbed/load <project> <env>`: steady synthetic traffic, so metrics aren't empty.
   - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Not executed (python blocked); covered by tests/e2e_testbed.py and tests/test_testbed_harness.py, both not run.
+  - verified (2026-12-08 07:58+0100 by dell26/agent-2): python3 tests/e2e_testbed.py -> 'testbed load b dev --rps 20 --duration 6' exit 0: 124 requests (200:23 201:2 302:59 404:5 error:35, errors are the configured synthetic fault/404 mix); unit tests LoadMix/Load pass (86 OK)
 - [~] `down` leaves no containers, clusters or volumes behind. The documentation says what is
       needed (Docker, k3d, Helm) and how much RAM.
   - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Docs done (testbed/bin/README.md: needs, ~300 MB RAM measured for the shared stack via docker stats, estimates for the rest). down not executed (python blocked); manual compose down -v + network rm left 0 tfp-testbed containers/volumes/networks.
