@@ -20,7 +20,8 @@ SPEC.md describes the product as it is now. Decisions are recorded as ADRs.
 - [x] `feature`, `bug` and `infra` templates get the standard criterion "SPEC.md / ADR updated, or
       not affected (say why)".
   - verified (2026-12-08 08:48+0100 by dell26/agent-1): python3 -I tests/test_kinds.py (new test runs tasks.py new --kind feature/bug/infra in a temp repo and asserts the criterion 'SPEC.md / ADR updated (docs/adr/), or not affected (say why in Notes)' is in Acceptance criteria; chore/incident/investigation don't have it) -> 25 tests OK
-- [ ] `proposal` items produce an ADR draft. Accepting the proposal marks the ADR accepted.
+- [x] `proposal` items produce an ADR draft. Accepting the proposal marks the ADR accepted.
+  - verified (2026-12-08 08:48+0100 by dell26/agent-1): templates/kinds/proposal.md: criterion 1 = ADR draft docs/adr/NNNN-<title>.md with Status: proposed; criterion 3 = human accepts -> ADR Status: accepted/rejected + date/deciders; flow in templates/adr/README.md; tasks.py new --kind proposal in test asserts both -> 25 tests OK (manual accept step, see assumption)
 - [ ] AGENTS.md: short section on the living spec and ADRs.
 
 ## Notes
