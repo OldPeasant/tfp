@@ -778,6 +778,126 @@ class RunnerModelMap(Runner):
         self.assertEqual(self.calls_made()[0], ["--model", "claude-opus-9-9", "h3"])
 
 
+# ---------- added by the test-writer (re-run on 395b6e3): the CR-2 / CR-3 fixes ----------
+
+
+class ReadySinceLatestOfAll(Board):
+    """CR-2: ready since = the latest of the task's creation and every dependency's done time."""
+    tasks = (("a", 1), ("b", 1), ("d4", 4, ["--deps", "a,b"]))
+    created_ago = 3 * 3600
+
+    def ready_since(self):
+        out = sh(self.w, sys.executable, "-c", "import tasks\nprint(tasks.ready_since(tasks.load()['d4']))",
+                 env=self.env()).stdout
+        return int(out)
+
+    def test_one_dependency_done_long_ago_the_other_just_now(self):
+        self.agent_status("agent-9", ["fable"])
+        self.finish("a", at=time.time() - 2 * 3600)
+        self.finish("b")  # just now: d4 became ready now, not when a was done
+        self.assertLess(abs(self.ready_since() - time.time()), 120)
+        self.assertEqual(self.ranked(OPUS), [])
+        self.assertEqual(self.ranked("fable"), ["d4"])
+
+    def test_all_old_not_reserved(self):
+        self.agent_status("agent-9", ["fable"])
+        self.finish("b", at=time.time() - 2 * 3600)
+        self.finish("a", at=time.time() - 3600)
+        self.assertLess(abs(self.ready_since() - (time.time() - 3600)), 120)
+        self.assertEqual(self.ranked(OPUS), ["d4"])
+
+
+class ReadySinceHandEditedDependency(Board):
+    """CR-2 fallback: a dependency closed by a hand-edited commit (no `done: <id> by` message) counts from the
+    commit that last changed its file."""
+    tasks = (("base", 1), ("d4", 4, ["--deps", "base"]))
+    created_ago = 3 * 3600
+
+    def close_by_hand(self, at):
+        p = self.w / "tasks" / "base.md"
+        p.write_text(re.sub(r"(?m)^status:.*$", "status: done", p.read_text(), count=1))
+        when = f"@{int(at)} +0000"
+        sh(self.w, "git", "commit", "-qam", "close base by hand",
+           env={**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when})
+        sh(self.w, "git", "push", "-q", "origin", "main")
+
+    def test_hand_closed_just_now_is_reserved(self):
+        self.agent_status("agent-9", ["fable"])
+        self.close_by_hand(time.time())
+        self.assertEqual(self.ranked(OPUS), [])
+        self.assertEqual(self.ranked("fable"), ["d4"])
+
+    def test_hand_closed_long_ago_is_not_reserved(self):
+        self.agent_status("agent-9", ["fable"])
+        self.close_by_hand(time.time() - T.RESERVE_GRACE - 600)
+        self.assertEqual(self.ranked(OPUS), ["d4"])
+
+
+class SessionModelNames(unittest.TestCase):
+    """CR-3: which name the session gets for a level: a full name from --models as given, a bare alias (any
+    case) or a bare level digit through the mapping, --model-map (overridden levels) over full names."""
+    lv = staticmethod(T.model_level)
+
+    def sm(self, d, models, spec="", overridden=None):
+        ov = set(agents.model_map(spec, {})) if overridden is None else overridden
+        return agents.session_model(d, models.split(","), agents.model_map(spec), self.lv, ov)
+
+    def test_bare_aliases_in_any_case_and_digits_go_through_the_mapping(self):
+        self.assertEqual(self.sm(3, "Haiku,OPUS"), "opus")
+        self.assertEqual(self.sm(1, "Haiku,OPUS"), "haiku")
+        self.assertEqual(self.sm(3, "1,3"), "opus")
+        self.assertEqual(self.sm(4, "4"), "claude-fable-5-1")
+        self.assertEqual(self.sm(4, "Fable", "4=claude-fable-9"), "claude-fable-9")
+
+    def test_first_full_name_of_the_level_wins_and_aliases_do_not_shadow_it(self):
+        self.assertEqual(self.sm(3, "opus,claude-opus-4-1,claude-opus-4-5"), "claude-opus-4-1")
+        self.assertEqual(self.sm(3, "claude-opus-4-5,opus"), "claude-opus-4-5")
+
+    def test_full_name_of_another_level_does_not_leak(self):
+        self.assertEqual(self.sm(1, "haiku,claude-opus-4-1"), "haiku")
+        self.assertEqual(self.sm(2, "sonnet,claude-opus-4-1"), "sonnet")
+
+    def test_model_map_only_wins_for_the_levels_it_sets(self):
+        models = "claude-haiku-4-5,claude-opus-4-1"
+        self.assertEqual(self.sm(1, models, "3=claude-opus-9"), "claude-haiku-4-5")
+        self.assertEqual(self.sm(3, models, "3=claude-opus-9"), "claude-opus-9")
+        self.assertEqual(self.sm(2, models, "3=claude-opus-9"), "claude-opus-9")  # nearest stronger: level 3, mapped
+
+    def test_default_overridden_keeps_full_names(self):
+        self.assertEqual(agents.session_model(3, ["claude-opus-4-1"], agents.MODEL_MAP, self.lv), "claude-opus-4-1")
+
+    def test_model_map_base_empty_returns_only_overrides(self):
+        self.assertEqual(agents.model_map("", {}), {})
+        self.assertEqual(agents.model_map("1=a, 4=b", {}), {1: "a", 4: "b"})
+        self.assertEqual(agents.model_map("2=x"), {**agents.MODEL_MAP, 2: "x"})
+        self.assertEqual(agents.MODEL_MAP[2], "sonnet")  # the default mapping is not mutated
+        with self.assertRaises(SystemExit):
+            agents.model_map("9=x", {})
+
+
+class RunnerFullModelNames(Runner):
+    """CR-3 end to end: full names in --models reach the session as given; --model-map wins for its level."""
+    tasks = (("f4", 4), ("h3", 3), ("e1", 1))
+    models = "haiku,claude-opus-4-1,claude-fable-5-0"
+    extra_args = ("--model-map", "3=claude-opus-9-9")
+
+    def test_sessions_get_full_names_or_the_mapped_override(self):
+        self.wait_for("all done", lambda: len(self.calls_made()) >= 3 and self.proc.poll() is not None)
+        got = {c[-1]: c[1] for c in self.calls_made()}
+        self.assertEqual(got, {"f4": "claude-fable-5-0", "h3": "claude-opus-9-9", "e1": "haiku"}, self.calls_made())
+        self.assertEqual(self.status()["models"], ["haiku", "claude-opus-4-1", "claude-fable-5-0"])
+
+
+class RunnerFullOpusName(Runner):
+    """CR-3: without --model-map a full opus name is used as given (also as the nearest stronger model)."""
+    tasks = (("n2", 2),)
+    models = "haiku,claude-opus-4-1"
+
+    def test_full_name_as_given(self):
+        self.wait_for("done", lambda: self.calls_made() and self.proc.poll() is not None)
+        self.assertEqual(self.calls_made()[0], ["--model", "claude-opus-4-1", "n2"])
+
+
 
 if __name__ == "__main__":
     unittest.main()
