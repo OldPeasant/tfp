@@ -1,10 +1,11 @@
 ---
 title: testbed: order-independent safe_members link check; README --wait note for Podman
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-3
 deps: [tb-harness]
 touches: [testbed/bin,tests/test_testbed_harness.py]
 prio: 2
+lease_until: 2026-12-08T07:30:43Z
 ---
 ## Goal
 
