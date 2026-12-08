@@ -32,6 +32,9 @@ ASSUMPTION = re.compile(r"^- ASSUMPTION \((.+?) by ([^)]+)\)"
                         r"(?: \[(confirmed|rejected) (\S+ \S+) by ([^:\]]+)(?:: ([^\]]*))?\])?: (.*)$", re.M)
 REVIEWED = {"confirm": "confirmed", "reject": "rejected"}
 LEASE_FMT = "%Y-%m-%dT%H:%M:%SZ"
+# Work item kinds (D29, phase 1). A task file without `kind:` is a feature, so existing boards keep working.
+KINDS = ("feature", "bug", "chore", "infra", "incident", "proposal", "investigation")
+DEFAULT_KIND = "feature"
 DEFAULT_LEASE = 1200
 
 
@@ -56,7 +59,7 @@ def parse_text(text, tid, path=None):
                 hold=meta.get("hold", ""), extended=meta.get("extended", ""), parent=meta.get("parent", ""),
                 releases=int(meta.get("releases") or 0), subtasks=meta.get("subtasks", ""),
                 quality=meta.get("quality", ""), quality_reason=meta.get("quality_reason", ""),
-                kind=meta.get("kind", ""),
+                kind=meta.get("kind") or DEFAULT_KIND,
                 deps=deps, touches=touches, prio=int(meta.get("prio", "2") or 2), body=body)
 
 
@@ -227,6 +230,8 @@ def problems(ts):
             out.append(f"{t['id']}: bad status '{t['status']}'")
         if t["status"] == "in_progress" and not t["owner"]:
             out.append(f"{t['id']}: in_progress without owner")
+        if t["kind"] not in KINDS:
+            out.append(f"{t['id']}: unknown kind '{t['kind']}' (want one of {', '.join(KINDS)})")
         if t["quality"] not in ("", "required", "exempt"):
             out.append(f"{t['id']}: bad quality '{t['quality']}' (want required or exempt)")
         if t["quality"] == "exempt" and not t["quality_reason"]:
@@ -981,9 +986,44 @@ def write_new(a, p):
     if a.quality_exempt is not None and not a.quality_exempt.strip():
         sys.exit("--quality-exempt needs a reason (why this task produces no code to test and review)")
     exempt = f"quality: exempt\nquality_reason: {a.quality_exempt.strip()}\n" if a.quality_exempt else ""
-    kind = "kind: chore\n" if a.chore else ""
-    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{kind}{exempt}prio: {a.prio}\n---\n"
-                 "## Goal\n\n## Acceptance criteria\n- [ ] \n\n## Notes\n")
+    kind = new_kind(a)
+    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}kind: {kind}\n{exempt}"
+             f"prio: {a.prio}\n---\n" + kind_template(kind))
+
+
+def new_kind(a):
+    """The kind for `new`: --kind, or chore for --chore (its alias), else feature. Unknown kinds are refused."""
+    kind = (a.kind or "").strip()
+    if a.chore and kind and kind != "chore":
+        sys.exit(f"--chore means --kind chore: it can't be combined with --kind {kind}")
+    kind = kind or ("chore" if a.chore else DEFAULT_KIND)
+    if kind not in KINDS:
+        sys.exit(f"unknown kind '{kind}': want one of {', '.join(KINDS)}")
+    return kind
+
+
+GENERIC_TEMPLATE = "## Goal\n\n## Acceptance criteria\n- [ ] \n\n## Notes\n"
+
+
+def kind_template(kind):
+    """The starting body of a new task of this kind: the project's templates/kinds/<kind>.md (to adapt them),
+    else the one next to tasks.py (TFP's), else an empty Goal / Acceptance criteria / Notes skeleton."""
+    for d in (ROOT, Path(__file__).resolve().parent):
+        f = d / "templates" / "kinds" / f"{kind}.md"
+        if f.is_file():
+            text = f.read_text()
+            return text if text.endswith("\n") else text + "\n"
+    return GENERIC_TEMPLATE
+
+
+def kind_filter(a, ts):
+    """--kind of list/status/graph: refuses an unknown kind; the tasks of that kind (all of them without it)."""
+    k = getattr(a, "kind", None)
+    if not k:
+        return ts
+    if k not in KINDS:
+        sys.exit(f"unknown kind '{k}': want one of {', '.join(KINDS)}")
+    return {i: t for i, t in ts.items() if t["kind"] == k}
 
 
 def progress(ts):
@@ -994,10 +1034,11 @@ def progress(ts):
 
 def cmd_list(a):
     ts = analyze(load())
-    header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  TITLE"
+    shown = kind_filter(a, ts)
+    header = f"{'ID':24} {'KIND':13} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  TITLE"
     print(header)
     for chores in (False, True):
-        items = [t for t in sorted(ts.values(), key=lambda t: (t["level"], -t["dependents"], t["id"]))
+        items = [t for t in sorted(shown.values(), key=lambda t: (t["level"], -t["dependents"], t["id"]))
                  if is_chore(t) == chores and not (a.status and t["status"] != a.status)]
         if chores:
             if not items:
@@ -1005,7 +1046,7 @@ def cmd_list(a):
             print(f"\nChores (optional, only taken when no required task is ready):\n{header}")
         for t in items:
             st = "HOLD" if t["hold"] else "stale" if t["stale"] else t["status"]
-            print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} "
+            print(f"{t['id']:24} {t['kind']:13} {st:12}{t['owner'][:20]:20} {t['dependents']:<8} "
                   f"{'yes' if t['ready'] else '-':6} {t['title']}")
         if not chores:
             print(f"\nrequired done: {progress(ts)}")
@@ -1775,7 +1816,7 @@ def cmd_split(a):
             deps = ", ".join(t["deps"] + s["deps"])
             goal, _, crit = s["body"].partition("- [")  # checklist lines become the acceptance criteria
             crit = f"\n## Acceptance criteria\n- [{crit.rstrip()}\n" if crit else ""
-            kind = "kind: chore\n" if is_chore(t) else ""  # a split chore stays optional work
+            kind = f"kind: {t['kind']}\n"  # subtasks keep the kind (a split chore stays optional work)
             write(p, f"---\ntitle: {s['title']}\nstatus: todo\nowner:\ndeps: [{deps}]\n{kind}prio: {t['prio']}\n"
                      f"parent: {a.id}\n---\n## Goal\nPart of `{a.id}` ({t['title']}), which was split.\n"
                      f"{goal.strip()}\n{crit}\n## Notes\n- Work done on `{a.id}` before the split is on "
@@ -1988,27 +2029,29 @@ def cmd_graph(a):
     if a.pull:
         sync()
     ts = analyze(load())
+    shown = kind_filter(a, ts)  # BOARD.md only: board.html always shows the whole board
     # Mermaid (renders on GitHub / GitLab)
-    md = ["# Task board", "", "```mermaid", "graph LR"]
-    for t in ts.values():
+    md = ["# Task board" + (f" ({a.kind} only)" if a.kind else ""), "", "```mermaid", "graph LR"]
+    for t in shown.values():
         who = f"<br/>@{t['owner']}" if t["owner"] else ""
-        md.append(f'  {t["id"].replace("-", "_")}["{t["title"]}{who}"]:::{t["status"]}')
-    for t in ts.values():
+        kind = "" if t["kind"] == DEFAULT_KIND else f"[{t['kind']}] "
+        md.append(f'  {t["id"].replace("-", "_")}["{kind}{t["title"]}{who}"]:::{t["status"]}')
+    for t in shown.values():
         for d in t["deps"]:
-            if d in ts:
+            if d in shown:
                 md.append(f'  {d.replace("-", "_")} --> {t["id"].replace("-", "_")}')
     md += [f"  classDef todo fill:{COLORS['todo']}", f"  classDef in_progress fill:{COLORS['in_progress']}",
            f"  classDef done fill:{COLORS['done']}", f"  classDef dropped fill:{COLORS['dropped']}", "```", "",
            f"Required tasks done: {progress(ts)}", ""]
     for chores in (False, True):
-        items = [t for t in sorted(ts.values(), key=lambda t: (-t["dependents"], t["id"])) if is_chore(t) == chores]
+        items = [t for t in sorted(shown.values(), key=lambda t: (-t["dependents"], t["id"])) if is_chore(t) == chores]
         if chores:
             if not items:
                 break
             md += ["", "## Chores", "", "Optional extras, only taken when no required task is ready.", ""]
-        md += ["| Task | Status | Owner | Unblocks | Ready |", "|---|---|---|---|---|"]
+        md += ["| Task | Kind | Status | Owner | Unblocks | Ready |", "|---|---|---|---|---|---|"]
         for t in items:
-            md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | {'yes' if t['ready'] else ''} |")
+            md.append(f"| {t['id']} | {t['kind']} | {t['status']} | {t['owner']} | {t['dependents']} | {'yes' if t['ready'] else ''} |")
     (ROOT / "BOARD.md").write_text("\n".join(md) + "\n")
     board().write(sys.modules[__name__], ROOT / "board.html", board_name() or "HEAD", ts=ts)
     print("wrote BOARD.md and board.html")
@@ -2056,15 +2099,19 @@ def cmd_watch(a):
 
 def cmd_status(a):
     ts = analyze(load())
+    shown = kind_filter(a, ts)
+    if a.kind:
+        print(f"kind {a.kind}: {len(shown)} of {len(ts)} tasks")
 
     def show(t):
-        return (f"{t['id']}" + (f"[{t['owner']}]" if t["owner"] else "") + (" STALE" if t["stale"] else "")
+        kind = "" if t["kind"] in (DEFAULT_KIND, "chore") else f" ({t['kind']})"  # chores have their own section
+        return (f"{t['id']}{kind}" +(f"[{t['owner']}]" if t["owner"] else "") + (" STALE" if t["stale"] else "")
                 + (" HOLD" if t["hold"] else ""))
     for k in STATUSES:
-        items = [t for t in ts.values() if t["status"] == k and not is_chore(t)]
+        items = [t for t in shown.values() if t["status"] == k and not is_chore(t)]
         print(f"{k} ({len(items)}): " + ", ".join(map(show, items)))
     print(f"required done: {progress(ts)}")
-    chores = [t for t in ts.values() if is_chore(t)]
+    chores = [t for t in shown.values() if is_chore(t)]
     if chores:
         print("\nchores (optional, after required work):")
         for k in STATUSES:
@@ -2099,10 +2146,13 @@ def main():
                    "agents then avoid working on two such tasks at once")
     s.add_argument("--quality-exempt", metavar="REASON", help="classify a non-implementation task (no code to "
                    "test or review) as exempt from the review-evidence gate, with the reason; decided while planning")
-    s.add_argument("--chore", action="store_true", help="optional extra work (more tests, a small behaviour-"
-                   "preserving refactor): only offered when no required task is ready")
+    s.add_argument("--kind", help=f"work item kind: {', '.join(KINDS)} (default {DEFAULT_KIND}); the task "
+                   "starts with the kind's template (templates/kinds/<kind>.md)")
+    s.add_argument("--chore", action="store_true", help="same as --kind chore: optional extra work (more tests, "
+                   "a small behaviour-preserving refactor), only offered when no required task is ready")
     s.set_defaults(f=cmd_new)
-    s = sp.add_parser("list"); s.add_argument("--status"); s.set_defaults(f=cmd_list)
+    s = sp.add_parser("list"); s.add_argument("--status"); s.add_argument("--kind", help="only this kind")
+    s.set_defaults(f=cmd_list)
     s = sp.add_parser("next"); s.add_argument("-n", type=int, default=5); s.set_defaults(f=cmd_next)
     s = sp.add_parser("claim"); s.add_argument("id", nargs="?"); s.add_argument("--who")
     s.add_argument("--force", action="store_true"); s.set_defaults(f=cmd_claim)
@@ -2150,8 +2200,10 @@ def main():
         s.set_defaults(f=cmd_review_assumption)
     s = sp.add_parser("heartbeat"); s.add_argument("ids", nargs="*"); s.set_defaults(f=cmd_heartbeat)
     sp.add_parser("check").set_defaults(f=cmd_check)
-    sp.add_parser("status").set_defaults(f=cmd_status)
-    s = sp.add_parser("graph"); s.add_argument("--pull", action="store_true"); s.set_defaults(f=cmd_graph)
+    s = sp.add_parser("status"); s.add_argument("--kind", help="only this kind"); s.set_defaults(f=cmd_status)
+    s = sp.add_parser("graph"); s.add_argument("--pull", action="store_true")
+    s.add_argument("--kind", help="BOARD.md shows only this kind (board.html shows everything)")
+    s.set_defaults(f=cmd_graph)
     s = sp.add_parser("repos", help="sync folders with the original repos (see repos.py)")
     s.add_argument("action", choices=["add", "list", "pull", "sync", "push"]); s.add_argument("args", nargs="*")
     s.add_argument("--branch", default="main"); s.add_argument("--every", help="repeat, e.g. 30m")
