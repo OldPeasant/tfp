@@ -41,7 +41,8 @@ Per-task model (runner)
       difficulty; if the agent doesn't have that model, the nearest stronger one it has, else its strongest.
       With a custom `--cmd`/`AGENT_CMD` that already contains `--model`, the runner does not add one.
   - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; ModelChoice (4), SessionModelNames (6), RunnerModels, RunnerFallbackToStronger, RunnerCustomModel, RunnerFullModelNames pass (fake claude records --model argv)
-- [ ] The runner publishes `models` in its status (`status/<owner>`); `agents.py status` and the dashboard show it.
+- [x] The runner publishes `models` in its status (`status/<owner>`); `agents.py status` and the dashboard show it.
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; AgentsStatusShowsModels, BoardShowsDifficultyAndModels pass; npx ng build in dashboard/web -> success, bundle identical to committed; agents.ts shows 'models ...' from status
 
 Picking (`ranked()` gets the agent's models; `next`/`claim` without id read them from `AGENT_MODELS`,
 which the runner sets; a human without it is treated as having every model, i.e. today's behaviour)
