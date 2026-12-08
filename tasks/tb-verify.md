@@ -25,3 +25,4 @@ A written, repeatable check that a phase works on both projects (D10). Phase 0b 
 
 - D10, D27.
 - Design: `docs/next-level/boards/phase-0b-test-bed.md` and `docs/next-level/decisions.md` on branch `next-level`.
+- ASSUMPTION (2026-12-08 08:09+0100 by dell26/agent-2): Phases 1-6 in VERIFY.md only state what the check must show (from 06-roadmap.md); their concrete steps are written when each phase is planned, since their tools don't exist yet
