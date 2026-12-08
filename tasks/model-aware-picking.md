@@ -70,8 +70,9 @@ which the runner sets; a human without it is treated as having every model, i.e.
   - verified (2026-12-08 09:46+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; RunnerFiltered.test_waits_instead_of_exiting, RunnerReservedWaitsThenTakesIt pass (runner with fake claude)
 
 Guidance and docs
-- [ ] `AGENTS.md`: set `--difficulty` when creating or splitting tasks, record it with `assume`; don't lower a
+- [x] `AGENTS.md`: set `--difficulty` when creating or splitting tasks, record it with `assume`; don't lower a
       task's difficulty to grab it.
+  - verified (2026-12-08 09:46+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; DocsGuidance.test_agents_md pass; AGENTS.md has --difficulty/assume/don't-lower guidance
 - [ ] `TEAM.md`: how a member with a scarce model runs a dedicated agent next to the normal ones:
       `python agents.py start 2 --host bob` and `python agents.py start 1 --first 3 --host bob --models fable`,
       and that both share one subscription limit.
