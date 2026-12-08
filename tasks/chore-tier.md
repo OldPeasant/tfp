@@ -46,7 +46,8 @@ Token budget (automatic, no configuration)
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (under_pace_is_allowed 0.02@10%, over_pace_is_not 0.60@40%, reserve_while_required_open 0.80, seven_day_window_counts_too, reserve boundaries, required_task_taken_and_session_told_no_chores) -> OK
 - [x] No numbers yet (no session run so far on this account): chores are allowed, still under the capacity cap.
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py test_no_numbers_is_allowed -> OK
-- [ ] A running chore is not interrupted when the numbers change; the check applies only to taking the next one.
+- [x] A running chore is not interrupted when the numbers change; the check applies only to taking the next one.
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (resumes_the_chore_without_no_chores_verdict, over_pace_after_a_chore_waits_instead_of_taking_the_next) -> OK
 - [ ] Once all required tasks are done, a runner that may not take a chore (cap, pace or reserve) waits and
       re-checks (pace improves as the window runs out); it exits when no chore is ready or open.
 
