@@ -1,10 +1,11 @@
 ---
 title: Ranking across kinds
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: [p1-inbox]
 touches: [tasks.py,tests/test_priorities.py]
 prio: 2
+lease_until: 2026-12-08T09:34:21Z
 ---
 ## Goal
 
