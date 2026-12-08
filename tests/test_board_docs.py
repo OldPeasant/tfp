@@ -165,6 +165,15 @@ class HumanDocs(unittest.TestCase):
         self.assertIn("tasks.py board where", setup)
         self.assertIn("`freeze` first", setup)
 
+    def test_readme_creates_tasks_on_a_migrated_board_with_a_heredoc(self):
+        """board-docs-heredoc criterion 1: README's migrated-board paragraph shows the heredoc form of
+        `taskedit.py --create`, and no longer the scratch-file form (`--create < /tmp/<id>.md`)."""
+        readme = (SRC / "README.md").read_text(encoding="utf-8")
+        section = readme.split("## The board on its own branch", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("python dashboard/taskedit.py <id> --create <<'EOF'", section)
+        self.assertIn("AGENTS.md step 7", section)
+        self.assertNotRegex(readme, r"--create\s*<\s*/tmp/")
+
 
 if __name__ == "__main__":
     unittest.main()

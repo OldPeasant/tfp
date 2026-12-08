@@ -250,6 +250,27 @@ class Migration(Project):
         self.assertNotIn("EOF", h)
         self.assertEqual(sh(ag, "git", "status", "--porcelain").stdout, "")  # no scratch file in the clone
 
+    def test_agents_md_step7_heredoc_with_kind_chore_creates_a_chore(self):
+        """board-docs-heredoc: the Chores section sends agents on a migrated board to step 7 with `kind: chore`;
+        the step 7 heredoc with that optional front matter line added creates a chore on `board`."""
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        doc = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        m = re.search(r"```\n(\s*python dashboard/taskedit\.py <id> --create <<'EOF'\n.*?\n\s*EOF)\n\s*```", doc, re.S)
+        self.assertIsNotNone(m, "AGENTS.md step 7 has no taskedit --create heredoc block")
+        cmd = "\n".join(line.strip() for line in m.group(1).splitlines())
+        for old, new in (("<id>", "k"), ("<title>", "Chore K"), ("<folders/files>", "src/k.py"),
+                         ("deps: [a, b]", "deps: []\nkind: chore")):
+            cmd = cmd.replace(old, new)
+        p = sh(ag, "bash", "-c", cmd, env=self.env(ag, "agent-1"))
+        self.assertIn("CREATED k: pushed to origin/board", p.stdout, p.stdout + p.stderr)
+        k = self.on_remote("board", "tasks/k.md")
+        self.assertEqual(field(k, "title"), "Chore K")
+        self.assertEqual(field(k, "kind"), "chore")
+        self.assertEqual(field(k, "status"), "todo")
+        sh(self.w, "git", "fetch", "-q")
+        self.assertIn("kind: chore", self.tp(self.w, "show", "k").stdout)
+
     def test_new_whose_push_keeps_failing_is_a_push_failure_not_a_lost_race(self):
         """A push that fails for another reason than a race (here: the push URL is unreachable, fetches
         still work) is retried with a pause and then reported as PUSH FAILED, not as a lost race."""
