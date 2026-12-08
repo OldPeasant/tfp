@@ -21,8 +21,9 @@ D26, phase 1 part: dependency scanner results become inbox items automatically.
   - verified (2026-12-08 10:37+0100 by dell26/agent-2): python .scan-demo/run.py --max 5 -> 'proposed 5 new (cap 5) ... 8 over the cap' with the 8 listed in the SUMMARY; next run proposes them; SCAN_MAX_NEW default 10 + cap tests in tests/test_scan.py -> OK
 - [x] Re-running on the same report creates nothing new (dedup through `p1-inbox`).
   - verified (2026-12-08 10:37+0100 by dell26/agent-2): python .scan-demo/run.py run 4 on same report -> 'proposed 0 new, 13 already on the board', item count 13 unchanged; tests/test_scan.py dedup tests (main + board branch) -> OK
-- [ ] CI snippets for GitHub Actions and GitLab CI that run the scan and the import (thin: they call
+- [x] CI snippets for GitHub Actions and GitLab CI that run the scan and the import (thin: they call
       the command only).
+  - verified (2026-12-08 10:37+0100 by dell26/agent-2): templates/ci/github-scan.yml + gitlab-scan.yml call only trivy + 'python3 scan.py import trivy.json'; parsed as YAML and checked by tests/test_scan.py CiSnippets -> OK (not run in real GitHub/GitLab pipelines)
 - [ ] Verified on both test bed projects (`tba-ci`, `tbb-ci`) with a deliberately outdated
       dependency.
 
