@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "task": "p1-kinds",
+  "reviewed_revision": "b6c2e85c893c73825c27023cb8710f1aa990a53f",
+  "helpers": {
+    "test-writer":   {"status": "completed", "report": "reviews/p1-kinds/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/p1-kinds/review.md"},
+    "fixer":         {"status": "completed", "report": "reviews/p1-kinds/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1", "source": "code-reviewer", "severity": "P2", "disposition": "accepted",
+     "note": "Dashboard UI (kind select, card tag, drawer row) has no browser test: no Angular/browser test setup and the sandbox refused starting the server. Criterion 2 is recorded as --skip with the reason, plus an assumption asking a human to try it once."},
+    {"id": "CR-2", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "README install step now copies templates/kinds (b6c2e85). README-only change after the review, no code lines changed, so the helpers were not re-run."},
+    {"id": "TW-1", "source": "test-writer", "severity": "Low", "disposition": "accepted",
+     "note": "new --kind \"\" creates a feature instead of being refused; an empty value means 'no kind', which is the documented default."}
+  ],
+  "validation": [
+    {"command": "python3 -I tests/test_kinds.py", "result": "pass"},
+    {"command": "python3 -I dashboard/test_dashboard.py", "result": "pass"},
+    {"command": "python3 -I tests/test_chores.py", "result": "pass"},
+    {"command": "python3 -I tests/test_board_branch.py", "result": "pass"},
+    {"command": "sh .taskcheck (run by test-writer on the reviewed code)", "result": "pass"}
+  ]
+}
