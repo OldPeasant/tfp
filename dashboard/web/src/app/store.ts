@@ -54,6 +54,8 @@ export interface Task {
   /** Work item kind (one of KINDS; a file without one is a 'feature'). 'chore': optional extra work
    *  (`tasks.py new --chore`), not counted in the required progress. */
   kind: string;
+  /** 1 mechanical (Haiku), 2 normal (Sonnet, the default), 3 hard (Opus), 4 the best model (Fable). */
+  difficulty: number;
 }
 
 /** The phase 1 kinds, as `tasks.py` KINDS. */
@@ -84,6 +86,8 @@ export interface LiveAgent {
   doing_at: number | null;
   updated: number;
   limits?: Limits | null;
+  /** The models this agent may use (agents.py --models); each task runs on the one for its difficulty. */
+  models?: string[] | null;
 }
 
 export interface RepoSync {

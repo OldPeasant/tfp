@@ -32,6 +32,7 @@ import { AgoPipe, dur, plural } from './util';
       <span class="card-meta">
         @if (t.dependents) { <span title="Open tasks that wait on this one">unblocks {{ t.dependents }}</span> }
         @if (t.prio !== 2) { <span>prio {{ t.prio }}</span> }
+        @if (t.difficulty) { <span title="Difficulty: 1 Haiku, 2 Sonnet, 3 Opus, 4 Fable">difficulty {{ t.difficulty }}</span> }
         @if (time()) { <span>{{ time() }}</span> }
         @if (t.attempts > 1) { <span>attempt {{ t.attempts }}</span> }
         @if (open(t); as n) { <span title="Assumptions waiting for a human to confirm or reject">{{ n }} assumed</span> }
