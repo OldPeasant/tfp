@@ -847,7 +847,8 @@ def cmd_run(a):
             shutdown()
         sh("git", "pull", "--rebase", "--autostash", cwd=clone)
         ts = tasks.analyze(tasks.load())
-        required = [t for t in ts.values() if not tasks.is_chore(t)]
+        # a proposal is never offered (a human decides it): it neither keeps us alive nor makes us "blocked"
+        required = [t for t in ts.values() if not tasks.is_chore(t) and tasks.offerable(t)]
         required_open = any(t["status"] not in tasks.CLOSED for t in required)
         chores_left = any(tasks.is_chore(t) and ((t["ready"] and not tasks.skipped(t)) or t["status"] == "in_progress")
                           for t in ts.values())  # a chore this machine skips (TASK_SKIP_TOUCHES) is never ours

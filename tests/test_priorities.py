@@ -143,6 +143,14 @@ class Priorities(unittest.TestCase):
         board = [task("i", "infra", difficulty=4), task("f", difficulty=3)]
         self.assertEqual(self.ranked_of(board, "['opus']"), ["f", "i"])
 
+    def test_incident_does_not_stop_the_easier_fallback(self):  # TW-1
+        f = task("f", "feature", difficulty=2)
+        self.assertEqual(self.ranked_of([f], "['opus']"), ["f"])  # nothing at level 3: fallback to difficulty 2
+        board = [f, task("x", "incident", difficulty=3)]
+        self.assertEqual(self.ranked_of(board, "['opus']"), ["x", "f"])  # the incident first, f still offered
+        out = self.py(f"ts = {{t['id']: t for t in {board!r}}}\nwhy = []\ntasks.ranked(ts, ['opus'], why)\nprint(why)")
+        self.assertEqual(eval(out), [])  # nothing hidden as easy
+
     def test_incident_never_reserved_for_fable_agents(self):
         pre = "tasks.strong_agents = lambda: ['x/fable']\ntasks.ready_since = lambda t: time.time()"
         board = [task("f", difficulty=4), task("x", "incident", difficulty=4)]

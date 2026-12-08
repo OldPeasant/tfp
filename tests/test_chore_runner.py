@@ -366,6 +366,25 @@ class OnlyChoresBlocked(ChoreRunner):
         self.assertEqual(self.seen(), [])
 
 
+class OnlyProposalLeft(ChoreRunner):
+    """CR-1 (p1-priorities): all required work and the chore done; only a todo proposal is open. A proposal is
+    never offered (a human decides it): it is not required work, so the runner exits as all done, not blocked."""
+    def prepare(self, w):
+        super().prepare(w)
+        self.tp("new", "p", "A proposal", "--kind", "proposal")
+        f = w / "tasks" / "c.md"
+        f.write_text(f.read_text().replace("status: todo", "status: done", 1))
+
+    def test_exits_as_all_done_not_blocked(self):
+        self.wait_exit()
+        log = self.log.read_text()
+        self.assertIn("all tasks done, exiting", log)
+        self.assertNotIn("blocked", log)
+        self.assertEqual(self.seen(), [])
+        self.assertEqual(self.status_json()["state"], "finished")
+        self.assertEqual(self.state("p")["status"], "todo")
+
+
 class RequiredBlockedChoreRunning(ChoreRunner):
     """Required b waits for a, which is on hold; another agent's chore is running. Chores aren't what we wait
     for: this is the human-hold case, not 'waiting for dependencies'."""

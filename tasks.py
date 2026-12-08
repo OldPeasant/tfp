@@ -472,9 +472,11 @@ def fit_models(r, models, why=None):
         out.remove(t)
         hide("reserved", t)
     if low > 1:
-        fit = [t for t in out if t["difficulty"] >= low] or [t for t in out if t["difficulty"] >= low - 1]
-        for t in out:
-            if t not in fit and not is_incident(t):  # an incident is never left to weaker models
+        # an incident is never left to weaker models, and does not decide which other tasks are
+        plain = [t for t in out if not is_incident(t)]
+        fit = [t for t in plain if t["difficulty"] >= low] or [t for t in plain if t["difficulty"] >= low - 1]
+        for t in plain:
+            if t not in fit:
                 hide("easy", t)
         fit = [t for t in out if t in fit or is_incident(t)]
         # stable: the kind class (D29) first, hardest first inside it, else the usual rank
