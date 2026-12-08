@@ -26,9 +26,10 @@ One command brings everything up or down on a developer machine, so every later 
 - [x] `testbed/load <project> <env>`: steady synthetic traffic, so metrics aren't empty.
   - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Not executed (python blocked); covered by tests/e2e_testbed.py and tests/test_testbed_harness.py, both not run.
   - verified (2026-12-08 07:58+0100 by dell26/agent-2): python3 tests/e2e_testbed.py -> 'testbed load b dev --rps 20 --duration 6' exit 0: 124 requests (200:23 201:2 302:59 404:5 error:35, errors are the configured synthetic fault/404 mix); unit tests LoadMix/Load pass (86 OK)
-- [~] `down` leaves no containers, clusters or volumes behind. The documentation says what is
+- [x] `down` leaves no containers, clusters or volumes behind. The documentation says what is
       needed (Docker, k3d, Helm) and how much RAM.
   - skipped (2026-12-07 21:32+0100 by dell26/agent-3): Docs done (testbed/bin/README.md: needs, ~300 MB RAM measured for the shared stack via docker stats, estimates for the rest). down not executed (python blocked); manual compose down -v + network rm left 0 tfp-testbed containers/volumes/networks.
+  - verified (2026-12-08 07:59+0100 by dell26/agent-2): python3 tests/e2e_testbed.py ends with 'testbed down' -> exit 0, 'no test bed containers, clusters, volumes or networks left'; then podman ps -a / volume ls / network ls filtered on tfp-testbed -> 0/0/0. Docs: testbed/bin/README.md 'What you need' (Docker or Podman+compose, k3d/kubectl/helm for a) and 'Resources' (RAM ~300 MB measured for shared stack plus estimates)
 
 ## Notes
 
