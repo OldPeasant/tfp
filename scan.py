@@ -74,7 +74,10 @@ def parse_trivy(data):
     for r in results:
         if not isinstance(r, dict):
             continue
-        for v in r.get("Vulnerabilities") or []:
+        vulns = r.get("Vulnerabilities")
+        for v in vulns if isinstance(vulns, list) else []:
+            if not isinstance(v, dict):  # a malformed entry: skipped, like a result that isn't an object
+                continue
             adv, pkg = one_line(v.get("VulnerabilityID")), one_line(v.get("PkgName"))
             if not adv or not pkg:
                 continue
@@ -115,6 +118,24 @@ def item_id(f):
     return slug
 
 
+def free_id(f, taken):
+    """item_id(f), unless the board (or this run) already uses it: then item_id + a short hash of the
+    signature, then a number. Ids collide when two signatures give one slug (`@babel/traverse`,
+    `babel-traverse`) or when the finding comes back after its old item closed outside the dedup window."""
+    base = item_id(f)
+    if base not in taken:
+        return base
+    h = hashlib.sha1(f.signature.encode()).hexdigest()[:8]
+    stem = base[:ID_MAX - 9].rstrip("-")
+    cand = f"{stem}-{h}"
+    n = 2
+    while cand in taken:
+        suffix = f"-{h}-{n}"
+        cand = base[:ID_MAX - len(suffix)].rstrip("-") + suffix
+        n += 1
+    return cand
+
+
 def item_title(f):
     ver = f" {', '.join(f.installed)}" if f.installed else ""
     fix = f" (fixed in {f.fixed})" if f.fixed else ""
@@ -139,22 +160,28 @@ def tasks_module():
     return m
 
 
-def known_signatures(findings):
-    """{signature: item id} for the findings the board already has (open, or closed recently): proposing
-    them only records an occurrence, so they don't count towards the cap."""
+def board_state(findings, sync=True):
+    """({signature: item id} for the findings the board already has (open, or closed recently): proposing
+    them only records an occurrence, so they don't count towards the cap; {signature: id} for the others,
+    an id no item on the board (nor another finding of this run) uses yet). sync=False (--dry-run): read
+    the board as it is in this checkout, without catching up with the remote (no pull)."""
     t = tasks_module()
-    t.sync()
+    if sync:
+        t.sync()
     ts = t.analyze(t.load())
-    out = {}
+    known, ids, taken = {}, {}, set(ts)
     for f in findings:
         m = t.dedup_match(ts, f.signature)
         if m:
-            out[f.signature] = m["id"]
-    return out
+            known[f.signature] = m["id"]
+        else:
+            ids[f.signature] = free_id(f, taken)
+            taken.add(ids[f.signature])
+    return known, ids
 
 
-def propose(scanner, f):
-    cmd = [sys.executable, str(HERE / "tasks.py"), "propose", item_id(f), item_title(f), "--kind", f.kind,
+def propose(scanner, f, tid):
+    cmd = [sys.executable, str(HERE / "tasks.py"), "propose", tid, item_title(f), "--kind", f.kind,
            "--source", item_source(scanner, f), "--signature", f.signature]
     root = os.environ.get("TASKS_ROOT") or os.getcwd()
     return subprocess.run(cmd, cwd=root, capture_output=True, text=True)
@@ -176,6 +203,8 @@ def cmd_import(a):
         data = json.loads(Path(a.report).read_text(encoding="utf-8"))
     except OSError as e:
         sys.exit(f"cannot read {a.report}: {e}")
+    except UnicodeDecodeError as e:
+        sys.exit(f"{a.report} is not UTF-8 JSON (save the report as UTF-8): {e}")
     except json.JSONDecodeError as e:
         sys.exit(f"{a.report} is not JSON: {e}")
     try:
@@ -185,7 +214,7 @@ def cmd_import(a):
     cap = max_new(a.max)
     if not findings:
         return print(f"SUMMARY: {a.report}: no findings, nothing proposed")
-    known = known_signatures(findings)
+    known, ids = board_state(findings, sync=not a.dry_run)
     new, seen, over, failed = [], [], [], []
     for f in findings:
         tag = f"{f.signature} ({f.severity}, {f.kind}{', urgent' if f.urgent else ''})"
@@ -195,7 +224,7 @@ def cmd_import(a):
         if a.dry_run:
             (seen if f.signature in known else new).append(tag)
             continue
-        r = propose(a.format, f)
+        r = propose(a.format, f, ids.get(f.signature) or item_id(f))
         out = (r.stdout + r.stderr).strip()
         if r.returncode:
             failed.append(f"{tag}: {out.splitlines()[-1] if out else f'exit {r.returncode}'}")
@@ -227,7 +256,8 @@ def main(argv=None):
     i.add_argument("report", help="the scanner's JSON report")
     i.add_argument("--format", default="trivy", choices=sorted(ADAPTERS), help="report format (default trivy)")
     i.add_argument("--max", help=f"at most this many new items (default $SCAN_MAX_NEW or {DEFAULT_MAX})")
-    i.add_argument("--dry-run", action="store_true", help="show what would be proposed, change nothing")
+    i.add_argument("--dry-run", action="store_true", help="show what would be proposed, change nothing (reads the board "
+                   "as it is in this checkout: no pull, no push)")
     a = p.parse_args(argv)
     cmd_import(a)
 

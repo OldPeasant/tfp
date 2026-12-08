@@ -211,16 +211,36 @@ class Scan(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("CVE-2024-1111:golang.org/x/text", self.inbox())
 
-    def test_failed_propose_is_reported_and_exits_nonzero(self):
-        # another item already uses the id scan.py derives: propose refuses; the summary lists it as FAILED
+    def test_id_taken_by_an_unrelated_item_gets_another_id(self):
+        # another item already uses the id scan.py derives: the finding gets the id + a signature hash
         self.report.write_text(json.dumps({"Results": [{"Vulnerabilities": [vuln("CVE-2024-2222", "qs", "LOW")]}]}))
         self.tp("propose", "sec-cve-2024-2222-qs", "Unrelated item with the same id")
+        self.scan()
+        tid, _ = self.inbox()["CVE-2024-2222:qs"]
+        self.assertRegex(tid, r"^sec-cve-2024-2222-qs-[0-9a-f]{8}$")
+
+    def test_failed_propose_is_reported_and_exits_nonzero(self):
+        # propose refuses the finding (a signature can't contain ','): the summary lists it as FAILED
+        self.report.write_text(json.dumps({"Results": [{"Vulnerabilities": [vuln("CVE-2024-2222", "q,s", "LOW")]}]}))
         r = self.scan(check=False)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("1 failed", r.stdout)
         failed = r.stdout.split("FAILED:")[1]
-        self.assertIn("CVE-2024-2222:qs", failed)
-        self.assertIn("exists", failed)
+        self.assertIn("CVE-2024-2222:q,s", failed)
+        self.assertIn("signature", failed)
+
+    def test_dry_run_does_not_pull(self):
+        # --dry-run reads the board as it is in this checkout: it doesn't catch up with the remote
+        other = self.tmp / "other"
+        sh(self.tmp, "git", "clone", "-q", "remote.git", str(other))
+        (other / "extra.txt").write_text("x")
+        sh(other, "git", "add", "extra.txt")
+        sh(other, "git", "-c", "user.name=o", "-c", "user.email=o@t", "commit", "-qm", "other")
+        sh(other, "git", "push", "-q", "origin", "main")
+        head = sh(self.w, "git", "rev-parse", "HEAD").stdout
+        self.assertIn("would propose 5 new", self.scan("--dry-run").stdout)
+        self.assertEqual(sh(self.w, "git", "rev-parse", "HEAD").stdout, head)
+        self.assertFalse((self.w / "extra.txt").exists())
 
     def test_missing_report_file(self):
         self.report.unlink()
@@ -311,6 +331,24 @@ class Unit(unittest.TestCase):
         for i in (ia, ib):
             self.assertLessEqual(len(i), self.s.ID_MAX)
             self.assertRegex(i, r"^[a-z0-9][a-z0-9-]*[a-z0-9]$")
+
+    def test_free_id_avoids_taken_ids(self):
+        F = self.s.Finding
+        f = F("CVE-1", "p")
+        self.assertEqual(self.s.free_id(f, set()), "sec-cve-1-p")
+        a = self.s.free_id(f, {"sec-cve-1-p"})
+        self.assertRegex(a, r"^sec-cve-1-p-[0-9a-f]{8}$")
+        b = self.s.free_id(f, {"sec-cve-1-p", a})
+        self.assertEqual(b, a + "-2")
+        self.assertEqual(self.s.free_id(f, {"sec-cve-1-p", a, b}), a + "-3")
+        long = F("CVE-1", "p" * 100)
+        taken = {self.s.item_id(long)}
+        for _ in range(3):
+            i = self.s.free_id(long, taken)
+            self.assertNotIn(i, taken)
+            self.assertLessEqual(len(i), self.s.ID_MAX)
+            self.assertRegex(i, r"^[a-z0-9][a-z0-9-]*[a-z0-9]$")
+            taken.add(i)
 
     def test_unknown_severity(self):
         fs = self.s.parse_trivy({"Results": [{"Vulnerabilities": [
