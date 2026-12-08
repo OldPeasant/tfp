@@ -27,8 +27,9 @@ agents their own settings file that Claude Code doesn't load by itself.
 - [x] SETUP.md step 5 and README describe the new file; the sentence "It also applies to Claude in
       your own clone: from now on you push, Claude commits" is replaced by what is true now.
   - verified (2026-12-08 07:32+0100 by dell26/agent-3): git diff d651efd -- SETUP.md README.md -> step 5 names .claude/agent-settings.json; old 'It also applies to Claude in your own clone' sentence replaced by: Claude Code never loads it, your own sessions aren't bound, legacy fallback; README 'Start agents' describes the file; code-reviewer confirmed
-- [ ] Test: the command `agents.py` builds uses `agent-settings.json` when present, falls back to
+- [x] Test: the command `agents.py` builds uses `agent-settings.json` when present, falls back to
       `settings.json` with the hint, and fails clearly when neither exists.
+  - verified (2026-12-08 07:32+0100 by dell26/agent-3): python3 -I tests/test_agent_settings.py -> Ran 14 tests OK (agent-settings used, settings.json fallback + hint, clear failure without either); added to .taskcheck; sh .taskcheck -> CHECK OK
 - [ ] Evidence: an agent started with `agents.py start 1` against a scratch board is refused a
       `git push` (session log shows the denial), while an interactive session in the same checkout
       is not blocked by the agents' rules.
