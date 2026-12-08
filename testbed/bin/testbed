@@ -147,11 +147,24 @@ def compose_cmd() -> list[str]:
     return _compose_cmd
 
 
+_is_podman: bool | None = None
+
+
 def is_podman() -> bool:
-    try:
-        return "podman" in out([docker(), "--version"]).lower()
-    except Fail:
-        return False
+    """True for Podman, also behind the podman-docker shim, whose `docker --version` prints only
+    "docker version X" while `docker version` names the "Podman Engine"."""
+    global _is_podman
+    if _is_podman is None:
+        _is_podman = False
+        for args in (["--version"], ["version"]):
+            try:
+                p = subprocess.run([docker()] + args, capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                break
+            if "podman" in (p.stdout + p.stderr).lower():
+                _is_podman = True
+                break
+    return _is_podman
 
 
 def compose_supports_wait() -> bool:
