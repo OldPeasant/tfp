@@ -175,6 +175,234 @@ class Archive(Project):
         self.assertIsNotNone(self.on_remote("main", "tasks/archive/2024/legacy.md"))
 
 
+class ArchivedDepsElsewhere(Project):
+    """Other commands that name an archived item (test-writer additions): a chore's done, split, accept,
+    taskedit.py, board.html / board.py, the dashboard snapshot, assumptions --all, concurrent archives."""
+
+    def taskedit(self, d, tid, text, *flags, who="agent-1"):
+        return subprocess.run([PY, "dashboard/taskedit.py", tid, *flags], cwd=d, env=self.env(d, who), input=text,
+                              capture_output=True, text=True)
+
+    def archived(self, migrated):
+        if migrated:
+            self.migrate()
+        self.assertIn("ARCHIVED 2 item(s)", self.tp(self.w, "archive").stdout)
+        return self.board()
+
+    def test_done_of_a_chore_archives_too(self):
+        """done_chore() ends with auto_archive(), like done of a required task."""
+        self.assertIn("created tasks/c.md", self.tp(self.w, "new", "c", "Chore C", "--chore").stdout)
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "new chore c")
+        sh(self.w, "git", "push", "-q")
+        ag = self.clone("ag", "agent-1")
+        self.assertIn("CLAIMED c", self.tp(ag, "claim", "c", "--force", who="agent-1").stdout)
+        (ag / "test_c.txt").write_text("more tests\n")
+        sh(ag, "git", "add", "test_c.txt")
+        sh(ag, "git", "commit", "-qm", "chore c: more tests")
+        p = self.tp(ag, "done", "c", "--skip-check", who="agent-1", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("DONE c (on extras, not main)", p.stdout)
+        self.assertIn("archived 2 item(s)", p.stdout)
+        self.assertIsNotNone(self.on_remote("main", "tasks/archive/2025/old-done.md"))
+        self.assertIsNotNone(self.on_remote("main", "tasks/archive/2025/old-dropped.md"))
+        self.assertIsNone(self.on_remote("main", "tasks/old-done.md"))
+        self.assertEqual(field(self.on_remote("main", "tasks/c.md"), "status"), "done")  # closed today: stays
+
+    def check_split(self, migrated):
+        self.archived(migrated)
+        ag = self.clone("ag", "agent-1")
+        self.assertIn("CLAIMED open", self.tp(ag, "claim", "open", who="agent-1").stdout)
+        f = self.tmp / "split.md"
+        f.write_text("## old-done: reuses an archived id\n- [ ] x\n## part-b: B\n- [ ] y\n")
+        p = self.tp(ag, "split", "open", "--from", str(f), who="agent-1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("already exist", p.stderr)
+        self.assertIn("old-done", p.stderr)
+        f.write_text("## part-a: A\ndeps: old-dropped\n- [ ] x\n## part-b: B\ndeps: part-a, old-done\n- [ ] y\n")
+        p = self.tp(ag, "split", "open", "--from", str(f), "--note", "too big", who="agent-1", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("SPLIT open", p.stdout)
+        b = self.board()
+        self.assertIn("old-done", field(self.on_remote(b, "tasks/part-b.md"), "deps"))
+        self.assertIn("old-dropped", field(self.on_remote(b, "tasks/part-a.md"), "deps"))
+        self.assertIsNone(self.on_remote(b, "tasks/old-done.md"))  # the archive is not touched by the split
+        self.assertIsNotNone(self.on_remote(b, "tasks/archive/2025/old-done.md"))
+        # part-a depends on an archived *dropped* item: an orphan, as with a dropped item on the board
+        self.assertIn("part-a: depends on dropped old-dropped", self.tp(ag, "status", who="agent-1").stdout)
+        p = self.tp(ag, "check", who="agent-1", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("part-a: depends on dropped 'old-dropped'", p.stdout)
+        self.assertNotIn("part-b", p.stdout)  # its archived dep is done: fine
+
+    def test_split_unmigrated(self):
+        self.check_split(False)
+
+    def test_split_migrated(self):
+        self.check_split(True)
+
+    def check_accept(self, migrated):
+        self.archived(migrated)
+        self.assertIn("PROPOSED i1", self.tp(self.w, "propose", "i1", "Finding").stdout)
+        p = self.tp(self.w, "triage", "i1", "accept", "--deps", "old-done", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        p = self.tp(self.w, "accept", "i1", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("ACCEPTED i1", p.stdout)
+        b = self.board()
+        t = self.on_remote(b, "tasks/i1.md")
+        self.assertEqual((field(t, "status"), field(t, "deps")), ("todo", "[old-done]"))
+        self.assertIn("i1 ", self.tp(self.w, "next").stdout)  # the archived dep counts as done
+        self.assertIn("PROPOSED i2", self.tp(self.w, "propose", "i2", "Other").stdout)
+        p = self.tp(self.w, "accept", "i2", "--deps", "never-existed", check=False)
+        self.assertIn("unknown dependency", p.stderr)  # the archive lookup doesn't make every id valid
+
+    def test_accept_unmigrated(self):
+        self.check_accept(False)
+
+    def test_accept_migrated(self):
+        self.check_accept(True)
+
+    def check_taskedit(self, migrated):
+        self.archived(migrated)
+        ag = self.clone("ag", "agent-1")
+        b = self.board()
+        before = sh(self.tmp / "remote.git", "git", "rev-parse", b).stdout
+        for tid in ("old-done", "old-dropped"):  # a dep names old-done (loaded); old-dropped isn't loaded
+            p = self.taskedit(ag, tid, "---\ntitle: Again\n---\n", "--create")
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("REFUSED", p.stderr)
+            self.assertIn(tid, p.stderr)
+        p = self.taskedit(ag, "old-done", "---\ntitle: Edited\n---\n")  # editing an archived item
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("archived", p.stderr)
+        self.assertEqual(sh(self.tmp / "remote.git", "git", "rev-parse", b).stdout, before)  # nothing pushed
+        p = self.taskedit(ag, "c", "---\ntitle: Task C\ndeps: [old-done, new-done]\n---\n## Goal\nC.\n", "--create")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("CREATED c", p.stdout)
+        self.assertEqual(field(self.on_remote(b, "tasks/c.md"), "deps"), "[old-done, new-done]")
+        self.assertIsNone(self.on_remote(b, "tasks/old-done.md"))  # not copied back out of the archive
+        sh(self.w, "git", "pull", "-q", check=False)
+        self.assertIn("c ", self.tp(self.w, "next").stdout)
+
+    def test_taskedit_unmigrated(self):
+        self.check_taskedit(False)
+
+    def test_taskedit_migrated(self):
+        self.check_taskedit(True)
+
+    def check_board_html(self, migrated):
+        self.archived(migrated)
+        self.tp(self.w, "graph")
+        md = (self.w / "BOARD.md").read_text()
+        self.assertNotIn("old_done[", md)  # not a node of the graph
+        self.assertNotIn("old_dropped", md)
+        self.assertNotIn("| old-done |", md)
+        self.assertIn("Required tasks done: 1/2", md)  # new-done and open: the archive isn't counted
+        html = (self.w / "board.html").read_text()
+        self.assertIn('<span class="dep-done">old-done</span>', html)  # the dep shows as done
+        self.assertNotIn("old-dropped", html)
+        self.assertEqual(html.count("old-done"), 1, "the archived item has no row of its own")
+        # board.py's own reading of a ref (watch, dashboard): tasks_at() looks the archived dep up on the ref
+        ref = "origin/board" if migrated else "origin/main"
+        code = ("import sys; from pathlib import Path; sys.path.insert(0, '.'); import tasks as T, board as B; "
+                f"ts = B.tasks_at(T, {ref!r}); "
+                "print(sorted((i, t['status'], t['archived'], t['ready']) for i, t in ts.items())); "
+                f"B.write(T, Path('at.html'), {ref!r})")
+        out = sh(self.w, PY, "-c", code, env=self.env(self.w)).stdout
+        self.assertEqual(out.strip(), str(sorted([("new-done", "done", False, False), ("old-done", "done", True, False),
+                                                  ("open", "todo", False, True)])))
+        html = (self.w / "at.html").read_text()
+        self.assertIn('<span class="dep-done">old-done</span>', html)
+        self.assertEqual(html.count("old-done"), 1)
+
+    def test_board_html_unmigrated(self):
+        self.check_board_html(False)
+
+    def test_board_html_migrated(self):
+        self.check_board_html(True)
+
+    def test_dashboard_snapshot_hides_archived_items(self):
+        shutil.copy(SRC / "agents.py", self.w / "agents.py")
+        self.archived(True)
+        code = ("import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import server as S; "
+                "S.load_modules(Path(sys.argv[2])); b = S.Board(3600); b.refresh(); "
+                "print(json.dumps(dict(data=b.data, error=b.error), default=str))")
+        import json
+        p = sh(self.w, PY, "-I", "-B", "-c", code, str(self.w / "dashboard"), str(self.w), env=self.env(self.w))
+        out = json.loads(p.stdout)
+        self.assertIsNotNone(out["data"], out["error"])
+        ids = {t["id"]: t for t in out["data"]["tasks"]}
+        self.assertEqual(sorted(ids), ["new-done", "open"])
+        self.assertTrue(ids["open"]["ready"])  # its dep is archived, and done
+        self.assertEqual(out["data"]["problems"], [])
+
+    def check_assumptions_all(self, migrated):
+        f = self.w / "tasks" / "old-done.md"
+        f.write_text(f.read_text() + "- ASSUMPTION (2025-03-01 10:00+0000 by a): picked sqlite\n")
+        sh(self.w, "git", "commit", "-qam", "assume")
+        sh(self.w, "git", "push", "-q")
+        self.assertIn("CONFIRMED old-done #1", self.tp(self.w, "confirm", "old-done", "1", who="Erika Muster").stdout)
+        board = self.archived(migrated)  # reviewed: it is archived
+        self.assertIsNotNone(self.on_remote(board, "tasks/archive/2025/old-done.md"))
+        self.assertNotIn("picked sqlite", self.tp(self.w, "assumptions").stdout)
+        out = self.tp(self.w, "assumptions", "--all").stdout
+        self.assertIn("picked sqlite", out)
+        self.assertIn("old-done", out)
+
+    def test_assumptions_all_unmigrated(self):
+        self.check_assumptions_all(False)
+
+    def test_assumptions_all_migrated(self):
+        self.check_assumptions_all(True)
+
+    def test_show_of_an_archived_item_no_dep_names(self):
+        """show finds archived items that no active dep names (old-dropped), on both kinds of board."""
+        for migrated in (False, True):
+            if migrated:
+                self.migrate()
+            else:
+                self.archived(False)
+            out = self.tp(self.w, "show", "old-dropped").stdout
+            self.assertEqual(field(out, "status"), "dropped")
+        self.assertIn("no such task", self.tp(self.w, "show", "never-existed", check=False).stderr)
+
+    def check_race(self, migrated):
+        """Two clones archive at the same time (and a third adds a task): every file ends up exactly once."""
+        if migrated:
+            self.migrate()
+        clones = [self.clone(n, n) for n in ("a1", "a2", "a3")]
+        procs = [subprocess.Popen([PY, "tasks.py", "archive"], cwd=c, env=self.env(c, c.name),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for c in clones[:2]]
+        procs.append(subprocess.Popen([PY, "tasks.py", "new", "fresh", "Fresh"], cwd=clones[2],
+                                      env=self.env(clones[2], "a3"), stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True))
+        outs = [p.communicate(timeout=120) for p in procs]
+        for p, (o, e) in zip(procs, outs):
+            self.assertEqual(p.returncode, 0, o + e)
+        if not migrated:  # unmigrated, `new` only writes the file: publish it
+            sh(clones[2], "git", "add", "-A")
+            sh(clones[2], "git", "commit", "-qm", "new task: fresh")
+            sh(clones[2], "git", "pull", "-q", "--rebase")
+            sh(clones[2], "git", "push", "-q")
+        archived = sum(int(re.search(r"ARCHIVED (\d+)", o).group(1)) for o, _ in outs[:2] if "ARCHIVED" in o)
+        self.assertEqual(archived, 2, outs)  # one of them moved both, or each moved some: never twice
+        b = self.board()
+        sh(self.tmp / "remote.git", "git", "rev-parse", b)
+        tree = sh(self.tmp / "remote.git", "git", "ls-tree", "-r", "--name-only", b, "tasks").stdout.split()
+        self.assertEqual(sorted(tree), ["tasks/archive/2025/old-done.md", "tasks/archive/2025/old-dropped.md",
+                                        "tasks/fresh.md", "tasks/new-done.md", "tasks/open.md"])
+        self.assertEqual(field(self.on_remote(b, "tasks/archive/2025/old-done.md"), "status"), "done")
+        sh(self.w, "git", "pull", "-q", check=False)
+        self.assertEqual(self.tp(self.w, "check").stdout.strip(), "ok")
+
+    def test_race_unmigrated(self):
+        self.check_race(False)
+
+    def test_race_migrated(self):
+        self.check_race(True)
+
+
 class Timing(Project):
     """`next` with 2000 archived items is no slower than with an empty archive."""
 
