@@ -1,7 +1,7 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
-import { LiveAgent, LocalAgent, Store } from './store';
+import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { Limits, LimitWindow, LiveAgent, LocalAgent, Store } from './store';
 import { Ui } from './ui';
-import { AgoPipe, splitOwner } from './util';
+import { AgoPipe, dur, splitOwner } from './util';
 
 const STATE_HELP: Record<string, string> = {
   working: 'in a session',
@@ -17,11 +17,57 @@ const STATE_HELP: Record<string, string> = {
   nostatus: 'a human, or an old runner',
 };
 
-interface Card { owner: string; host: string; name: string; state: string; task: string | null; doing: string | null; at: number | null; done: number }
+interface Card { owner: string; host: string; name: string; state: string; task: string | null; doing: string | null; at: number | null; done: number; limits: Limits | null }
+
+const WINDOWS: [keyof Limits, string, string][] = [
+  ['five_hour', '5h', 'five-hour'],
+  ['seven_day', '7d', 'seven-day'],
+];
+
+export interface LimitRow { key: string; label: string; title: string; used: number | null; level: string; reset: string }
+
+/** The usage windows an agent published (status.json `limits`, from its last rate_limit_event); malformed
+ * windows are left out. A window whose reset has passed has unknown numbers until the next event. */
+export function limitRows(limits: Limits | null | undefined, now: number): LimitRow[] {
+  const rows: LimitRow[] = [];
+  for (const [key, label, long] of WINDOWS) {
+    const w = limits && typeof limits === 'object' ? (limits[key] as LimitWindow | null | undefined) : null;
+    const u = Number(w?.utilization), r = Number(w?.resetsAt);
+    if (!w || typeof w !== 'object' || w.utilization == null || w.resetsAt == null || !Number.isFinite(u) || !Number.isFinite(r)) continue;
+    const title = `Claude ${long} usage window of this agent's account`;
+    if (r <= now) rows.push({ key, label, title, used: null, level: 'none', reset: 'reset, new numbers unknown' });
+    else {
+      const used = Math.max(0, u);
+      rows.push({ key, label, title, used, level: used >= 0.9 ? 'bad' : used >= 0.75 ? 'warn' : 'ok', reset: `resets in ${dur(r - now)}` });
+    }
+  }
+  return rows;
+}
+
+@Component({
+  selector: 'tf-limits',
+  template: `
+    @for (r of rows(); track r.key) {
+      <div class="lim" [attr.data-l]="r.level" [title]="r.title">
+        <span class="lim-k">{{ r.label }}</span>
+        <span class="lim-bar"><i [style.width.%]="r.used === null ? 0 : Math.min(r.used, 1) * 100"></i></span>
+        <span class="lim-v">{{ r.used === null ? '–' : Math.round(r.used * 100) + '%' }}</span>
+        <span class="lim-r">{{ r.reset }}</span>
+      </div>
+    }
+  `,
+  host: { class: 'limits', '[class.empty]': '!rows().length' },
+})
+export class LimitsView {
+  readonly Math = Math;
+  store = inject(Store);
+  limits = input<Limits | null | undefined>();
+  readonly rows = computed(() => limitRows(this.limits(), this.store.now()));
+}
 
 @Component({
   selector: 'tf-agents',
-  imports: [AgoPipe],
+  imports: [AgoPipe, LimitsView],
   template: `
     <section class="block">
       <div class="block-head">
@@ -62,6 +108,7 @@ interface Card { owner: string; host: string; name: string; state: string; task:
               } @else if (a.last_log) {
                 <p class="doing mono muted">{{ a.last_log }}</p>
               }
+              <tf-limits [limits]="a.status?.limits" />
               <div class="btns small">
                 <button class="btn ghost" (click)="toggleLog(a.name)">{{ open() === a.name ? 'Hide log' : 'Show log' }}</button>
                 @if (a.alive) {
@@ -108,6 +155,7 @@ interface Card { owner: string; host: string; name: string; state: string; task:
               <p class="task-line"><button class="link" (click)="ui.open(c.task)">{{ c.task }}</button> {{ store.byId().get(c.task)?.title }}</p>
             }
             @if (c.doing) { <p class="doing mono">{{ c.doing }}</p> }
+            <tf-limits [limits]="c.limits" />
             <p class="muted small">{{ c.done }} done@if (c.at) { · updated {{ c.at | ago: store.now() }} }</p>
           </article>
         } @empty {
@@ -147,7 +195,7 @@ export class AgentsView {
         if (a.live && !['stopped', 'finished', 'blocked'].includes(state) && now - a.updated > b.offline_after) state = 'offline';
         const task = active.get(a.owner) ?? null;
         const quiet = ['stopped', 'finished', 'offline'].includes(state);
-        return { owner: a.owner, ...splitOwner(a.owner), state, task, doing: a.live && !quiet ? a.doing : null, at: a.doing_at || a.updated || null, done: done.get(a.owner) ?? 0 };
+        return { owner: a.owner, ...splitOwner(a.owner), state, task, doing: a.live && !quiet ? a.doing : null, at: a.doing_at || a.updated || null, done: done.get(a.owner) ?? 0, limits: a.live ? a.limits ?? null : null };
       })
       .filter((c) => !(['stopped', 'finished'].includes(c.state) && !c.task && !c.done))
       .sort((x, y) => +['stopped', 'finished'].includes(x.state) - +['stopped', 'finished'].includes(y.state) || x.owner.localeCompare(y.owner));

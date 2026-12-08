@@ -51,7 +51,16 @@ export interface Task {
   saved_attempts: SavedAttempt[];
   unblocks_direct: string[];
   has_wip: boolean;
+  /** 'chore': optional extra work (`tasks.py new --chore`), not counted in the required progress. */
+  kind: string;
 }
+
+export const isChore = (t: Pick<Task, 'kind'>) => t.kind === 'chore';
+
+/** One Claude usage window: share used (1 = 100%) and when it resets (epoch s). */
+export interface LimitWindow { utilization: number; resetsAt: number }
+/** What agents.py publishes from the last rate_limit_event of a session (status.json `limits`). */
+export interface Limits { five_hour?: LimitWindow | null; seven_day?: LimitWindow | null; at?: number }
 
 export interface FeedEvent {
   at: number;
@@ -70,6 +79,7 @@ export interface LiveAgent {
   doing: string | null;
   doing_at: number | null;
   updated: number;
+  limits?: Limits | null;
 }
 
 export interface RepoSync {
@@ -164,12 +174,16 @@ export class Store {
   readonly byId = computed(() => new Map(this.tasks().map((t) => [t.id, t])));
   readonly me = computed(() => this.local()?.me ?? '');
 
-  /** Board-wide numbers for the header. Dropped tasks are no longer part of the plan. */
+  /** Board-wide numbers for the header: required work only (chores are optional extras, counted apart).
+   * Dropped tasks are no longer part of the plan. */
   readonly counts = computed(() => {
-    const ts = this.tasks();
+    const ts = this.tasks().filter((t) => !isChore(t));
     const n = (f: (t: Task) => boolean) => ts.filter(f).length;
     const live = ts.filter((t) => t.state !== 'dropped');
+    const chores = this.tasks().filter((t) => isChore(t) && t.state !== 'dropped');
     return {
+      chores: chores.length,
+      choresDone: chores.filter((t) => t.state === 'done').length,
       total: live.length,
       done: n((t) => t.state === 'done'),
       working: n((t) => t.state === 'in_progress'),
@@ -181,11 +195,11 @@ export class Store {
     };
   });
 
-  /** The order `tasks.py next` uses: most-blocking first, then prio, then id. */
+  /** The order `tasks.py next` uses: required before chores, most-blocking first, then prio, then id. */
   readonly ranked = computed(() =>
     this.tasks()
       .filter((t) => t.ready)
-      .sort((a, b) => b.dependents - a.dependents || a.prio - b.prio || a.id.localeCompare(b.id)),
+      .sort((a, b) => +isChore(a) - +isChore(b) || b.dependents - a.dependents || a.prio - b.prio || a.id.localeCompare(b.id)),
   );
 
   readonly mine = computed(() =>

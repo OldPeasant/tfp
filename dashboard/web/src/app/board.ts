@@ -1,6 +1,6 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { LiveAgent, Store, Task, openAssumptions } from './store';
+import { LiveAgent, Store, Task, isChore, openAssumptions } from './store';
 import { Ui } from './ui';
 import { AgoPipe, dur, plural } from './util';
 
@@ -86,6 +86,19 @@ interface Column { key: string; title: string; help: string; empty: string; task
         </section>
       }
     </div>
+    @if (chores().length) {
+      <section class="chores">
+        <header>
+          <h3>Chores <span class="count">{{ chores().length }}</span></h3>
+          <p>Optional extras (more tests, small refactors). Agents take one only when no required task is ready; they don't count in the progress.</p>
+        </header>
+        <div class="chore-grid">
+          @for (t of chores(); track t.id) {
+            <tf-card [task]="t" [live]="live().get(t.id)" />
+          }
+        </div>
+      </section>
+    }
     @if (dropped().length) {
       <details class="dropped">
         <summary>{{ dropped().length }} dropped {{ dropped().length === 1 ? 'task' : 'tasks' }} (no longer part of the plan)</summary>
@@ -122,8 +135,16 @@ export class BoardView {
 
   readonly dropped = computed(() => this.filtered().filter((t) => t.state === 'dropped'));
 
+  /** Chores apart from the required columns: active first, then todo, done last. */
+  readonly chores = computed(() => {
+    const rank: Record<string, number> = { hold: 0, stale: 0, in_progress: 1, todo: 2, done: 3 };
+    return this.filtered()
+      .filter((t) => isChore(t) && t.state !== 'dropped')
+      .sort((a, b) => rank[a.state] - rank[b.state] || +b.ready - +a.ready || (b.done_at ?? 0) - (a.done_at ?? 0) || a.id.localeCompare(b.id));
+  });
+
   readonly columns = computed<Column[]>(() => {
-    const ts = this.filtered();
+    const ts = this.filtered().filter((t) => !isChore(t));
     const ids = new Set(ts.map((t) => t.id));
     const by = (f: (t: Task) => boolean) => ts.filter(f);
     const human = by((t) => t.state === 'hold');
