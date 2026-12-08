@@ -1,10 +1,10 @@
 ---
 title: Chore tier: optional tests/refactors on an extras branch
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: [chore-kind, chore-extras, chore-runner, chore-dashboard]
 prio: 2
-lease_until: 2026-12-08T07:32:09Z
+lease_until: 
 subtasks: chore-kind, chore-extras, chore-runner, chore-dashboard
 releases: 0
 extended: 
@@ -99,3 +99,4 @@ Agent guidance
   should be allowed at all or only tests to begin with.
 - split by dell26/agent-1: into chore-kind, chore-extras, chore-runner, chore-dashboard. No code yet: surveyed tasks.py/agents.py/board.py/dashboard; the task (tier ranking, capacity cap, runner token budget, done->extras, status/board/dashboard, AGENTS.md, tests) is several hours of work, so it is split along the tasks.py / done / runner / dashboard seams with an interface contract (is_chore, TASK_NO_CHORES, chore_cap) in the subtask goals. Once they are done, this task is only integration: merge what is left on wip/chore-tier (if anything), verify the acceptance criteria end to end, done.
 - ASSUMPTION (2026-12-08 08:01+0100 by dell26/agent-1): Integration-only: all code landed via subtasks chore-kind/extras/runner/dashboard, each with test-writer/code-reviewer reports in reviews/; no wip/chore-tier existed and wip/chore-extras is behind main, so no code was written and the helpers were not re-run on an empty diff (no docs/QUALITY.md gate)
+- done by dell26/agent-1: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 294s on d0a4a9292; criteria verified 16/16
