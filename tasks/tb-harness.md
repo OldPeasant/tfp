@@ -5,7 +5,7 @@ owner: dell26/agent-2
 deps: [tb-spec]
 touches: [testbed/bin,testbed/observability]
 prio: 2
-lease_until: 2026-12-08T07:12:03Z
+lease_until: 2026-12-08T07:15:31Z
 hold: 
 releases: 0
 extended: 
