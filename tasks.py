@@ -36,6 +36,17 @@ LEASE_FMT = "%Y-%m-%dT%H:%M:%SZ"
 KINDS = ("feature", "bug", "chore", "infra", "incident", "proposal", "investigation")
 DEFAULT_KIND = "feature"
 DEFAULT_LEASE = 1200
+# Model-aware picking. A task's `difficulty:` (1-4, default 2) says which model it needs: 1 = mechanical (Haiku),
+# 2 = normal (Sonnet), 3 = hard (Opus), 4 = the best available model (Fable). An agent's models come from
+# AGENT_MODELS (set by agents.py; unset = every model, as for a human). A difficulty-4 task is reserved for
+# agents with a level-4 model while one is alive, unless it has been ready for RESERVE_GRACE seconds or has
+# RESERVE_DEPENDENTS or more open dependents: the critical path never waits for the scarce model for long.
+DIFFICULTIES = (1, 2, 3, 4)
+DEFAULT_DIFFICULTY = 2
+MODEL_LEVELS = {"haiku": 1, "sonnet": 2, "opus": 3, "fable": 4}  # a model name containing the key has that level
+RESERVE_GRACE = 30 * 60
+RESERVE_DEPENDENTS = 5
+RESERVE_ALIVE = 5 * 60  # a level-4 agent counts as alive while its status is at most this old (seconds)
 
 
 # ---------- model ----------
@@ -59,8 +70,18 @@ def parse_text(text, tid, path=None):
                 hold=meta.get("hold", ""), extended=meta.get("extended", ""), parent=meta.get("parent", ""),
                 releases=int(meta.get("releases") or 0), subtasks=meta.get("subtasks", ""),
                 quality=meta.get("quality", ""), quality_reason=meta.get("quality_reason", ""),
-                kind=meta.get("kind") or DEFAULT_KIND,
+                kind=meta.get("kind") or DEFAULT_KIND, difficulty=difficulty_of(meta.get("difficulty", "")),
+                difficulty_raw=meta.get("difficulty", ""),
                 deps=deps, touches=touches, prio=int(meta.get("prio", "2") or 2), body=body)
+
+
+def difficulty_of(raw):
+    """The difficulty a `difficulty:` value means: 1-4, DEFAULT_DIFFICULTY when missing or invalid."""
+    try:
+        d = int(str(raw).strip())
+    except ValueError:
+        return DEFAULT_DIFFICULTY
+    return d if d in DIFFICULTIES else DEFAULT_DIFFICULTY
 
 
 def lease_end(t):
@@ -236,6 +257,8 @@ def problems(ts):
             out.append(f"{t['id']}: bad quality '{t['quality']}' (want required or exempt)")
         if t["quality"] == "exempt" and not t["quality_reason"]:
             out.append(f"{t['id']}: quality: exempt needs a quality_reason (why there is no code to review)")
+        if t["difficulty_raw"] and t["difficulty_raw"] not in map(str, DIFFICULTIES):
+            out.append(f"{t['id']}: bad difficulty '{t['difficulty_raw']}' (want 1, 2, 3 or 4)")
         if t["lease_until"] and lease_end(t) is None:
             out.append(f"{t['id']}: bad lease_until '{t['lease_until']}' (want {LEASE_FMT})")
         for d in t["deps"]:
@@ -291,21 +314,34 @@ def required_ready(ts):
 ACTIVE_WITHIN = 600  # an agent whose status branch was updated this recently (seconds) counts as active
 
 
-def active_agents():
-    """Agents running now, from the live status/<owner> branches (see agents.py): updated within ~10 min
-    and not stopped or finished."""
+def agent_statuses():
+    """The status.json of every agent with a status/<owner> branch on the remote (see agents.py), as fetched."""
     r = remote() or "origin"
     refs = git("for-each-ref", "--format=%(refname)", f"refs/remotes/{r}/status/", check=False).stdout.split()
-    n = 0
+    out = []
     for ref in refs:
         try:
             s = json.loads(git("show", f"{ref}:status.json", check=False).stdout)
-            fresh = time.time() - float(s.get("updated") or 0) <= ACTIVE_WITHIN
-        except (ValueError, TypeError, AttributeError):
+        except ValueError:
             continue
-        if fresh and s.get("state") not in ("stopped", "finished"):
-            n += 1
-    return n
+        if isinstance(s, dict):
+            out.append(s)
+    return out
+
+
+def is_live(s, within):
+    """True if an agent's status was updated within `within` seconds and it is not stopped or finished."""
+    try:
+        fresh = time.time() - float(s.get("updated") or 0) <= within
+    except (ValueError, TypeError):
+        return False
+    return fresh and s.get("state") not in ("stopped", "finished")
+
+
+def active_agents():
+    """Agents running now, from the live status/<owner> branches (see agents.py): updated within ~10 min
+    and not stopped or finished."""
+    return sum(1 for s in agent_statuses() if is_live(s, ACTIVE_WITHIN))
 
 
 def chore_cap(ts):
@@ -330,13 +366,104 @@ def chore_refusal(ts):
     return None
 
 
-def ranked(ts):
+def model_level(name):
+    """The level (1-4) of a model name ("sonnet", "claude-opus-5-5", "claude-fable-5-1"; a bare digit is a
+    level), else None."""
+    n = str(name).strip().lower()
+    if n in map(str, DIFFICULTIES):
+        return int(n)
+    return next((lv for key, lv in MODEL_LEVELS.items() if key in n), None)
+
+
+def agent_models():
+    """This agent's model names (AGENT_MODELS, comma-separated, set by agents.py), or None when unset: a
+    human (or an older runner) counts as having every model."""
+    raw = os.environ.get("AGENT_MODELS", "")
+    return [m.strip() for m in raw.split(",") if m.strip()] or None
+
+
+def model_levels(models):
+    """The sorted levels of `models`; None (every model) for None, an empty list or only unknown names."""
+    return sorted({lv for lv in map(model_level, models or []) if lv}) or None
+
+
+def ready_since(t):
+    """When t became ready (epoch), from git: the commit that marked its last dependency done (or, if none says
+    so, that last changed the dependency's file), else the commit that created t. None if git doesn't know."""
+    ref = (board_loc() or [None])[0] or upstream() or "HEAD"
+
+    def at(*a):
+        out = git("log", ref, "-1", "--format=%ct", *a, check=False).stdout.split()
+        return int(out[0]) if out else None
+    if not t["deps"]:
+        return at("--diff-filter=A", "--", f"tasks/{t['id']}.md")
+    times = [at("--fixed-strings", f"--grep=done: {d} by") or at("--", f"tasks/{d}.md") for d in t["deps"]]
+    return None if None in times else max(times)
+
+
+def strong_agents():
+    """Owners of live agents (status updated within RESERVE_ALIVE, not stopped or finished) with a level-4 model."""
+    return sorted(str(s.get("owner") or "?") for s in agent_statuses() if is_live(s, RESERVE_ALIVE)
+                  and isinstance(s.get("models"), list) and 4 in (model_levels(s["models"]) or []))
+
+
+def reserved(t, strong):
+    """True if difficulty-4 task t is kept for the level-4 agents `strong` (alive): it has neither waited
+    RESERVE_GRACE since it became ready nor RESERVE_DEPENDENTS open dependents."""
+    if t["difficulty"] < 4 or not strong or t["dependents"] >= RESERVE_DEPENDENTS:
+        return False
+    since = ready_since(t)
+    return since is not None and time.time() - since <= RESERVE_GRACE
+
+
+def fit_models(r, models, why=None):
+    """The tasks of `r` (ranked, best first) that an agent with `models` should take: difficulty at most its
+    strongest level + 1; at least its weakest level k (else k - 1, never lower), hardest first; a difficulty-4
+    task only while no level-4 agent is alive to take it (see reserved()). `why` (a list) gets one line per
+    kind of hidden task. With every model (levels None) r is returned unchanged."""
+    levels = model_levels(models)
+    if not levels:
+        return r
+    top, low, names = levels[-1], levels[0], ",".join(models)
+    hidden = {}
+
+    def hide(kind, t):
+        hidden.setdefault(kind, []).append(t["id"])
+    out = []
+    for t in r:
+        if t["difficulty"] > top + 1:
+            hide("hard", t)
+        else:
+            out.append(t)
+    strong = strong_agents() if top < 4 and any(t["difficulty"] == 4 for t in out) else []
+    for t in [t for t in out if reserved(t, strong)]:
+        out.remove(t)
+        hide("reserved", t)
+    if low > 1:
+        fit = [t for t in out if t["difficulty"] >= low] or [t for t in out if t["difficulty"] >= low - 1]
+        for t in out:
+            if t not in fit:
+                hide("easy", t)
+        out = sorted(fit, key=lambda t: -t["difficulty"])  # stable: the usual rank within one difficulty
+    if why is not None:
+        for kind, ids in hidden.items():
+            n = f"{len(ids)} task{'s' * (len(ids) != 1)}"
+            why.append({"reserved": f"{n} reserved for fable agents ({', '.join(strong)})",
+                        "hard": f"{n} too hard for this agent's models ({names}): difficulty above {top + 1}",
+                        "easy": f"{n} left to weaker models (this agent's weakest model is level {low})"}[kind]
+                       + f": {', '.join(ids)}")
+    return out
+
+
+def ranked(ts, models=None, why=None):
     """Ready tasks, best first. A chore is offered only when no required task is ready (and never with
-    TASK_NO_CHORES), so a required task always ranks above every chore."""
+    TASK_NO_CHORES), so a required task always ranks above every chore, whatever the difficulty. Then only the
+    tasks that fit the agent's models (fit_models(); `models` None: AGENT_MODELS, [] or unset: every model)."""
     r = [t for t in ts.values() if t["ready"] and not skipped(t)]
     if no_chores() or any(not is_chore(t) for t in r):
         r = [t for t in r if not is_chore(t)]
-    return sorted(r, key=lambda t: (is_chore(t), -t["dependents"], t["prio"], t["id"]))
+    r = sorted(r, key=lambda t: (is_chore(t), -t["dependents"], t["prio"], t["id"]))
+    return fit_models(r, agent_models() if models is None else models, why)
 
 
 def avoided():
@@ -345,11 +472,11 @@ def avoided():
     return {i.strip() for i in os.environ.get("TASK_AVOID", "").split(",") if i.strip()}
 
 
-def offered(ts):
+def offered(ts, why=None):
     """ranked(), with the tasks this agent should leave to others moved to the end: first those that
     touch the same files as a task someone is working on (conflicts), last the ones it gave up."""
     skip, who = avoided(), me()
-    r = ranked(ts)
+    r = ranked(ts, why=why)
     if any(is_chore(t) for t in r) and chore_refusal(ts):  # capacity reached: no chore to offer
         r = []  # ranked() offers chores only when nothing required is ready
     return sorted(r, key=lambda t: (t["id"] in skip, bool(crowded(t, ts, who))))  # stable: keeps the rank otherwise
@@ -988,7 +1115,8 @@ def write_new(a, p):
     exempt = f"quality: exempt\nquality_reason: {a.quality_exempt.strip()}\n" if a.quality_exempt else ""
     kind = new_kind(a)
     line = "" if kind == DEFAULT_KIND else f"kind: {kind}\n"  # no kind: is a feature (and reads as before)
-    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{line}{exempt}"
+    diff = f"difficulty: {a.difficulty}\n" if a.difficulty else ""
+    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{line}{exempt}{diff}"
              f"prio: {a.prio}\n---\n" + kind_template(kind))
 
 
@@ -1036,7 +1164,7 @@ def progress(ts):
 def cmd_list(a):
     ts = analyze(load())
     shown = kind_filter(a, ts)
-    header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  {'KIND':13} TITLE"
+    header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} DIFF READY  {'KIND':13} TITLE"
     print(header)
     for chores in (False, True):
         items = [t for t in sorted(shown.values(), key=lambda t: (t["level"], -t["dependents"], t["id"]))
@@ -1047,7 +1175,7 @@ def cmd_list(a):
             print(f"\nChores (optional, only taken when no required task is ready):\n{header}")
         for t in items:
             st = "HOLD" if t["hold"] else "stale" if t["stale"] else t["status"]
-            print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} "
+            print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} {t['difficulty']:<4} "
                   f"{'yes' if t['ready'] else '-':6} {t['kind']:13} {t['title']}")
         if not chores:
             print(f"\nrequired done: {progress(ts)}")
@@ -1058,15 +1186,18 @@ def cmd_next(a):
     if frozen():
         return print(f"FROZEN: {frozen()}\nThe board is frozen while humans change the plan: claim nothing new. "
                      "Finish a task you already own; otherwise stop.")
-    ts = analyze(load())
-    r, who = offered(ts), me()
+    ts, why = analyze(load()), []
+    r, who = offered(ts, why), me()
     if not r:
-        print("no ready tasks (all claimed, done, or blocked)")
+        print("no ready tasks (all claimed, done, or blocked)" if not why else "no ready task for this agent's models")
     for t in r[:a.n]:
         stale = f"  (stale: takeover from {t['owner']})" if t["stale"] else ""
         gave_up = "  (you gave it up: leave it to another agent if you can)" if t["id"] in avoided() else ""
         busy = "".join(f"  (same files as {o['id']}, in progress: {', '.join(p)})" for o, p in crowded(t, ts, who))
-        print(f"{t['id']:24} unblocks {t['dependents']:<3} prio {t['prio']}  {t['title']}{stale}{gave_up}{busy}")
+        print(f"{t['id']:24} unblocks {t['dependents']:<3} prio {t['prio']}  diff {t['difficulty']}  "
+              f"{t['title']}{stale}{gave_up}{busy}")
+    for w in why:
+        print(f"hidden: {w}")
 
 
 def cmd_claim(a):
@@ -1074,10 +1205,11 @@ def cmd_claim(a):
     if frozen() and not a.force:
         sys.exit(f"FROZEN: {frozen()}\nThe board is frozen while humans change the plan: claim nothing new, "
                  "stop. (Humans: --force claims anyway.)")
-    ts = analyze(load())
-    tid = a.id or (offered(ts)[0]["id"] if offered(ts) else None)
+    ts, why = analyze(load()), []
+    r = [] if a.id else offered(ts, why)  # by explicit id: no model filter, no reservation
+    tid = a.id or (r[0]["id"] if r else None)
     if not tid or tid not in ts:
-        sys.exit("no such / no ready task")
+        sys.exit("no such / no ready task" + "".join(f"\nhidden: {w}" for w in why))
     who = a.who or me()
     prev = {}
 
@@ -1635,7 +1767,18 @@ def cmd_redo(a):
     if remote():
         delete_wip(a.id, b)  # the conflicting backup: its work is in the attempt now
     git("reset", "-q", "--hard", base)
-    _, err = update(a.id, f"redo: {a.id} attempt {n + 1} by {me()}", owned_by_me, attempts=n + 1)  # for the board
+    up = {}
+
+    def guard(t):  # the attempt failed on this model: the next one runs on a stronger one
+        err = owned_by_me(t)
+        if not err:
+            up.clear()
+            up.update(escalated(t))
+            if up:
+                set_fields(t, difficulty=up["difficulty"])
+        return err
+    _, err = update(a.id, f"redo: {a.id} attempt {n + 1} by {me()}", guard, attempts=n + 1,  # for the board
+                    append=lambda t: f"- redo by {me()}: attempt {n + 1}" + (f" {up['line']}" if up else ""))
     ref = f"{remote()}/{b}" if remote() else b
     if err:
         sys.exit(f"REFUSED: {err}. Your attempt is saved as {ref}; the task is no longer yours: stop working on it.")
@@ -1712,6 +1855,13 @@ def save_work(tid):
     return ts
 
 
+def escalated(t):
+    """Fields that raise t's difficulty by one (max 4) after a failed attempt (a counted release, a redo), so
+    the next attempt runs on a stronger model; `line` says so for the task's log. {} if it is 4 already."""
+    d = t["difficulty"]
+    return {} if d >= max(DIFFICULTIES) else dict(difficulty=d + 1, line=f"(difficulty {d} -> {d + 1})")
+
+
 def give_back(tid, verb, note, force=False, count=True, extra=None, **fields):
     """Release a task (status todo, no owner) with a note. Counts releases: the MAX_RELEASES-th puts
     the task on hold, so a task nobody can finish stops bouncing between agents."""
@@ -1722,14 +1872,20 @@ def give_back(tid, verb, note, force=False, count=True, extra=None, **fields):
         n = t["releases"] + (1 if count else 0)
         auto = count and not fields.get("hold") and n >= MAX_RELEASES
         held["auto"] = auto
-        return dict(fields, releases=n, **({"hold": f"given back {n} times; last: {note}"[:200]} if auto else {}))
+        up = escalated(t) if verb == "release" and count else {}  # it failed on this model: a stronger one next
+        held["line"] = up.pop("line", "")
+        return dict(fields, releases=n, **up, **({"hold": f"given back {n} times; last: {note}"[:200]} if auto else {}))
 
     def guard(t):
         err = None if force else owned_by_me(t)
         if not err:
             set_fields(t, **fields_for(t))
         return err
-    t, err = update(tid, f"{verb}: {tid} by {me()}", guard, append=f"- {verb} by {me()}: {note}" if note else None,
+
+    def line(t):
+        text = " ".join(filter(None, (note, held.get("line"))))
+        return f"- {verb} by {me()}: {text}" if text else None
+    t, err = update(tid, f"{verb}: {tid} by {me()}", guard, append=line,
                     extra=extra, status="todo", owner="", lease_until="", extended="")
     if err:
         sys.exit(f"REFUSED: {err}. Use --force for someone else's task.")
@@ -1782,8 +1938,12 @@ def parse_split(text):
         if not m:
             sys.exit(f"bad section header '## {head}': want '## <id>: <title>' (id: a-z, 0-9, -)")
         deps = re.search(r"^deps:\s*(.*)$", body, re.M)
-        body = re.sub(r"^deps:.*\n?", "", body, flags=re.M).strip()
+        diff = re.search(r"^difficulty:\s*(.*?)\s*$", body, re.M)
+        if diff and diff.group(1) not in map(str, DIFFICULTIES):
+            sys.exit(f"bad 'difficulty: {diff.group(1)}' in section '{m.group(1)}': want 1, 2, 3 or 4")
+        body = re.sub(r"^(deps|difficulty):.*\n?", "", body, flags=re.M).strip()
         subs.append(dict(id=m.group(1), title=m.group(2).strip(), body=body,
+                         difficulty=int(diff.group(1)) if diff else None,
                          deps=[d.strip() for d in deps.group(1).split(",") if d.strip()] if deps else []))
     return subs
 
@@ -1819,7 +1979,9 @@ def cmd_split(a):
             crit = f"\n## Acceptance criteria\n- [{crit.rstrip()}\n" if crit else ""
             # subtasks keep the kind (a split chore stays optional work); a feature needs no kind: line
             kind = "" if t["kind"] == DEFAULT_KIND else f"kind: {t['kind']}\n"
-            write(p, f"---\ntitle: {s['title']}\nstatus: todo\nowner:\ndeps: [{deps}]\n{kind}prio: {t['prio']}\n"
+            diff = s["difficulty"] or t["difficulty"]  # the parent's, unless the split file says otherwise
+            write(p, f"---\ntitle: {s['title']}\nstatus: todo\nowner:\ndeps: [{deps}]\n{kind}difficulty: {diff}\n"
+                     f"prio: {t['prio']}\n"
                      f"parent: {a.id}\n---\n## Goal\nPart of `{a.id}` ({t['title']}), which was split.\n"
                      f"{goal.strip()}\n{crit}\n## Notes\n- Work done on `{a.id}` before the split is on "
                      f"`origin/{wip_branch(a.id)}` (if it exists): merge it first if your part builds on it.\n")
@@ -2051,9 +2213,9 @@ def cmd_graph(a):
             if not items:
                 break
             md += ["", "## Chores", "", "Optional extras, only taken when no required task is ready.", ""]
-        md += ["| Task | Status | Owner | Unblocks | Ready | Kind |", "|---|---|---|---|---|---|"]
+        md += ["| Task | Status | Owner | Unblocks | Difficulty | Ready | Kind |", "|---|---|---|---|---|---|---|"]
         for t in items:
-            md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | "
+            md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | {t['difficulty']} | "
                       f"{'yes' if t['ready'] else ''} | {t['kind']} |")
     (ROOT / "BOARD.md").write_text("\n".join(md) + "\n")
     board().write(sys.modules[__name__], ROOT / "board.html", board_name() or "HEAD", ts=ts)
@@ -2153,6 +2315,8 @@ def main():
                    "starts with the kind's template (templates/kinds/<kind>.md)")
     s.add_argument("--chore", action="store_true", help="same as --kind chore: optional extra work (more tests, "
                    "a small behaviour-preserving refactor), only offered when no required task is ready")
+    s.add_argument("--difficulty", type=int, choices=DIFFICULTIES, help="1 mechanical (Haiku), 2 normal (Sonnet, "
+                   "the default), 3 hard (Opus), 4 needs the best available model (Fable)")
     s.set_defaults(f=cmd_new)
     s = sp.add_parser("list"); s.add_argument("--status"); s.add_argument("--kind", help="only this kind")
     s.set_defaults(f=cmd_list)

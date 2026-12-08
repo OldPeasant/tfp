@@ -121,7 +121,46 @@ If you choose nothing, the task is released for another agent with a generic not
 REVIEW_EXTEND = ('   - Nearly done (one more session will finish it): '
                  '`python tasks.py extend {id} --note "<what is left>"`\n')
 PUSH_FAIL_SESSIONS = 3  # sessions in a row whose `done` fails with the same push error: then blocked
-JOB_NEW = "Run `python tasks.py claim` (no id = best ready task). If it reports LOST RACE, run it again."
+JOB_CLAIMED = "\nThe runner claimed it for you just now (difficulty {d}); `tasks.py claim` said:\n{said}"
+# Models: the runner claims a task itself, then runs the session on the model for the task's difficulty (one
+# place: MODEL_MAP, overridable with --model-map). --models lists the models this agent may use; tasks.py reads
+# them from AGENT_MODELS to pick fitting tasks (and to keep difficulty-4 tasks for agents with a level-4 model).
+DEFAULT_MODELS = "haiku,sonnet,opus"
+MODEL_MAP = {1: "haiku", 2: "sonnet", 3: "opus", 4: "claude-fable-5-1"}  # difficulty -> `claude --model` value
+
+
+def model_map(spec):
+    """MODEL_MAP with the overrides of --model-map ("1=haiku,4=claude-fable-5-1"); exits on a malformed one."""
+    out = dict(MODEL_MAP)
+    for part in filter(None, (p.strip() for p in (spec or "").split(","))):
+        k, _, v = part.partition("=")
+        if k.strip() not in ("1", "2", "3", "4") or not v.strip():
+            sys.exit(f"bad --model-map entry '{part}': want <difficulty 1-4>=<model>, e.g. 4=claude-fable-5-1")
+        out[int(k)] = v.strip()
+    return out
+
+
+def model_list(spec, level):
+    """The model names of --models ("haiku,sonnet,opus"); exits if one has no known level (`level`: tasks.model_level)."""
+    models = [m.strip() for m in (spec or "").split(",") if m.strip()]
+    bad = [m for m in models if not level(m)]
+    if not models or bad:
+        sys.exit(f"bad --models '{spec}': want a comma-separated list of haiku, sonnet, opus, fable (or full model "
+                 f"names containing one of them)" + (f"; unknown: {', '.join(bad)}" if bad else ""))
+    return models
+
+
+def session_model(difficulty, models, mapping, level):
+    """The `--model` for a task of `difficulty`: the level the difficulty asks for if the agent has a model of it,
+    else the nearest stronger level it has, else its strongest; mapped through `mapping` (MODEL_MAP)."""
+    have = sorted({level(m) for m in models} - {None})
+    lv = difficulty if difficulty in have else next((l for l in have if l > difficulty), have[-1])
+    return mapping[lv]
+
+
+def has_model_flag(cmd):
+    """True if an agent command line already chooses a model (--model x / --model=x): the runner adds none."""
+    return any(x == "--model" or x.startswith("--model=") for x in shlex.split(cmd, posix=not WINDOWS))
 
 
 def sh(*a, cwd=None, env=None):
@@ -349,12 +388,13 @@ def finish_flag(base, name):
     return base / "logs" / f"{name}.finish"
 
 
-def agent_argv(cmd, prompt):
+def agent_argv(cmd, prompt, model=None):
+    """The session's argv: cmd, `--model <model>` (unless cmd chooses one itself), then the prompt."""
     argv = shlex.split(cmd, posix=not WINDOWS)
     if WINDOWS:
         argv = [x[1:-1] if len(x) > 1 and x[0] == x[-1] == '"' else x for x in argv]
     argv[0] = shutil.which(argv[0]) or argv[0]  # Windows: finds claude.exe (PATHEXT)
-    return [*argv, prompt]
+    return [*argv, *(["--model", model] if model and not has_model_flag(cmd) else []), prompt]
 
 
 def default_cmd(root):
@@ -386,6 +426,8 @@ def cmd_start(a):
     if not (root / "tasks.py").exists() or not (list((root / "tasks").glob("*.md")) or on_board_branch(root)):
         sys.exit("need tasks.py and tasks/*.md committed in the repo (or on branch board: tasks.py board init)")
     branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=root).stdout.strip()
+    models = ",".join(model_list(a.models, import_tasks(HERE).model_level))
+    model_map(a.model_map)  # validate before anything starts
     cmd = a.cmd or os.environ.get("AGENT_CMD") or (YOLO_CMD if a.yolo else default_cmd(root))
     base = base_dir(root)
     (base / "logs").mkdir(parents=True, exist_ok=True)
@@ -408,7 +450,8 @@ def cmd_start(a):
         log = open(base / "logs" / f"{name}.log", "a", encoding="utf-8")
         argv = [sys.executable, str(Path(__file__).resolve()), "run", name, str(clone), "--owner", owner,
                 "--cmd", cmd, "--timeout", str(a.timeout), "--lease", str(a.lease), "--limit-wait", str(a.limit_wait),
-                "--task-budget", str(a.task_budget), "--avoid", str(a.avoid), "--blocked-retry", str(a.blocked_retry)]
+                "--task-budget", str(a.task_budget), "--avoid", str(a.avoid), "--blocked-retry", str(a.blocked_retry),
+                "--models", models, "--model-map", a.model_map or ""]
         io = dict(stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         try:  # Windows: leave the terminal's job object too, if allowed, so closing the terminal is safe
             proc = subprocess.Popen(argv, **io, **detached(breakaway=True))
@@ -452,6 +495,8 @@ def cmd_status(a):
         finishing = alive(s["pid"]) and finish_flag(base_dir(root), name).exists()
         print(f"{name}: {'ALIVE' if alive(s['pid']) else 'stopped':7}{' (finishing, then stops)' if finishing else ''} working on {mine or '-'}  finished {done}  | "
               f"{doing or last}")
+        if isinstance(sj.get("models"), list) and sj["models"]:
+            print(f"{'':9}models: {','.join(map(str, sj['models']))}")
         if limits_line(sj.get("limits")):  # the account's usage windows, from the last rate_limit_event
             print(f"{'':9}tokens: {limits_line(sj.get('limits'))}")
     n = {k: sum(1 for t in ts.values() if t["status"] == k) for k in tasks.STATUSES}
@@ -556,8 +601,11 @@ def cmd_run(a):
             (shim / "python").symlink_to(sys.executable)
         os.environ["PATH"] = f"{shim}{os.pathsep}{os.environ['PATH']}"
     tasks = import_tasks(clone)
+    models, mapping = model_list(a.models, tasks.model_level), model_map(a.model_map)
+    os.environ["AGENT_MODELS"] = ",".join(models)  # tasks.py (claim, next) picks tasks that fit them
     log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
-    log(f"{a.name} up as {a.owner}; lease {a.lease}s; cmd: {a.cmd}")
+    log(f"{a.name} up as {a.owner}; lease {a.lease}s; models {','.join(models)}; cmd: {a.cmd}"
+        + (" (chooses its own --model)" if has_model_flag(a.cmd) else ""))
     if not hb.exists():
         origin = sh("git", "remote", "get-url", "origin", cwd=clone).stdout.strip()
         branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=clone).stdout.strip()
@@ -593,7 +641,8 @@ def cmd_run(a):
                     log(f"backup of {tid} skipped: wip/{tid} has commits this clone doesn't have (merge them)")
         return lost
 
-    status = dict(owner=a.owner, state="starting", task=None, doing=None, doing_at=None, updated=0, limits=None)
+    status = dict(owner=a.owner, state="starting", task=None, doing=None, doing_at=None, updated=0, limits=None,
+                  models=models)  # other agents' tasks.py reads `models`: difficulty-4 tasks wait for a fable agent
     pushed = [0.0, None]
     status_file = clone.parent / "logs" / f"{a.name}.status.json"
     try:  # the account's usage windows from our last run: still valid until they reset (chore_budget)
@@ -749,6 +798,24 @@ def cmd_run(a):
     # pushes; the retry is `hold <reason>` if there is one (see block()), else a release
     blocked = {}
     push_fails = {}  # task id -> [error, sessions in a row whose `done` failed to push with it]
+    claimed = {}  # task id -> what `claim` said (wip/<id> to merge, heads-ups): told to the task's first session
+
+    def claim_next():
+        """`tasks.py claim` (no id: the best ready task for our models; TASK_AVOID'ed ones last), retried when it
+        loses a race. Returns (task id, what claim said before the task file) or (None, why not)."""
+        env = {**os.environ, "TASK_AVOID": ",".join(sorted(avoid))}
+        out = ""
+        for _ in range(3):
+            p = sh(sys.executable, "tasks.py", "claim", cwd=clone, env=env)
+            out = (p.stdout + p.stderr).strip()
+            m = CLAIMED.search(out)
+            if m and not p.returncode:
+                log(f"claimed {m.group(1)}")
+                return m.group(1), out.split("\n---\n", 1)[0].strip()
+            if "LOST RACE" not in out and tasks.RACE_HINT not in out:
+                break
+        log(f"claim: {one_line(out, 300)}")
+        return None, out or "claim printed nothing"
 
     def shutdown(*_):  # `agents.py stop` (flag file, or SIGTERM on POSIX): end the session too
         if child[0] and child[0].poll() is None:
@@ -789,7 +856,7 @@ def cmd_run(a):
             os.environ["TASK_NO_CHORES"] = f"token budget: {no_chore}"
         else:
             os.environ.pop("TASK_NO_CHORES", None)
-        ready = tasks.ranked(ts)  # without chores under TASK_NO_CHORES
+        ready = tasks.ranked(ts, models)  # without chores under TASK_NO_CHORES; only tasks that fit our models
         if any(tasks.is_chore(t) for t in ready) and tasks.chore_refusal(ts):
             no_chore = no_chore or tasks.chore_refusal(ts)  # capacity: chores are offered only if nothing required is
             ready = []
@@ -837,6 +904,12 @@ def cmd_run(a):
             # pace improves as a window runs out; another agent's chore may finish or free a capacity slot
             idle(300 if no_chore else 60, state="waiting", doing=f"all required tasks done; no chore now: {one_line(why, 90)}")
             continue
+        if not mine and not ready and [t for t in tasks.ranked(ts, []) if not tasks.is_chore(t)]:
+            why = []  # required tasks are ready, just none for our models: wait for them, never "blocked"
+            tasks.ranked(ts, models, why)
+            log(f"ready tasks, none for this agent's models ({','.join(models)}): {'; '.join(why) or '-'}")
+            idle(30, state="waiting", doing=f"no ready task for models {','.join(models)}: {one_line('; '.join(why), 90)}")
+            continue
         if not mine and not ready:  # required work left, none of it (or a chore we may take) ready
             # chores are not what we wait for: neither held nor running ones count here
             on_hold = [t["id"] for t in required if t["status"] not in tasks.CLOSED and (t["hold"] or t["orphaned"])]
@@ -859,7 +932,21 @@ def cmd_run(a):
                 "leaving it to another agent for now")
             idle(30, state="waiting", doing="leaving tasks we gave up to other agents: " + ", ".join(sorted(avoid)))
             continue
-        job = JOB_RESUME.format(id=mine[0]["id"]) if mine else JOB_NEW
+        if not mine:  # claim here, not in the session: the session's model depends on the task's difficulty
+            tid, said = claim_next()
+            if tid:
+                spent[tid] = [0, 0]  # a fresh budget
+                claimed[tid] = said
+                held.add(tid)
+                publish(force=True, state="working", task=tid, doing=f"claimed {tid}", doing_at=int(time.time()))
+            else:
+                idle(30, state="waiting", doing=f"nothing claimed: {one_line(said, 100)}")
+            continue  # the next round resumes it (on the model for its difficulty)
+        diff = mine[0]["difficulty"]
+        model = None if has_model_flag(a.cmd) else session_model(diff, models, mapping, tasks.model_level)
+        job = JOB_RESUME.format(id=mine[0]["id"])
+        if mine[0]["id"] in claimed:
+            job += JOB_CLAIMED.format(d=diff, said=claimed.pop(mine[0]["id"]))
         if mine and tasks.merge_state():
             job += JOB_CONFLICT.format(op=tasks.merge_state(), files=" ".join(tasks.conflicted()) or "-")
         prompt = PROMPT.format(name=a.name, job=job)
@@ -872,8 +959,8 @@ def cmd_run(a):
                 review = (tid, extended)
                 prompt = REVIEW.format(name=a.name, id=tid, n=n, mins=int(secs // 60),
                                        extend="" if extended else REVIEW_EXTEND.format(id=tid))
-        log("session start: " + (f"REVIEW {review[0]} (over budget)" if review else
-                                 f"resume {mine[0]['id']}" if mine else "claim next"))
+        log("session start: " + (f"REVIEW {review[0]} (over budget)" if review else f"resume {mine[0]['id']}")
+            + f" (difficulty {diff}, model {model or 'chosen by --cmd'})")
         t0 = time.time()
         out = clone.parent / "logs" / f"{a.name}.session.txt"
         publish(force=True, state="working", task=mine[0]["id"] if mine else None, error=None,
@@ -903,7 +990,7 @@ def cmd_run(a):
 
         with open(out, "w", encoding="utf-8") as f, open(out, encoding="utf-8", errors="replace") as reader:
             env = {**os.environ, "TASK_AVOID": ",".join(sorted(avoid))}  # claim without id skips these
-            child[0] = p = subprocess.Popen(agent_argv(a.cmd, prompt), cwd=clone, stdout=f, env=env,
+            child[0] = p = subprocess.Popen(agent_argv(a.cmd, prompt, model), cwd=clone, stdout=f, env=env,
                                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **detached())
             why = None
             while p.poll() is None:
@@ -996,6 +1083,10 @@ def main():
                    "budget to other agents before it may claim it again")
     s.add_argument("--blocked-retry", type=int, default=1800, help="seconds between retries of a task whose "
                    "pushes the remote refuses (blocked: no sessions on it meanwhile)")
+    s.add_argument("--models", default=DEFAULT_MODELS, help="models these agents may use (comma-separated: haiku, "
+                   "sonnet, opus, fable); each task runs on the one for its difficulty")
+    s.add_argument("--model-map", default="", help="override the difficulty -> model mapping, e.g. "
+                   "1=haiku,2=sonnet,3=opus,4=claude-fable-5-1")
     s.set_defaults(f=cmd_start)
     sp.add_parser("status").set_defaults(f=cmd_status)
     s = sp.add_parser("stop"); s.set_defaults(f=cmd_stop)
@@ -1007,6 +1098,7 @@ def main():
     s.add_argument("--cmd", required=True); s.add_argument("--timeout", type=int, default=1800)
     s.add_argument("--limit-wait", type=int, default=900); s.add_argument("--task-budget", type=int, default=2)
     s.add_argument("--avoid", type=int, default=300); s.add_argument("--blocked-retry", type=int, default=1800)
+    s.add_argument("--models", default=DEFAULT_MODELS); s.add_argument("--model-map", default="")
     s.set_defaults(f=cmd_run)
     a = p.parse_args(); a.f(a)
 
