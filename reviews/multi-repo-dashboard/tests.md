@@ -160,3 +160,128 @@ its agents and recovers after restart, hold text over dropped deps, name suffix 
 restarted local agent `starting`, `GIT_SSH` + `core.sshCommand` and case-insensitive BatchMode). No production
 defects found. Coverage could not be measured (`coverage` not installed). `.taskcheck` not run (permission
 denied); the parent must run it.
+
+# Round 3: final pass after review round 2 (SIGHUP fix)
+
+Date: 2026-12-08
+
+Task: multi-repo-dashboard - Combined dashboard: one view of the boards and agents of several repos
+
+Scope: the fix commit for review round 2 CR-1. Task base 6566527663926f413d8d48ee5f376005953edd5c (from the
+parent), task commits `git log 6566527..HEAD`. The parent gave me bf89e4fab0bfe5852f5d4c198de0ae77d6434598.
+During this pass the branch was rebased to 44e5891436fdfcbb5342494d9c134573c5b6a417. `git diff --stat
+bf89e4f 44e5891` touches only `tasks/multi-repo-dashboard.md` and `tasks/p1-priorities.md`, so the code is the
+same in both revisions. Production change in scope: `dashboard/server.py` `main_combined`. A SIGHUP handler,
+like the SIGTERM one, now calls `sys.exit(0)`, so the `atexit` `stop_all` stops the child dashboards (which run
+in their own sessions) and removes their logs. The new test is
+`CombinedAgents.test_8_closing_the_terminal_stops_every_repo_dashboard`.
+
+Snapshot (sha256, same before and after the run, no uncommitted changes under `dashboard/`):
+`dashboard/server.py` b4d1060858d55db067d0c9b627692b4ddb13e3c13e83401981a3c2170d7d556e,
+`dashboard/test_dashboard.py` e5e61705590847d1d60d066790fdf1bc054513b5d68bd003fca1fdd8bef76b5f.
+
+Requirements: `reviews/multi-repo-dashboard/review.md` (round 2, CR-1) and `fixes.md`. Closing the terminal or
+ssh session must not leave the child dashboards running or their temp logs behind.
+
+## Test files changed (round 3)
+
+None. No test was added in this round, because the existing new test covers the behaviour (see below).
+
+## Adequacy of the new test
+
+`test_8` starts a real combined dashboard with two `--repo` sandboxes on free ports. It waits until both
+children answer through `/api/overview`, records the new child log, and sends a real `SIGHUP` to the overview
+process. Then it asserts that:
+
+- the process exits;
+- no child port accepts connections;
+- the new log files are gone.
+
+It is skipped only where `signal.SIGHUP` does not exist (Windows), which matches the `getattr` guard in the
+production code.
+
+If the handler were missing, Python's default SIGHUP action would kill the overview at once without running
+`atexit`. The children run in their own sessions (`start_new_session`) and are not signalled, so they would
+keep serving and keep their logs, and both final assertions would fail. The `assertEqual(len(logs), 1)` check
+before the signal stops the log assertion from passing on an empty set.
+
+Mutation run: **not done**. Editing `dashboard/server.py` to remove the handler temporarily was denied by the
+session's permissions. So was writing a `sitecustomize.py` mutant harness outside the repo. The argument above
+is based on reading the code and was not executed. `git status` and the sha256 above confirm that
+`dashboard/server.py` is unchanged.
+
+Minor, not a gap: the test does not assert exit status 0 after SIGHUP. Cleanup is the observable requirement,
+and that is asserted.
+
+## Requirement coverage (round 3)
+
+| Requirement | Tests | Command | Result |
+|---|---|---|---|
+| CR-1: SIGHUP on the overview stops every child dashboard and removes their logs | `CombinedAgents.test_8_closing_the_terminal_stops_every_repo_dashboard` | `python3 -I dashboard/test_dashboard.py` | Pass |
+| SIGTERM cleanup unchanged (regression) | `CombinedAgents.test_9_stopping_the_overview_stops_every_repo_dashboard` | `python3 -I dashboard/test_dashboard.py` | Pass |
+| Rest of the task's behaviour (regression) | the other 41 tests in the suite | `python3 -I dashboard/test_dashboard.py` | Pass |
+
+## Full test execution (round 3)
+
+Command (working dir `/home/eric/work/tfp-agents/agent-3`):
+
+`python3 -I /home/eric/work/tfp-agents/agent-3/dashboard/test_dashboard.py`
+
+Result: Pass. `Ran 43 tests in 26.279s`, `OK`, exit 0, at 44e5891 (dashboard code identical to bf89e4f). Only
+the existing `ResourceWarning` noise from `Jobs.run`, which comes from earlier code, not from this commit.
+
+## .taskcheck (round 3)
+
+Not run by the test-writer. The parent must run it.
+
+## Bugs found (round 3)
+
+None.
+
+## Coverage (round 3)
+
+Status: unavailable. `python3 -m coverage --version` -> `/usr/bin/python3: No module named coverage`. The
+project has no coverage configuration, and I may not install it.
+
+Metric: whole-file coverage of task-changed production files - not measured.
+Changed-line coverage: not measured.
+
+Evidence:
+- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: multi-repo-dashboard; base
+  6566527663926f413d8d48ee5f376005953edd5c; tests run at 44e5891436fdfcbb5342494d9c134573c5b6a417 (a rebase of
+  bf89e4f; only `tasks/` differs); commits `git log 6566527..HEAD` (from the parent)
+- Source/test snapshot identifier: sha256 values above (committed, no uncommitted `dashboard/` changes)
+- Exact included files: would be `dashboard/server.py`; `dashboard/web/src/app/*.ts` has no test runner;
+  `dashboard/app/*` is build output (excluded)
+- Provider/version, command, working directory, and test selection: none available
+- Run start/completion time and exit status: N/A
+- Generated report paths and report hashes/run identifier: N/A
+- Evidence outputs are fresh and inputs stayed unchanged: N/A (no coverage output)
+- Final run after latest test additions and production fixes: yes for the test suite; N/A for coverage
+
+| Changed file | Statements | Branches | Functions | Lines |
+|---|---:|---:|---:|---:|
+| `dashboard/server.py` | N/A (not measured) | N/A | N/A | N/A |
+
+Manual inspection of the new lines (not a measurement):
+
+| File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
+|---|---|---|
+| `dashboard/server.py` `main_combined` SIGHUP loop, `sig is not None` true branch for SIGHUP | CR-1 cleanup on a closed terminal | Exercised by `test_8` (real SIGHUP) |
+| `dashboard/server.py` `main_combined` `sig is None` branch (no SIGHUP) | Windows startup must not crash | Not tested: needs Windows; the `getattr` guard is trivial |
+| Earlier gaps (`Repo.stop()` kill after timeout, `Repo.loop()` exception, browser opening, `main()` without `--repo`) | see the round 2 table above | Unchanged, still not tested |
+
+## Unable to test (round 3)
+
+- Mutation proof that `test_8` fails without the handler: permission denied for both the temporary production
+  edit and the external harness (see "Adequacy of the new test").
+- The Windows path without SIGHUP: no Windows here.
+- A real terminal or ssh session closing (as opposed to a direct `SIGHUP` to the process): the test sends the
+  signal the kernel would deliver. It does not open a real pty session.
+
+## Summary (round 3)
+
+No more tests were needed. The new `test_8` covers the SIGHUP cleanup behaviour, and the full suite passes
+(43 tests, OK) at 44e5891, whose code is identical to bf89e4f. No production defects found. Coverage could
+not be measured (`coverage` not installed). The mutation run was not possible under this session's
+permissions. `.taskcheck` is left to the parent.

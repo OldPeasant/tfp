@@ -62,3 +62,79 @@ None.
 ## Review conclusion
 
 Material issues found; fix before completing the task. CR-1 (P2) is a cleanup regression introduced by the CR-5 fix. It should be fixed and covered by a test. CR-2 (P3) is optional. CR-1..CR-5 of the first review are otherwise resolved correctly, and the GIT_SSH_COMMAND / core.sshCommand handling, the dead-child state and the single-repo mode show no new problems.
+
+---
+
+# Code Review (round 3: final code)
+
+Date: 2026-12-08
+
+Task: multi-repo-dashboard - Combined dashboard: one view of the boards and agents of several repos
+
+Scope: the whole task diff `git diff 6566527 bf89e4f -- dashboard/` (server.py, test_dashboard.py, README.md, web/src). For `dashboard/app` I only checked that the built bundle is present and that `index.html` references it (`main-SB64KNIY.js`, `styles-47Y7PGKS.css`). The focus is the round-2 CR-1 fix in bf89e4f (SIGHUP in `main_combined`) and its test.
+
+Reviewed revision: bf89e4fab0bfe5852f5d4c198de0ae77d6434598
+
+Requirements:
+- Task acceptance criteria, notes and assumptions (`python tasks.py show multi-repo-dashboard`)
+- AGENTS.md (this repository has no SPEC.md, docs/ARCHITECTURE.md or docs/QUALITY.md)
+- dashboard/README.md and the conventions in dashboard/server.py and dashboard/web
+- Parent instructions: review the whole task diff, with CR-2 of round 2 left open by decision (recorded as an assumption)
+
+Git range:
+- Branch: main
+- HEAD: 44e5891436fdfcbb5342494d9c134573c5b6a417. This is bf89e4f rebased. `git diff --stat bf89e4f HEAD` shows only `tasks/multi-repo-dashboard.md` and `tasks/p1-priorities.md`, so the code is identical to bf89e4f.
+- Base/start: 6566527663926f413d8d48ee5f376005953edd5c
+- Commits reviewed: 7 (563dc06, 00d6e28, cfcbf29, 4ac23b5, c0ecae1, 373c694, bf89e4f, as listed by the parent)
+- Uncommitted changes: none in tracked files. Untracked `.scratch/`, which is not reviewed.
+
+Summary: 0 P0, 0 P1, 0 P2, 2 P3
+
+Validation I ran:
+- `python3 -I dashboard/test_dashboard.py CombinedAgents`: 5 tests OK, including `test_8_closing_the_terminal_stops_every_repo_dashboard`.
+- `python3 -I dashboard/test_dashboard.py`: 43 tests OK in about 26 s. It also printed one `ResourceWarning: unclosed <socket>` at exit, the same one reported earlier.
+- I could not run a small check of SIGHUP under `nohup`; that command was denied. CR-3 below is therefore based on documented POSIX `nohup` behaviour and Python `signal.signal` semantics, not on an executed reproduction.
+
+Status of round 2's findings:
+- CR-1 (SIGHUP leaves the children running): resolved. `main_combined` (server.py:808-811) now installs the `sys.exit(0)` handler for SIGHUP as well as SIGTERM, and is guarded for platforms without SIGHUP. `SystemExit` is raised in the main thread inside `serve_forever`. It is not caught by the `except KeyboardInterrupt`, so `atexit` runs `stop_all`, which terminates each child and removes its log. The new test starts its own overview on fresh ports, sends SIGHUP, and asserts three things: the overview exits, the child ports refuse connections, and the new log is gone. Without the handler, the default SIGHUP action would kill the overview before `atexit` runs and leave the children listening, so the test would catch a regression. It passes here.
+- CR-2 (a hung but running child keeps its last board): still open by the parent's decision, recorded as an assumption. I did not report it again in this round.
+
+Acceptance criteria (checked against the code; the parent records the evidence):
+- Several `--repo` values switch to `main_combined`. With one or none, the code path is the same as before, and the single-repo tests still pass.
+- The overview shows each repo's progress, counts per status, holds, stale tasks, live agents, and a link to its board.
+- The combined agents table is qualified by repo and keyed by port and owner, and shows remote status-branch agents.
+- Each repo is a separate child process with its own fetch loop. Failures are shown per repo.
+- "Waiting for you" lists holds and stale tasks from all repos.
+- `test_dashboard.py` covers several repos, one failing repo and the single-repo mode. The built app is committed.
+
+## P0 Critical
+
+None.
+
+## P1 High
+
+None.
+
+## P2 Medium
+
+None.
+
+## P3 Low
+
+- [ ] **CR-3 | Under `nohup`, the new SIGHUP handler now stops the overview when the terminal closes**
+    - File: `dashboard/server.py:809-811`
+    - Category: Correctness
+    - Problem: `nohup` starts the program with SIGHUP set to SIG_IGN. `signal.signal(signal.SIGHUP, ...)` replaces that disposition without checking it. So `nohup python dashboard/server.py --repo A --repo B &` now exits cleanly, children included, when the terminal or ssh session closes. Before bf89e4f it kept running. The single-repo mode does not install the handler, so it still survives `nohup` as before.
+    - Why it matters: Someone who starts a long-lived combined dashboard with `nohup` on a shared machine loses it when they log out, and the reason is not obvious. `setsid`, tmux and screen are not affected.
+    - Suggested fix: Install the SIGHUP handler only if `signal.getsignal(signal.SIGHUP)` is not `signal.SIG_IGN`. SIGTERM can stay as it is.
+
+- [ ] **CR-4 | `test_8` leaks its child dashboards when it fails**
+    - File: `dashboard/test_dashboard.py:958-993`
+    - Category: Tests
+    - Problem: The test's `finally` block only kills the overview process (`proc.kill()`, SIGKILL). If an assertion fails, or the overview does not exit on SIGHUP (the regression this test guards against), SIGKILL skips `atexit`. The two children run in their own sessions, so they stay alive on their ports, and their temp logs stay too. That is the leak under test, now caused by the test itself.
+    - Why it matters: This only happens when the test fails. A failing run then leaves dashboard processes behind on the developer's machine, and they can confuse the next run.
+    - Suggested fix: In `finally`, after killing the overview, terminate anything still listening on `ov["repos"][i]["port"]`. Alternatively, send SIGTERM first and use SIGKILL only as a fallback. Another option is to find the children through `pgrep -f "server.py --repo ... --port <child port>"` and kill them.
+
+## Review conclusion
+
+No material issues found. Round 2's CR-1 is fixed correctly and covered by a passing test. The full dashboard suite passes (43 tests). CR-3 and CR-4 are optional P3 improvements. CR-2 of round 2 remains open by the parent's recorded decision.
