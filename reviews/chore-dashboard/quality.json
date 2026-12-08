@@ -1,6 +1,6 @@
 {
   "task_id": "chore-dashboard",
-  "reviewed_revision": "dd6c2c3e5600dbfad15ad50f42db15ef1cd5e3c1",
+  "reviewed_revision": "a13117e9743dffc1b939b040ba4f67044150f541",
   "base_commit": "eff83699eff33c0eb0ce6865d050c7704a864a70",
   "helpers": {
     "test-writer": {"result": "completed: .taskcheck pass, test_board_limits.py 21 passed, npm run build reproduces the committed bundle; no new tests, no defects", "report": "reviews/chore-dashboard/tests.md"},
@@ -17,6 +17,7 @@
   "validation": [
     {"command": "cd dashboard/web && npm ci && npm run build", "result": "clean build, committed in f7e2770"},
     {"command": "dashboard/server.py --ref HEAD + firefox --headless --screenshot #agents / #board (fake status ref with limits, worktree with 2 chores)", "result": "5h 82% / 7d 31% bars with reset times; 7/21 done, 0 ready, chores 1/2 done, separate Chores section"},
-    {"command": "sh .taskcheck (test-writer, at dd6c2c3)", "result": "pass"}
+    {"command": "sh .taskcheck (test-writer, at dd6c2c3)", "result": "pass"},
+    {"command": "sh .taskcheck (parent, after merging main with test_agent_settings.py)", "result": "pass (tests/test_overbudget.py failed once under load during done, then passed 3 times alone; unrelated to this task)"}
   ]
 }
