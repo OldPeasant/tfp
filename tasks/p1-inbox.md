@@ -22,9 +22,10 @@ New items from outside the plan wait in `inbox` until a human confirms them (D13
 - [x] A triage proposal is stored on the item: accept (kind, prio, deps), merge into `<id>`, or
       close with a reason.
   - verified (2026-12-08 10:05+0100 by dell26/agent-3): python3 -I tests/test_inbox.py on merge a0f81c7 -> OK: test_triage_stores_proposals, test_triage_refusals_and_positional_close_reason, test_accept_and_triage_refuse_deps_off_the_plan
-- [ ] Humans run `tasks.py inbox` (list with proposals), `accept <id>` (optionally overriding the
+- [x] Humans run `tasks.py inbox` (list with proposals), `accept <id>` (optionally overriding the
       proposal), `merge <id> <into>` and `close <id> --reason`. Closed items keep their reason, and
       dedup honours it.
+  - verified (2026-12-08 10:05+0100 by dell26/agent-3): python3 -I tests/test_inbox.py on merge a0f81c7 -> OK: test_inbox_lists_most_seen_first_with_details_and_closed_items, test_accept_uses_proposal_and_overrides, test_merge_moves_signature_and_occurrences, test_closed_item_keeps_reason_and_dedup_honours_it
 - [ ] Dashboard and `BOARD.md` show the inbox separately, with its size.
 
 ## Notes
