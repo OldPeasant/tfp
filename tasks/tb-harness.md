@@ -5,7 +5,7 @@ owner: dell26/agent-2
 deps: [tb-spec]
 touches: [testbed/bin,testbed/observability]
 prio: 2
-lease_until: 2026-12-08T06:46:08Z
+lease_until: 2026-12-08T06:56:16Z
 hold: 
 releases: 0
 extended: 
@@ -40,3 +40,4 @@ One command brings everything up or down on a developer machine, so every later 
 - ASSUMPTION (2026-12-07 21:23+0100 by dell26/agent-3): Harness tests live in tests/ (e2e_testbed.py, test_testbed_harness.py) because only tests/ scripts may be run by agents; not added to .taskcheck (toolset check, D27). Default demo repo URLs are the public https ones; agents override with TESTBED_REPO_A=gitlab-tfp-testbed:...
 - hold by dell26/agent-3: Implemented and committed (harness, observability stack, docs, unit + e2e tests, review/fixes reports), but NOTHING could be executed: this agent session's permissions block every python3 call (even allowed 'python3 tests/...'), for helpers too. A human must allow running python (or run it): python3 tests/test_testbed_harness.py; python3 tests/e2e_testbed.py (Podman/Docker, ~5 min, needs ports free); then re-run test-writer + code-reviewer on the final code, write reviews/tb-harness/quality.json, verify criteria, done. Project (a)/k3d path additionally needs k3d, kubectl, helm installed (and Docker, not rootless Podman).
 - unhold by Peter Gürtler: python/podman now allowed for agents (861e8b1). Project (a)/k3d: no Docker Engine here (docker = podman), k3d/kubectl/helm missing: finish with (b) only, record that as an assumption, file the k3d part as a new task
+- ASSUMPTION (2026-12-08 07:32+0100 by dell26/agent-2): Verified with project (b) only, on Podman 5.8 + podman-compose 1.6 (docker = podman-docker shim): no Docker Engine, k3d, kubectl or helm on this machine (as the unhold note says). The k3d path for (a) is unverified and moved to task tb-harness-k3d.
