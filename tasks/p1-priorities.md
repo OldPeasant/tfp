@@ -17,7 +17,8 @@ What is offered next follows the kind first (D29), then today's ranking within a
   - verified (2026-12-08 10:59+0100 by dell26/agent-1): python3 -I tests/test_priorities.py (test_kind_classes, test_class_beats_unblocks_and_prio, test_bug_and_feature_share_a_class_ranked_by_todays_rules, test_investigation_and_infra_share_a_class, test_cli_next_follows_the_kind_classes, test_hardest_first_stays_inside_the_kind_class, chore tests) + tests/test_chores.py, test_model_picking.py -> Ran 28 OK, 18 OK, 77 OK
 - [x] `incident` items are offered before anything else, also to a runner that is waiting on deps.
   - verified (2026-12-08 10:59+0100 by dell26/agent-1): python3 -I tests/test_priorities.py (test_incident_ranks_first_*, test_incident_offered_to_a_runner_waiting_on_deps, test_incident_not_left_to_weaker_models, test_incident_never_reserved_for_fable_agents, test_incident_stays_first_when_crowded_or_given_up, test_incident_does_not_stop_the_easier_fallback) -> 28 tests OK
-- [ ] `proposal` items are never offered for implementation.
+- [x] `proposal` items are never offered for implementation.
+  - verified (2026-12-08 10:59+0100 by dell26/agent-1): python3 -I tests/test_priorities.py (test_proposal_never_ranked, test_proposal_never_offered_or_claimed, test_proposal_is_not_required_ready_work) + tests/test_chore_runner.py (OnlyProposalLeft, OnlyForceClaimedProposalLeft) -> 28 OK, 46 OK
 - [ ] Tests cover each rule.
 
 ## Notes
