@@ -1,9 +1,40 @@
-{"permissions": {
-  "allow": ["Bash(python tasks.py:*)", "Bash(python3 tasks.py:*)", "Bash(python3 -I tests/:*)",
-            "Bash(python3 tests/:*)", "Bash(bash tests/:*)", "Bash(sh .taskcheck)",
-            "Bash(git:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(grep:*)", "Bash(find:*)", "Bash(head:*)",
-            "Bash(tail:*)", "Bash(wc:*)", "Bash(diff:*)", "Bash(mkdir:*)",
-            "Bash(docker:*)", "Bash(k3d:*)", "Bash(helm:*)", "Bash(kubectl:*)",
-            "Agent", "Task", "Skill"],
-  "deny":  ["Bash(git push:*)"]
-}}
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash tests/:*)",
+      "Bash(sh .taskcheck)",
+      "Bash(git:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)",
+      "Bash(diff:*)",
+      "Bash(mkdir:*)",
+      "Bash(docker:*)",
+      "Bash(k3d:*)",
+      "Bash(helm:*)",
+      "Bash(kubectl:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(node:*)",
+      "Bash(podman:*)",
+      "Bash(podman-compose:*)",
+      "Bash(docker-compose:*)",
+      "Bash(timeout:*)",
+      "Bash(sed:*)",
+      "Bash(sort:*)",
+      "Bash(curl:*)",
+      "Agent",
+      "Task",
+      "Skill"
+    ],
+    "deny": [
+      "Bash(git push:*)"
+    ]
+  }
+}
