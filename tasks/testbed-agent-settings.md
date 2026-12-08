@@ -1,10 +1,11 @@
 ---
 title: Testbed docs: commit the agents' rules as .claude/agent-settings.json, not settings.json
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-3
 deps: [agent-settings-file]
 touches: [testbed/README.md,testbed/project/README.md]
 prio: 2
+lease_until: 2026-12-08T07:12:07Z
 ---
 ## Goal
 
