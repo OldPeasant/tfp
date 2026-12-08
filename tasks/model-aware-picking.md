@@ -29,7 +29,8 @@ Difficulty
 - [x] Escalation: each `release` (not `--handoff`) and each `redo` raises the difficulty by one (max 4),
       recorded in the task's log line, so a task that failed on Sonnet runs on Opus next. `unhold` doesn't reset it.
   - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py (HEAD 85c5797) -> 77 OK; Escalation (3) and EscalationEdges (6: max 4, handoff, redo, unhold) pass
-- [ ] `list`, `next`, `BOARD.md` and board.html show the difficulty.
+- [x] `list`, `next`, `BOARD.md` and board.html show the difficulty.
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py (HEAD 85c5797) -> 77 OK (list/next/BOARD.md/board.html difficulty tests); python3 -I tests/test_kinds.py -> 25 OK; npx ng build in dashboard/web -> success, rebuilt dashboard/app bundle identical to committed (git status clean), board.ts renders 'difficulty N'
 
 Per-task model (runner)
 - [ ] `agents.py start ... --models <list>` (default `haiku,sonnet,opus`) sets the models the agent may use.
