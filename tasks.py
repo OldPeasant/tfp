@@ -22,9 +22,13 @@ if __name__ == "__main__" and os.name == "nt" and not sys.flags.utf8_mode:  # Wi
 
 ROOT = Path(os.environ.get("TASKS_ROOT", ".")).resolve()
 DIR = ROOT / "tasks"
-STATUSES = ["todo", "in_progress", "done", "dropped"]
+# inbox (D13): proposed from outside the plan (`propose`), waits for a human to accept, merge or close it;
+# never offered or claimed. Accepted -> todo; merged or closed -> dropped, with the reason in `closed:`.
+INBOX = "inbox"
+STATUSES = [INBOX, "todo", "in_progress", "done", "dropped"]
 CLOSED = ("done", "dropped")  # finished for the board: nothing left to do
-COLORS = {"todo": "#e5e7eb", "in_progress": "#fde68a", "done": "#86efac", "dropped": "#f3f4f6"}
+COLORS = {INBOX: "#dbeafe", "todo": "#e5e7eb", "in_progress": "#fde68a", "done": "#86efac", "dropped": "#f3f4f6"}
+DEDUP_DAYS = 30  # a signature seen again within this many days of its item closing counts as that item (TASK_DEDUP_DAYS)
 FREEZE = "FROZEN"  # tasks/FROZEN holds the reason while the board is frozen (no new claims)
 # "- ASSUMPTION (<when> by <who>): <text>", reviewed: "- ASSUMPTION (<when> by <who>) [confirmed <when> by <who>]: ..."
 # or "... [rejected <when> by <who>: <note>]: ..." (`confirm` / `reject` rewrite the line, so the history stays)
@@ -60,6 +64,12 @@ def parse_text(text, tid, path=None):
                 releases=int(meta.get("releases") or 0), subtasks=meta.get("subtasks", ""),
                 quality=meta.get("quality", ""), quality_reason=meta.get("quality_reason", ""),
                 kind=meta.get("kind") or DEFAULT_KIND,
+                # inbox items (D13): where they came from, dedup signatures, how often seen, the triage proposal,
+                # and for a closed one why (closed, closed_at, merged_into)
+                source=meta.get("source", ""), proposal=meta.get("proposal", ""),
+                signatures=[s.strip() for s in meta.get("signature", "").split(",") if s.strip()],
+                occurrences=int(meta.get("occurrences") or 0), closed=meta.get("closed", ""),
+                closed_at=meta.get("closed_at", ""), merged_into=meta.get("merged_into", ""),
                 deps=deps, touches=touches, prio=int(meta.get("prio", "2") or 2), body=body)
 
 
@@ -1029,7 +1039,7 @@ def kind_filter(a, ts):
 
 def progress(ts):
     """Required progress, chores excluded: 'done/total' over the required tasks that weren't dropped."""
-    req = [t for t in ts.values() if not is_chore(t) and t["status"] != "dropped"]
+    req = [t for t in ts.values() if not is_chore(t) and t["status"] not in ("dropped", INBOX)]
     return f"{sum(t['status'] == 'done' for t in req)}/{len(req)}"
 
 
@@ -1038,9 +1048,10 @@ def cmd_list(a):
     shown = kind_filter(a, ts)
     header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  {'KIND':13} TITLE"
     print(header)
+    inbox = [t for t in shown.values() if t["status"] == INBOX]  # not part of the plan yet: `inbox` lists them
     for chores in (False, True):
         items = [t for t in sorted(shown.values(), key=lambda t: (t["level"], -t["dependents"], t["id"]))
-                 if is_chore(t) == chores and not (a.status and t["status"] != a.status)]
+                 if is_chore(t) == chores and t["status"] != INBOX and not (a.status and t["status"] != a.status)]
         if chores:
             if not items:
                 break
@@ -1051,6 +1062,9 @@ def cmd_list(a):
                   f"{'yes' if t['ready'] else '-':6} {t['kind']:13} {t['title']}")
         if not chores:
             print(f"\nrequired done: {progress(ts)}")
+    if inbox and a.status in (None, INBOX):
+        print(f"\ninbox ({len(inbox)}, waiting for a human: python tasks.py inbox): "
+              + ", ".join(t["id"] for t in sorted(inbox, key=lambda t: t["id"])))
 
 
 def cmd_next(a):
@@ -1084,6 +1098,9 @@ def cmd_claim(a):
     def guard(t):
         if t["status"] == "dropped":
             return f"{tid} was dropped (the plan changed): pick another task: python tasks.py next"
+        if t["status"] == INBOX:  # also with --force: only a human's `accept` puts it on the plan
+            return (f"{tid} is in the inbox: not part of the plan until a human accepts it "
+                    f"(python tasks.py accept {tid}). Pick another task: python tasks.py next")
         if t["status"] != "todo" and not t["stale"]:
             return (f"LOST RACE: {tid} is already {t['status']} (owner: {t['owner']}). "
                     "Pick another task: python tasks.py next")
@@ -1866,12 +1883,20 @@ def cmd_drop(a):
 
 
 def cmd_undrop(a):
+    back = []
+
+    def extra(t):  # a closed or merged inbox item goes back to the inbox: only `accept` puts it on the plan
+        if t["closed"]:
+            set_fields(t, status=INBOX, closed="", closed_at="", merged_into="")
+            back.append(1)
+        return []
     _, err = update(a.id, f"undrop: {a.id} by {me()}",
                     lambda t: None if t["status"] == "dropped" else f"{a.id} is {t['status']}, not dropped",
-                    append=f"- undropped by {me()}: {a.note}" if a.note else None, status="todo", releases=0)
+                    append=f"- undropped by {me()}: {a.note}" if a.note else None, extra=extra, status="todo", releases=0)
     if err:
         sys.exit(err)
-    print(f"UNDROPPED {a.id}: back on the board; earlier work (if any) is on {wip_branch(a.id)}")
+    print(f"UNDROPPED {a.id}: back in the inbox (python tasks.py inbox)" if back else
+          f"UNDROPPED {a.id}: back on the board; earlier work (if any) is on {wip_branch(a.id)}")
 
 
 def cmd_freeze(a):
@@ -1885,6 +1910,287 @@ def cmd_freeze(a):
 
 def cmd_unfreeze(a):
     print("UNFROZEN: agents claim tasks again" if set_frozen(None) else "not frozen")
+
+
+# ---------- inbox (D13): proposed from outside the plan, confirmed by a human ----------
+ID_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def one_line(s):
+    return " ".join((s or "").split())
+
+
+def when_now():
+    return time.strftime("%Y-%m-%d %H:%M%z")
+
+
+def dedup_days():
+    try:
+        return float(os.environ.get("TASK_DEDUP_DAYS", "") or DEDUP_DAYS)
+    except ValueError:
+        sys.exit(f"TASK_DEDUP_DAYS must be a number of days, not '{os.environ['TASK_DEDUP_DAYS']}'")
+
+
+def closed_time(t):
+    """When a done/dropped item closed (epoch s): its closed_at (close, merge), else the last commit that
+    changed its file on the board (done, drop); None if unknown."""
+    try:
+        return calendar.timegm(time.strptime(t["closed_at"], LEASE_FMT))
+    except ValueError:
+        pass
+    ref = (board_loc() or ["HEAD"])[0]
+    out = git("log", "-1", "--format=%ct", ref, "--", f"tasks/{t['id']}.md", check=False).stdout.strip()
+    return int(out) if out.isdigit() else None
+
+
+def dedup_match(ts, sig):
+    """The item a signature belongs to: an open one (inbox, todo, in progress) first, else the one closed
+    most recently within TASK_DEDUP_DAYS (default 30). None: it is new (or its item closed long ago)."""
+    hits = [t for t in ts.values() if sig in t["signatures"]]
+    live = sorted((t for t in hits if t["status"] not in CLOSED), key=lambda t: (t["status"] != INBOX, t["id"]))
+    if live:
+        return live[0]
+    since = time.time() - dedup_days() * 86400
+    recent = [(ct, t["id"]) for t in hits if t["status"] in CLOSED for ct in [closed_time(t)] if ct and ct >= since]
+    return ts[max(recent)[1]] if recent else None
+
+
+def parse_proposal(text):
+    """A stored triage proposal -> dict(action=accept|merge|close, ...); {} if none. Stored as one line:
+    `accept kind=bug prio=1 deps=a,b`, `merge <id>` or `close <reason>`."""
+    verb, _, rest = (text or "").strip().partition(" ")
+    if verb == "accept":
+        out = dict(action="accept")
+        for tok in rest.split():
+            k, _, v = tok.partition("=")
+            if k in ("kind", "prio", "deps"):
+                out[k] = v
+        return out
+    if verb == "merge":
+        return dict(action="merge", into=rest.strip())
+    if verb == "close":
+        return dict(action="close", reason=rest.strip())
+    return {}
+
+
+def accept_fields(kind, prio, deps, ts, tid):
+    """Validated (kind, prio, deps) for accepting tid, or exits with what is wrong."""
+    if kind not in KINDS:
+        sys.exit(f"unknown kind '{kind}': want one of {', '.join(KINDS)}")
+    try:
+        prio = int(prio)
+    except (TypeError, ValueError):
+        sys.exit(f"prio must be a number, not '{prio}'")
+    deps = [d.strip() for d in (deps or "").split(",") if d.strip()]
+    bad = [d for d in deps if d not in ts or d == tid]
+    if bad:
+        sys.exit(f"unknown dependency: {', '.join(bad)}")
+    return kind, prio, deps
+
+
+def publish_file(p, msg):
+    """Commit one new or changed task file (this process's board copy, or tasks/) and push it like update()
+    does. True: recorded; False: the push lost a race (the caller re-reads and retries)."""
+    if board_loc():
+        return publish_board([str(p)], msg)
+    if upstream():
+        return publish([str(p)], msg)
+    git("add", str(p))  # a clone without a remote: a local commit, as update() does
+    git("commit", "-qm", msg, "--", str(p))
+    return True
+
+
+def cmd_propose(a):
+    """A new item from outside the plan (a scanner, an ops agent, a person): it waits in the inbox until a
+    human accepts it. A signature already on an open or recently closed item adds an occurrence there."""
+    if not ID_RE.fullmatch(a.id):
+        sys.exit(f"bad id '{a.id}': use a-z, 0-9 and -")
+    kind = (a.kind or DEFAULT_KIND).strip()
+    if kind not in KINDS:
+        sys.exit(f"unknown kind '{kind}': want one of {', '.join(KINDS)}")
+    sig, source, title, who = one_line(a.signature), one_line(a.source), one_line(a.title), me()
+    if "," in sig:
+        sys.exit("a signature can't contain ',' (e.g. GHSA-xxxx:lodash)")
+    if not title:
+        sys.exit("the title is empty")
+    for _ in range(5):
+        sync()
+        ts = analyze(load())
+        m = dedup_match(ts, sig) if sig else None
+        if m:
+            return seen_again(m, sig, source, a.id)
+        if a.id in ts:
+            sys.exit(f"exists: {a.id} is {ts[a.id]['status']} (a new item needs another id)")
+        p = DIR / f"{a.id}.md"
+        DIR.mkdir(exist_ok=True)
+        line = "" if kind == DEFAULT_KIND else f"kind: {kind}\n"
+        write(p, f"---\ntitle: {title}\nstatus: {INBOX}\nowner:\ndeps: []\n{line}prio: 2\n"
+                 + (f"source: {source}\n" if source else "") + (f"signature: {sig}\n" if sig else "")
+                 + f"occurrences: 1\n---\n" + kind_template(kind) + f"- PROPOSED ({when_now()} by {who})"
+                 + (f": {source}" if source else "") + "\n")
+        if publish_file(p, f"propose: {a.id} by {who}"):
+            return print(f"PROPOSED {a.id}: in the inbox until a human accepts it (python tasks.py inbox)")
+        if refused():
+            push_failed(a.id, "Could not add the item to the inbox: the remote refuses the push.")
+        if not lost_race():
+            time.sleep(RETRY_PAUSE)
+    sys.exit(f"BUSY: could not add {a.id} to the inbox: {RACE_HINT} 5 times; try again.")
+
+
+def seen_again(m, sig, source, proposed_as):
+    """Dedup: the signature belongs to m. Count one more occurrence on m; a closed m stays closed."""
+    stamp = time.strftime(LEASE_FMT, time.gmtime())
+    count = []
+
+    def extra(t):
+        count.append(t["occurrences"] + 1)
+        set_fields(t, occurrences=count[-1], last_seen=stamp)
+        return []
+    note = f"{source} " if source else ""
+    t, err = update(m["id"], f"seen: {m['id']} by {me()}", lambda t: None, extra=extra,
+                    append=f"- OCCURRENCE ({when_now()} by {me()}): {note}(signature {sig}, proposed as {proposed_as})")
+    if err:
+        sys.exit(err)
+    state = (f"closed: {t['closed']}; it stays closed" if t["closed"] else
+             f"{t['status']}, merged into {t['merged_into']}" if t["merged_into"] else t["status"])
+    print(f"DUPLICATE: signature {sig} is {m['id']} ({state}). Recorded occurrence {count[-1]}; no new item.")
+
+
+def inbox_guard(tid):
+    def guard(t):
+        if t["status"] != INBOX:
+            return f"REFUSED: {tid} is {t['status']}, not in the inbox" + (f" (closed: {t['closed']})" if t["closed"] else "")
+        return None
+    return guard
+
+
+def cmd_triage(a):
+    """Store a triage proposal on an inbox item (the triage agent's output). It changes nothing else: a
+    human confirms it with accept / merge / close."""
+    ts = analyze(load())
+    if a.id not in ts:
+        sys.exit(f"no such task: {a.id}")
+    if a.action == "accept":
+        t = ts[a.id]
+        kind, prio, deps = accept_fields(a.kind or t["kind"], a.prio if a.prio is not None else t["prio"], a.deps, ts, a.id)
+        text = f"accept kind={kind} prio={prio}" + (f" deps={','.join(deps)}" if deps else "")
+    elif a.action == "merge":
+        into = (a.target or "").strip()
+        if not into or into not in ts or into == a.id:
+            sys.exit(f"merge needs an existing other item to merge into: triage {a.id} merge <id>")
+        text = f"merge {into}"
+    else:
+        reason = one_line(a.reason or a.target)
+        if not reason:
+            sys.exit(f"close needs a reason: triage {a.id} close --reason \"<why no action>\"")
+        text = f"close {reason}"
+    note = one_line(a.note)
+    _, err = update(a.id, f"triage: {a.id} by {me()}", inbox_guard(a.id), proposal=text,
+                    append=f"- TRIAGE ({when_now()} by {me()}): {text}" + (f" -- {note}" if note else ""))
+    if err:
+        sys.exit(err)
+    print(f"PROPOSED for {a.id}: {text} (a human confirms: python tasks.py inbox)")
+
+
+def cmd_inbox(a):
+    """Inbox items waiting for a human, each with its triage proposal (--all: also the closed ones)."""
+    if a.pull:
+        sync()
+    ts = analyze(load())
+    items = sorted((t for t in ts.values() if t["status"] == INBOX), key=lambda t: (-t["occurrences"], t["id"]))
+    print(f"inbox ({len(items)})" + (": nothing waits for a human" if not items else ""))
+    for t in items:
+        p = parse_proposal(t["proposal"])
+        triage = re.findall(r"^- TRIAGE \((.+?) by ([^)]+)\): .*?(?: -- (.*))?$", t["body"], re.M)
+        print(f"\n{t['id']}  [{t['kind']}]  seen {max(t['occurrences'], 1)}x  {t['title']}")
+        if t["source"]:
+            print(f"  source:    {t['source']}")
+        if t["signatures"]:
+            print(f"  signature: {', '.join(t['signatures'])}")
+        if p:
+            by = f" (by {triage[-1][1]}{': ' + triage[-1][2] if triage[-1][2] else ''})" if triage else ""
+            print(f"  proposal:  {t['proposal']}{by}")
+            cmd = {"accept": f"accept {t['id']}", "merge": f"merge {t['id']} {p.get('into', '')}",
+                   "close": f"close {t['id']} --reason \"{p.get('reason', '')}\""}[p["action"]]
+            print(f"  confirm:   python tasks.py {cmd}")
+        else:
+            print(f"  proposal:  none yet (accept {t['id']} / merge {t['id']} <into> / close {t['id']} --reason ...)")
+    if a.all:
+        closed = sorted((t for t in ts.values() if t["closed"]), key=lambda t: (t["closed_at"], t["id"]), reverse=True)
+        print(f"\nclosed ({len(closed)}):" if closed else "\nclosed: none")
+        for t in closed:
+            print(f"  {t['id']}  {t['closed_at'] or '?'}  seen {max(t['occurrences'], 1)}x  {t['closed']}  -- {t['title']}")
+
+
+def cmd_accept(a):
+    """A human puts an inbox item on the plan (todo), with the triage proposal's kind/prio/deps unless
+    overridden here."""
+    ts = analyze(load())
+    if a.id not in ts:
+        sys.exit(f"no such task: {a.id}")
+    t = ts[a.id]
+    p = parse_proposal(t["proposal"])
+    pa = p if p.get("action") == "accept" else {}
+    kind, prio, deps = accept_fields(a.kind or pa.get("kind") or t["kind"],
+                                     a.prio if a.prio is not None else pa.get("prio") or t["prio"],
+                                     a.deps if a.deps is not None else pa.get("deps", ""), ts, a.id)
+    over = [] if not p or p["action"] == "accept" else [f"proposal was: {t['proposal']}"]
+    over += [f"{k} {v}" for k, v in (("kind", a.kind), ("prio", a.prio), ("deps", a.deps)) if v is not None]
+    _, err = update(a.id, f"accept: {a.id} by {me()}", inbox_guard(a.id),
+                    append=f"- ACCEPTED ({when_now()} by {me()}): kind {kind}, prio {prio}, deps "
+                           f"{','.join(deps) or '-'}" + (f" (overrides: {'; '.join(over)})" if over else ""),
+                    status="todo", kind=kind, prio=prio, deps=f"[{', '.join(deps)}]", proposal="")
+    if err:
+        sys.exit(err)
+    print(f"ACCEPTED {a.id}: todo, kind {kind}, prio {prio}" + (f", deps {', '.join(deps)}" if deps else ""))
+
+
+def cmd_merge(a):
+    """A human merges an inbox item into another item: it closes (dropped, `merged_into`), and the other
+    one takes over its signatures and occurrences, so dedup finds the other one from now on."""
+    if a.id == a.into:
+        sys.exit("can't merge an item into itself")
+    stamp = time.strftime(LEASE_FMT, time.gmtime())
+
+    def guard(t):
+        target = load().get(a.into)  # the same fresh board update() just loaded
+        if not target:
+            return f"no such task: {a.into}"
+        if target["status"] == "dropped":
+            return (f"REFUSED: {a.into} is dropped" + (f" ({target['closed']})" if target["closed"] else "")
+                    + ": merge into an open or done item, or close this one")
+        return inbox_guard(a.id)(t)
+
+    def extra(t):
+        target = parse(DIR / f"{a.into}.md")
+        sigs = target["signatures"] + [s for s in t["signatures"] if s not in target["signatures"]]
+        fields = dict(occurrences=target["occurrences"] + max(t["occurrences"], 1))
+        if sigs:
+            fields["signature"] = ", ".join(sigs)
+        set_fields(target, **fields)
+        write(target["path"], target["path"].read_text().rstrip("\n") +
+              f"\n- MERGED ({when_now()} by {me()}): {a.id} ({t['title']}), seen {max(t['occurrences'], 1)}x\n")
+        return [target["path"]]
+    _, err = update(a.id, f"merge: {a.id} by {me()} into {a.into}", guard, extra=extra,
+                    append=f"- MERGED ({when_now()} by {me()}) into {a.into}", status="dropped",
+                    closed=f"merged into {a.into}", closed_at=stamp, merged_into=a.into, proposal="")
+    if err:
+        sys.exit(err)
+    print(f"MERGED {a.id} into {a.into}")
+
+
+def cmd_close(a):
+    """A human closes an inbox item with a reason (no action needed). The reason stays on the item, and a
+    signature seen again within TASK_DEDUP_DAYS counts there instead of opening a new item."""
+    reason = one_line(a.reason)
+    if not reason:
+        sys.exit("--reason is empty: say why no action is needed")
+    _, err = update(a.id, f"close: {a.id} by {me()}", inbox_guard(a.id),
+                    append=f"- CLOSED ({when_now()} by {me()}): {reason}", status="dropped", closed=reason,
+                    closed_at=time.strftime(LEASE_FMT, time.gmtime()), proposal="")
+    if err:
+        sys.exit(err)
+    print(f"CLOSED {a.id}: {reason}")
 
 
 def cmd_assume(a):
@@ -2032,6 +2338,8 @@ def cmd_graph(a):
         sync()
     ts = analyze(load())
     shown = kind_filter(a, ts)  # BOARD.md only: board.html always shows the whole board
+    inbox = sorted((t for t in shown.values() if t["status"] == INBOX), key=lambda t: (-t["occurrences"], t["id"]))
+    shown = {i: t for i, t in shown.items() if t["status"] != INBOX}  # not on the plan yet: a section of its own
     # Mermaid (renders on GitHub / GitLab)
     md = ["# Task board" + (f" ({a.kind} only)" if a.kind else ""), "", "```mermaid", "graph LR"]
     for t in shown.values():
@@ -2055,6 +2363,14 @@ def cmd_graph(a):
         for t in items:
             md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | "
                       f"{'yes' if t['ready'] else ''} | {t['kind']} |")
+    md += ["", f"## Inbox ({len(inbox)})", "", "Proposed from outside the plan: not claimable until a human accepts "
+           "them (`python tasks.py inbox`).", ""]
+    if inbox:
+        md += ["| Item | Kind | Seen | Proposal | Title |", "|---|---|---|---|---|"]
+        md += [f"| {t['id']} | {t['kind']} | {max(t['occurrences'], 1)} | {t['proposal'].replace('|', '/') or '-'} | "
+               f"{t['title'].replace('|', '/')} |" for t in inbox]
+    else:
+        md.append("Empty.")
     (ROOT / "BOARD.md").write_text("\n".join(md) + "\n")
     board().write(sys.modules[__name__], ROOT / "board.html", board_name() or "HEAD", ts=ts)
     print("wrote BOARD.md and board.html")
@@ -2185,6 +2501,28 @@ def main():
     s = sp.add_parser("freeze", help="no new claims until unfreeze (while humans change the plan)")
     s.add_argument("reason"); s.set_defaults(f=cmd_freeze)
     sp.add_parser("unfreeze").set_defaults(f=cmd_unfreeze)
+    s = sp.add_parser("propose", help="add an item from outside the plan to the inbox (a human accepts it); a "
+                      "signature already on an open or recently closed item adds an occurrence there instead")
+    s.add_argument("id"); s.add_argument("title")
+    s.add_argument("--kind", help=f"suggested kind: {', '.join(KINDS)} (default {DEFAULT_KIND})")
+    s.add_argument("--source", help="where it comes from (scanner, report, link)")
+    s.add_argument("--signature", help="dedup key, e.g. <advisory>:<package>"); s.set_defaults(f=cmd_propose)
+    s = sp.add_parser("triage", help="store a triage proposal on an inbox item (a human confirms it)")
+    s.add_argument("id"); s.add_argument("action", choices=["accept", "merge", "close"])
+    s.add_argument("target", nargs="?", help="merge: the item to merge into")
+    s.add_argument("--kind"); s.add_argument("--prio", type=int); s.add_argument("--deps", help="comma-separated")
+    s.add_argument("--reason", help="close: why no action is needed"); s.add_argument("--note", help="why (shown in inbox)")
+    s.set_defaults(f=cmd_triage)
+    s = sp.add_parser("inbox", help="items waiting for a human, with their triage proposals")
+    s.add_argument("--all", action="store_true", help="also closed items and their reasons")
+    s.add_argument("--pull", action="store_true"); s.set_defaults(f=cmd_inbox)
+    s = sp.add_parser("accept", help="(human) put an inbox item on the plan as todo, as proposed unless overridden")
+    s.add_argument("id"); s.add_argument("--kind"); s.add_argument("--prio", type=int)
+    s.add_argument("--deps", help="comma-separated ('' for none)"); s.set_defaults(f=cmd_accept)
+    s = sp.add_parser("merge", help="(human) merge an inbox item into another item (duplicate)")
+    s.add_argument("id"); s.add_argument("into"); s.set_defaults(f=cmd_merge)
+    s = sp.add_parser("close", help="(human) close an inbox item: no action, with the reason (dedup keeps it)")
+    s.add_argument("id"); s.add_argument("--reason", required=True); s.set_defaults(f=cmd_close)
     s = sp.add_parser("assume", help="record an assumption taken without a human, for later review")
     s.add_argument("id"); s.add_argument("text"); s.set_defaults(f=cmd_assume)
     s = sp.add_parser("verify", help="tick an acceptance criterion with its evidence (no n: list them)")

@@ -11,7 +11,7 @@ Everything comes from git, so any clone on any machine shows the same picture:
 import html, json, math, re, time, urllib.parse
 
 OFFLINE_AFTER = 180  # s without a status push before an agent counts as offline
-EVENT = re.compile(r"^(claim|done|release|heartbeat|redo|hold|unhold|split|extend|drop|undrop|assume|confirm|reject|freeze|unfreeze): (\S+)(?: attempt (\d+))?(?: by (\S+))?"
+EVENT = re.compile(r"^(claim|done|release|heartbeat|redo|hold|unhold|split|extend|drop|undrop|assume|confirm|reject|freeze|unfreeze|propose|seen|triage|accept|merge|close): (\S+)(?: attempt (\d+))?(?: by (\S+))?"
                    r"(?:.*\(takeover from (\S+)\))?")  # e.g. "redo: auth attempt 2 by lapA/agent-1"
 
 
@@ -131,6 +131,9 @@ def compare_url(T, base, branch):
     return None
 
 
+NOT_PLANNED = ("done", "dropped", "inbox")  # nothing left to do, or not on the plan yet (inbox, D13)
+
+
 def critical_path(ts):
     """Length of the longest chain of unfinished tasks (a lower bound on remaining 'rounds')."""
     memo = {}
@@ -140,9 +143,9 @@ def critical_path(ts):
             return 0
         if i not in memo:
             memo[i] = 1 + max([depth(d, stack + (i,)) for d in ts[i]["deps"]
-                               if d in ts and ts[d]["status"] not in ("done", "dropped")], default=0)
+                               if d in ts and ts[d]["status"] not in NOT_PLANNED], default=0)
         return memo[i]
-    return max([depth(i) for i, t in ts.items() if t["status"] not in ("done", "dropped")], default=0)
+    return max([depth(i) for i, t in ts.items() if t["status"] not in NOT_PLANNED], default=0)
 
 
 # ---------- formatting ----------
@@ -314,7 +317,24 @@ def svg(ts, now, T):
     return "".join(s)
 
 
+def inbox_html(inbox):
+    """The inbox (D13), apart from the plan: items waiting for a human to accept, merge or close them."""
+    if not inbox:
+        return ""
+    rows = "".join(
+        f'<tr><td><b>{e(t["id"])}</b> <span class="kind k-{e(t["kind"])}">{e(t["kind"])}</span>'
+        f'<div class="sub">{e(t["title"])}</div></td><td class="num">{max(t.get("occurrences") or 0, 1)}</td>'
+        f'<td class="sub">{e(t.get("source") or "")}</td><td>{e(t.get("proposal") or "no proposal yet")}</td></tr>'
+        for t in inbox)
+    return (f'<h2>Inbox ({len(inbox)}) <span class="sub">proposed from outside the plan, not claimable until a '
+            f'human accepts them: <code>python tasks.py inbox</code></span></h2><div class="panel inbox" '
+            f'style="overflow-x:auto"><table><tr><th>Item</th><th>Seen</th><th>Source</th><th>Triage proposal</th></tr>'
+            f'{rows}</table></div>')
+
+
 def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=None, base="main", frozen=None):
+    inbox = sorted((t for t in ts.values() if t["status"] == "inbox"), key=lambda t: (-(t.get("occurrences") or 0), t["id"]))
+    ts = {i: t for i, t in ts.items() if t["status"] != "inbox"}  # the plan; the inbox has its own section
     req = [t for t in ts.values() if not is_chore(t)]  # progress counts required work only
     n = {k: sum(1 for t in req if state_of(t) == k)
          for k in ("todo", "in_progress", "stale", "done", "hold", "dropped")}
@@ -422,7 +442,9 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
              "redo": "restarted", "commit": "", "hold": "put on hold", "unhold": "took off hold",
              "split": "split", "extend": "extended", "drop": "dropped", "undrop": "undropped",
              "assume": "recorded an assumption on", "confirm": "confirmed an assumption on",
-             "reject": "rejected an assumption on", "freeze": "froze the board", "unfreeze": "unfroze the board"}
+             "reject": "rejected an assumption on", "freeze": "froze the board", "unfreeze": "unfroze the board",
+             "propose": "proposed", "seen": "saw again", "triage": "triaged", "accept": "accepted",
+             "merge": "merged", "close": "closed"}
     items = []
     for ev in feed[:60]:
         if ev["kind"] == "commit":
@@ -443,9 +465,9 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
 <div class="bar">{bar}</div>
 <div class="stats"><span><b>{n["done"]}/{live_n}</b> done</span><span><b>{n["in_progress"]}</b> in progress</span>
 {f'<span style="color:var(--bad)"><b>{n["stale"]}</b> stale</span>' if n["stale"] else ""}{f'<span style="color:var(--bad)"><b>{n["hold"]}</b> need a human</span>' if n["hold"] else ""}<span><b>{n["todo"]}</b> todo ({ready} ready)</span>
-{f'<span class="sub">{n["dropped"]} dropped</span>' if n["dropped"] else ""}<span>longest remaining chain: <b>{cp}</b> task{"s" * (cp != 1)}</span>
+{f'<span class="sub">{n["dropped"]} dropped</span>' if n["dropped"] else ""}{f'<span><b>{len(inbox)}</b> in the inbox</span>' if inbox else ""}<span>longest remaining chain: <b>{cp}</b> task{"s" * (cp != 1)}</span>
 {f'<span class="sub" title="Optional extras, not counted above">chores: {chores_done}/{len(chores)} done</span>' if chores else ""}</div>
-{freeze}{human}{assume}
+{freeze}{human}{assume}{inbox_html(inbox)}
 <h2>Agents</h2><div class="agents">{"".join(cards) or '<div class="panel empty">No agents have reported yet.</div>'}</div>
 {repos_panel(sync, now)}
 <h2>Dependencies</h2><div class="panel graph">{svg(ts, now, T)}</div>
