@@ -5,7 +5,7 @@ owner: dell26/agent-3
 deps: [p1-kinds]
 touches: [tasks.py,board.py,dashboard,tests/test_inbox.py]
 prio: 2
-lease_until: 2026-12-08T08:39:30Z
+lease_until: 2026-12-08T08:44:30Z
 ---
 ## Goal
 
