@@ -1,11 +1,12 @@
 ---
 title: BOARD_EDIT hint: use /tmp file and taskedit --create wording
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: []
 touches: [tasks.py]
 kind: chore
 prio: 2
+lease_until: 2026-12-08T09:14:33Z
 ---
 ## Goal
 
