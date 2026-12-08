@@ -147,6 +147,14 @@ saves the attempt as `wip/<id>-attemptN` and restarts the task from main, with t
 reference. Abandoned attempts are kept after the task is done (the dashboard lists them per task, linked
 to GitLab/GitHub's compare view), and no commits are ever squashed, so the history shows what happened.
 
+## The archive
+Done and dropped items leave the active board after N days, so `tasks/` stays small over years:
+`tasks.py archive` (and every `done`) moves them to `tasks/archive/<yyyy>/` (on branch `board` for a
+migrated board), the year they closed. N is the first line of `.taskarchive` (default 30; `TASK_ARCHIVE_DAYS`
+overrides it). An item with assumptions no human reviewed yet stays. Deps on archived items still resolve
+as done, and an archived id can't be reused. `list` shows the active board, `list --all` the archive too,
+`show <id>` prints an archived item. Archived items are history: commands that change a task refuse them.
+
 ## Crashes and leases
 Agent claims carry a lease (`--lease`, default 20 min) that the runner renews every 5 min while it is alive,
 and the runner backs up the agent's commits to `origin/wip/<task>`. If a laptop dies, its tasks turn

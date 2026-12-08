@@ -1837,8 +1837,7 @@ def done_chore(a, t):
         return (f"- done by {me()} (chore, merged into {EXTRAS} as {new[:9]}): {checked}; criteria verified "
                 f"{sum(m == 'x' for _, m, _ in cs)}/{len(cs)}" + (f", skipped {' '.join(skipped)}" if skipped else ""))
     _, err = update(a.id, f"done: {a.id} by {me()}", lambda t: None if a.force else owned_by_me(t),
-                    append=note, status="done", lease_until="", closed_at=time.strftime(LEASE_FMT, time.gmtime()))
-    # only the task file goes to main
+                    append=note, status="done", lease_until="")  # only the task file goes to main
     if err:
         sys.exit(f"REFUSED: {err}. The task is no longer yours: stop working on it. (Its work is on {EXTRAS} "
                  f"as {new[:9]} already: a human may revert it there.)")
@@ -1887,7 +1886,7 @@ def cmd_done(a):
             return (f"- done by {me()}: {checked}; criteria verified {sum(m == 'x' for _, m, _ in cs)}/{len(cs)}"
                     + (f", skipped {' '.join(skipped)}" if skipped else ""))
         t, err = update(a.id, f"done: {a.id} by {me()}", guard, append=note, with_code=True, status="done",
-                        lease_until="", closed_at=time.strftime(LEASE_FMT, time.gmtime()))  # archive_days counts from it
+                        lease_until="")  # archive_days counts from this commit (closed_times)
         if err != "RETEST":
             break
         print("main changed while checking; checking again")

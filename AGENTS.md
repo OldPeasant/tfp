@@ -252,6 +252,7 @@ to those repos directly.
 Humans change the plan with `drop`/`undrop` (a task is no longer wanted) and `freeze`/`unfreeze` (no new
 claims while they replan). Agents don't use these.
 
-Other commands: `list`, `status`, `check` (validates deps/cycles), `graph` (writes BOARD.md + board.html),
+Other commands: `list` (`--all`: with the archive), `status`, `check` (validates deps/cycles), `graph` (writes BOARD.md + board.html),
+`archive` (`done` runs it too: moves done/dropped items closed over 30 days ago, `.taskarchive`, to `tasks/archive/<yyyy>/`),
 `heartbeat` (renews your leases; the agent runner does this for you), `redo` (see Merge conflicts),
 `extend` / `split` / `release` / `hold` (see Too big or stuck).
