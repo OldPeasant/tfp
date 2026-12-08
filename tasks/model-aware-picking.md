@@ -53,10 +53,11 @@ which the runner sets; a human without it is treated as having every model, i.e.
       takes tasks with difficulty >= k; if none is ready, k-1; never lower. Among those it prefers the highest
       difficulty, then the usual `(-dependents, prio, id)`.
   - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; test_fable_only_takes_hard_tasks_hardest_first, test_opus_only_prefers_highest_difficulty, FallbackToKMinus1 (2), HardestFirstThenUsualRank pass
-- [ ] Reservation: a difficulty-4 task is hidden from agents without a level-4 model while a level-4 agent is
+- [x] Reservation: a difficulty-4 task is hidden from agents without a level-4 model while a level-4 agent is
       alive (its status updated within the last 5 min, state not stopped/finished), unless the task has been
       ready for more than 30 min, or it has >= 5 dependents. Both values are constants at the top of `tasks.py`.
       "Ready since" is derived from git (the commit that marked its last dependency done, or its creation).
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; Reservation (4), ReservationExpired, ReservationReadySince*, ReadySinceLatestOfAll, ReservationDependents, ReservationFourDependents, ReservationEdges (7), Constants pass
 - [ ] With no reservation in play, ranking among eligible tasks is unchanged (`-dependents, prio, id`).
 - [ ] The chore tier (`chore-tier`) still applies on top: required tasks before chores, whatever the difficulty.
 - [ ] `claim <id>` by explicit id ignores all of this (humans and agents may still pick deliberately);
