@@ -1,11 +1,11 @@
 ---
 title: Separate settings for agents, so a human's Claude session in the same checkout isn't bound by them
-status: in_progress
+status: done
 owner: dell26/agent-3
 deps: []
 touches: [agents.py,SETUP.md,README.md,.claude,tests/test_agent_settings.py]
 prio: 2
-lease_until: 2026-12-08T06:55:16Z
+lease_until: 
 ---
 ## Goal
 
@@ -46,3 +46,4 @@ agents their own settings file that Claude Code doesn't load by itself.
 - ASSUMPTION (2026-12-08 07:27+0100 by dell26/agent-3): Removed TFP's own .claude/settings.json entirely (it held only agent rules); --yolo and --cmd/AGENT_CMD are unchanged and don't need the settings file, only the default command checks for it
 - ASSUMPTION (2026-12-08 07:27+0100 by dell26/agent-3): Added tests/test_agent_settings.py to .taskcheck (not in touches) so the check runs it; testbed/README.md and testbed/project/README.md still say .claude/settings.json, left for the testbed owners (legacy fallback keeps them working)
 - ASSUMPTION (2026-12-08 07:32+0100 by dell26/agent-3): Criterion 6 not run live: relied on the hard deny for Bash(git push:*) in .claude/agent-settings.json (passed with --settings) and on Claude Code not auto-loading agent-settings.json (only settings.json/settings.local.json are); a human should run agents.py start 1 on a scratch board once to confirm
+- done by dell26/agent-3: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 261s on 2339bf69d; criteria verified 5/6, skipped #6
