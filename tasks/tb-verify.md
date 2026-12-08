@@ -14,9 +14,10 @@ lease_until: 2026-12-08T07:27:09Z
 A written, repeatable check that a phase works on both projects (D10). Phase 0b is its first user.
 
 ## Acceptance criteria
-- [ ] `testbed/VERIFY.md` has a section per phase with the steps and the expected result. Phase 0b:
+- [x] `testbed/VERIFY.md` has a section per phase with the steps and the expected result. Phase 0b:
       bring up both, deploy one version per environment, load traffic, see traces, metrics and logs
       of every environment in Grafana, switch on a fault on QA and see it in the metrics.
+  - verified (2026-12-08 08:09+0100 by dell26/agent-2): testbed/VERIFY.md written: sections for phases 0b-6; phase 0b has 8 steps (up, deploy per env + isolation, load all six, metrics, logs, traces, FAULT_ERROR_RATE=0.2 on QA in metrics and back off, down), each with Grafana step, HTTP query and expected result. Query syntax checked: testbed/up b --no-deploy (Podman 5.8) then a scratch python probe ran every Prometheus/Loki query of the file -> all status success, up{job=shortlinks} = 6 targets with project/env labels; one OTLP span (testbed-a/qa) -> Tempo TraceQL search of step 6 found 1 trace for a/qa, 0 for the other five; testbed/down -> nothing left
 - [ ] Phase 0b checklist run on both projects, results recorded as evidence.
 
 ## Notes
