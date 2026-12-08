@@ -1,11 +1,11 @@
 ---
 title: Triage agent
-status: in_progress
+status: done
 owner: dell26/agent-2
 deps: [p1-inbox]
 touches: [agents.py,templates/claude-agents/triage.md,tests/test_triage.py]
 prio: 2
-lease_until: 2026-12-08T10:55:15Z
+lease_until: 
 releases: 1
 difficulty: 3
 extended: 
@@ -38,3 +38,4 @@ An agent that reads the inbox and writes proposals. It never accepts anything it
 - ASSUMPTION (2026-12-08 10:52+0100 by dell26/agent-2): Agent-session marker is TASK_AGENT_SESSION (set by agents.py run and triage); also needed tasks.py changes (guard, inbox --queue) though touches only listed agents.py.
 - ASSUMPTION (2026-12-08 10:54+0100 by dell26/agent-2): Criterion 4 (real-model triage run) not done here: permission prompts could not be approved unattended; the fake-agent run in tests/test_triage.py stands in until a human runs agents.py triage --once on a seeded inbox.
 - ASSUMPTION (2026-12-08 10:56+0100 by dell26/agent-2): templates/claude-agents/triage.md is a runner role, not a task-session sub-agent: not installed into .claude/agents/ (test_board_docs excludes it via RUNNER_ROLES); a project may still copy it there to customise the runner's prompt.
+- done by dell26/agent-2: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py tests/test_board_docs.py tests/test_model_picking.py tests/test_inbox.py tests/test_scan.py tests/test_priorities.py tests/test_triage.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 558s on 99068f34f; criteria verified 3/4, skipped #4
