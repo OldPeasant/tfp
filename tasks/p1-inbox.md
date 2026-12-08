@@ -6,6 +6,7 @@ deps: [p1-kinds]
 touches: [tasks.py,board.py,dashboard,tests/test_inbox.py]
 prio: 2
 lease_until: 2026-12-08T09:04:37Z
+extended: dell26/agent-3
 ---
 ## Goal
 
@@ -31,3 +32,4 @@ New items from outside the plan wait in `inbox` until a human confirms them (D13
 - ASSUMPTION (2026-12-08 08:52+0100 by dell26/agent-3): 'Recently closed' for dedup = within TASK_DEDUP_DAYS days (env var, default 30, like other TASK_* settings; no project settings file exists yet), measured from closed_at or, for done/dropped items without it, the last commit of the task file. Open items (inbox, todo, in_progress) always win over closed ones.
 - ASSUMPTION (2026-12-08 08:52+0100 by dell26/agent-3): Triage proposals are stored with a new command 'tasks.py triage <id> accept|merge|close' (front matter 'proposal:' one line + a TRIAGE history line); p1-triage-agent's agent will call it. Merge moves the item's signatures and occurrences to the target so dedup finds the target afterwards.
 - ASSUMPTION (2026-12-08 08:52+0100 by dell26/agent-3): propose commits and pushes the new item itself (like claim/assume), unlike 'new' which leaves the file to commit: scanners and ops agents in CI need the item on the board, and dedup must judge the latest board.
+- extended by dell26/agent-3: Implementation, tests, review + fixes (CR-1..CR-7) and re-review (0 P0-P2) are committed and rebased on main (.taskcheck conflict resolved: test_board_docs.py + test_inbox.py). Left: decide review P3 (undrop of a merged item leaves occurrences on the target; file a chore or assume) and TW-3 (done --force on an inbox item; assume as escape hatch or refuse), run .taskcheck, verify AC1-5 with tasks.py verify, write reviews/p1-inbox/quality.json (reviewed_revision = new hash after rebase), then done.
