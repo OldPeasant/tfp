@@ -13,6 +13,7 @@ Python 3 standard library only. See testbed/bin/README.md.
 from __future__ import annotations
 
 import argparse
+import collections
 import http.client
 import json
 import os
@@ -448,10 +449,18 @@ def safe_members(tar: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
         path = os.path.normpath(path)
         return path == root or path.startswith(root + os.sep)
 
-    links: set[str] = set()
+    # every symlink of the archive, wherever it appears: a link target is resolved on disk after
+    # extraction, so `a -> b/..` is as unsafe before `b -> .` as after it (order-independent)
+    members = tar.getmembers()
+    names = [os.path.normpath(m.name) for m in members]
+    links = {n for m, n in zip(members, names) if m.issym()}
+    repeated = {n for n, c in collections.Counter(names).items() if c > 1}
 
     def through_link(name: str) -> bool:
         return any(name == l or name.startswith(l + "/") for l in links)
+
+    def below_link(name: str) -> bool:
+        return any(name.startswith(l + "/") for l in links)
 
     def via_link(base: str, target: str) -> bool:
         # a link target is resolved component by component on disk, so `d/..` with `d -> .`
@@ -463,17 +472,16 @@ def safe_members(tar: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
                 return True
         return False
 
-    members = []
-    for m in tar.getmembers():
+    for m, norm in zip(members, names):
         name = m.name
-        norm = os.path.normpath(name)
         bad = (os.path.isabs(name) or ".." in name.replace("\\", "/").split("/")
-               or not inside(os.path.join(root, name)) or through_link(norm))
+               or not inside(os.path.join(root, name)) or below_link(norm)
+               # another entry at a symlink's path would be written through it, or replace it
+               or (norm in links and norm in repeated))
         if not bad and m.issym():
             bad = (os.path.isabs(m.linkname)
                    or not inside(os.path.join(root, os.path.dirname(norm), m.linkname))
                    or via_link(os.path.dirname(norm), m.linkname))
-            links.add(norm)
         elif not bad and m.islnk():
             bad = (os.path.isabs(m.linkname) or not inside(os.path.join(root, m.linkname))
                    or through_link(os.path.normpath(m.linkname)) or via_link("", m.linkname))
@@ -481,7 +489,6 @@ def safe_members(tar: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
             bad = True
         if bad:
             raise Fail(f"unsafe entry in the demo repo archive: {name!r}")
-        members.append(m)
     return members
 
 

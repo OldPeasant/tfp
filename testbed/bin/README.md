@@ -74,6 +74,9 @@ hex characters of a demo repo commit.
    with context `web/` in (b)).
 3. (a) `helm upgrade --install shortlinks deploy/helm/shortlinks -n <env> -f deploy/helm/values-<env>.yaml --set image.tag=<version> --set-string env.APP_VERSION=… env.APP_COMMIT=… [env.FAULT_*=…] --wait --timeout 2m`;
    (b) `APP_VERSION=… APP_COMMIT=… [FAULT_*=…] docker compose -p tfp-testbed-b-<env> -f deploy/compose.yaml --env-file deploy/<env>.env up -d --wait`.
+   Under Podman (and with a compose without `up --wait`) it runs `up -d` without `--wait`:
+   podman-compose's `--wait` never returns once the one-shot `migrate`/`seed` services have exited,
+   and step 4 checks readiness itself anyway.
 4. Waits (at most 2 minutes) until `/readyz` is 200 and `/version` reports the version and env, and
    prints the result.
 

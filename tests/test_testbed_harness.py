@@ -250,6 +250,15 @@ class SafeMembers(unittest.TestCase):
             "hardlink target through a symlink": [("d", "sym", "."), ("x", "file", None),
                                                   ("h", "hard", "d/../x")],
             "special file": [("p", "fifo", None)],
+            # CR-1 (tb-harness-hardening): the link passed through may come later in the archive
+            "symlink target through a later symlink": [("a", "sym", "b/.."), ("b", "sym", ".")],
+            "nested symlink target through a later symlink": [("s", "dir", None),
+                                                              ("s/e", "sym", "d/../.."),
+                                                              ("s/d", "sym", ".")],
+            "hardlink target through a later symlink": [("x", "file", None), ("h", "hard", "d/../x"),
+                                                        ("d", "sym", ".")],
+            "file through a later symlink": [("d/x", "file", None), ("d", "sym", "src")],
+            "entry at a symlink's path": [("d", "sym", "src"), ("d", "file", None)],
         }
         for case, entries in cases.items():
             with self.subTest(case=case), self.tar(*entries) as t, \
