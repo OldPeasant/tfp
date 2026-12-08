@@ -183,6 +183,66 @@ class Priorities(unittest.TestCase):
         # a human may still hand it to someone to draft its ADR, on purpose
         self.assertIn("CLAIMED prop1", self.tp("claim", "prop1", "--force", who="human").stdout)
 
+    # ---- added by test-writer: edges of the rules above ----
+    def test_unknown_or_missing_kind_ranks_with_bug_and_feature(self):
+        self.assertEqual(self.py("print(tasks.kind_class(dict(kind='epic')), tasks.kind_class(dict(kind=None)), "
+                                 "tasks.kind_class(dict(kind='')))"), "1 1 1")
+
+    def test_several_incidents_ranked_by_todays_rules(self):
+        board = [task("x1", "incident", prio=3), task("x2", "incident", dependents=1, prio=4),
+                 task("x3", "incident", prio=1), task("x0", "incident", prio=1), task("b", "bug", dependents=9, prio=0)]
+        self.assertEqual(self.ranked_of(board), ["x2", "x0", "x3", "x1", "b"])
+
+    def test_several_incidents_hardest_first_for_a_strong_agent(self):
+        board = [task("f", difficulty=3), task("x1", "incident", difficulty=1), task("x3", "incident", difficulty=3)]
+        self.assertEqual(self.ranked_of(board, "['opus']"), ["x3", "x1", "f"])
+
+    def test_incident_with_unfinished_deps_is_not_offered(self):
+        # deps still gate an incident (assumption): base is not done, so the incident is not ready
+        self.tp("new", "inc1", "Prod down", "--kind", "incident", "--deps", "base")
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "incident")
+        sh(self.w, "git", "push", "-q")
+        self.assertNotIn("inc1", self.next_ids())
+        p = self.tp("claim", "inc1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("inc1 has unfinished dependencies", p.stderr)
+        self.finish("base")
+        self.assertEqual(self.next_ids()[0], "inc1")
+
+    def test_ready_incident_keeps_chores_out(self):
+        # chore-tier: an incident is required work, so no chore is offered or claimable while it is ready
+        self.finish("base")
+        for tid in ("feat", "bug1", "infra1", "inv1"):
+            self.tp("claim", tid, who="x/agent-9")
+        self.tp("new", "inc1", "Prod down", "--kind", "incident")
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "incident")
+        sh(self.w, "git", "push", "-q")
+        self.assertEqual(self.next_ids(), ["inc1"])
+        p = self.tp("claim", "chore1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("chore1 is a chore and can't be taken now: required tasks are ready (inc1)", p.stderr)
+
+    def test_crowded_and_avoided_order_still_applies_among_incidents(self):
+        board = [task("x1", "incident", prio=1), task("x2", "incident", prio=2), task("f", prio=0)]
+        out = self.py(f"ts = {{t['id']: t for t in {board!r}}}\nprint([t['id'] for t in tasks.offered(ts)])",
+                      TASK_AVOID="x1")
+        self.assertEqual(eval(out), ["x2", "x1", "f"])  # x1 given up: after x2, still ahead of every non-incident
+
+    def test_proposal_is_not_required_ready_work(self):
+        board = [task("p", "proposal"), task("c", "chore")]
+        out = self.py(f"ts = {{t['id']: t for t in {board!r}}}\nprint([t['id'] for t in tasks.required_ready(ts)])")
+        self.assertEqual(eval(out), [])
+
+    def test_proposal_claim_refused_also_when_already_taken(self):
+        # once a human hands it out with --force, an agent's plain claim still names it a proposal (no takeover path)
+        self.finish("base")
+        self.tp("claim", "prop1", "--force", who="human")
+        p = self.tp("claim", "prop1", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("prop1 is a proposal", p.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
