@@ -228,6 +228,28 @@ class Migration(Project):
         self.assertEqual(self.remote("rev-parse", "board").stdout.strip(), board)  # the refusals pushed nothing
         self.assertEqual(field(self.on_remote("board", "tasks/c.md"), "title"), "Task C")
 
+    def test_agents_md_step7_heredoc_run_by_bash_creates_the_task(self):
+        """board-docs-heredoc: the `taskedit.py <id> --create <<'EOF'` block in AGENTS.md step 7, with its
+        placeholders filled in and run by bash as printed, creates the whole task on `board` (no scratch file)."""
+        self.migrate()
+        ag = self.clone("ag", "agent-1")
+        doc = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        m = re.search(r"```\n(\s*python dashboard/taskedit\.py <id> --create <<'EOF'\n.*?\n\s*EOF)\n\s*```", doc, re.S)
+        self.assertIsNotNone(m, "AGENTS.md step 7 has no taskedit --create heredoc block")
+        cmd = "\n".join(line.strip() for line in m.group(1).splitlines())
+        for old, new in (("<id>", "h"), ("<title>", "Heredoc task"), ("<folders/files>", "src/h.py")):
+            cmd = cmd.replace(old, new)
+        p = sh(ag, "bash", "-c", cmd, env=self.env(ag, "agent-1"))
+        self.assertIn("CREATED h: pushed to origin/board", p.stdout, p.stdout + p.stderr)
+        h = self.on_remote("board", "tasks/h.md")
+        self.assertEqual(field(h, "title"), "Heredoc task")
+        self.assertEqual(field(h, "deps"), "[a, b]")
+        self.assertEqual(field(h, "touches"), "[src/h.py]")
+        self.assertEqual(field(h, "status"), "todo")
+        self.assertIn("templates/kinds/<kind>.md", h)
+        self.assertNotIn("EOF", h)
+        self.assertEqual(sh(ag, "git", "status", "--porcelain").stdout, "")  # no scratch file in the clone
+
     def test_new_whose_push_keeps_failing_is_a_push_failure_not_a_lost_race(self):
         """A push that fails for another reason than a race (here: the push URL is unreachable, fetches
         still work) is retried with a pause and then reported as PUSH FAILED, not as a lost race."""

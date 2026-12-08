@@ -85,8 +85,33 @@ class AgentFacingDocs(unittest.TestCase):
         self.assertIn("tasks.py new", step7)
         self.assertRegex(step7, MIGRATED)
         self.assertRegex(step7, r"`new` commits and pushes the task to `board` itself")
-        # review CR-1: on a migrated board a task is created complete in one push, not new + a later edit
-        self.assertIn("python dashboard/taskedit.py <id> --create < /tmp/<id>.md", step7)
+        # review CR-1: on a migrated board a task is created complete in one push, not new + a later edit;
+        # board-docs-heredoc: via a heredoc, since a headless agent may not be allowed to write /tmp/<id>.md
+        self.assertIn("python dashboard/taskedit.py <id> --create <<'EOF'", step7)
+        self.assertNotIn("/tmp/", step7)
+
+    def test_agents_md_step7_heredoc_is_a_valid_task(self):
+        """The heredoc in step 7, as bash passes it on stdin, parses as front matter with title/deps/touches."""
+        text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        m = re.search(r"--create <<'EOF'\n(.*?)\n\s*EOF\n", text, re.S)
+        self.assertIsNotNone(m, "AGENTS.md has no taskedit --create heredoc")
+        stdin = "\n".join(line.strip() for line in m.group(1).splitlines()) + "\n"
+        sys.path.insert(0, str(SRC / "dashboard"))
+        try:
+            from taskedit import split_front
+        finally:
+            sys.path.pop(0)
+        fields, body = split_front(stdin)
+        self.assertEqual([k for k, _ in fields], ["title", "deps", "touches"])
+        self.assertIn("templates/kinds/<kind>.md", body)
+
+    def test_agents_md_chores_point_to_step7_on_a_migrated_board(self):
+        """`new --chore` on a migrated board pushes an empty, claimable chore: the Chores section says so."""
+        text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        chores = text.split("## Chores", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(chores, MIGRATED)
+        self.assertIn("see step 7", chores)
+        self.assertIn("kind: chore", chores)
 
     def test_scratch_task_files_stay_out_of_the_working_tree(self):
         """Review CR-3: `show <id> > t.md` in the repo root can be committed by a later `git add -A`."""

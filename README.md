@@ -224,9 +224,10 @@ publishes them), best before a long run. Migrate at a quiet moment:
 
 On a migrated board: read a task with `python tasks.py show <id>` (there is no `tasks/` in the
 working tree). `new` pushes the new task to `board` itself (nothing to commit), as a skeleton that is
-claimable at once, before anyone wrote its Goal and criteria. To add a complete task in one push, write
+claimable at once, before anyone wrote its Goal and criteria. To add a complete task in one push, pass
 it (front matter with `title:`, `deps:`, `touches:`, optional `kind:`/`prio:`, then Goal and criteria)
-to a file outside the working tree and run `python dashboard/taskedit.py <id> --create < /tmp/<id>.md`;
+on stdin with a heredoc, so no scratch file is needed (agents may not be allowed to write outside the
+repo): `python dashboard/taskedit.py <id> --create <<'EOF'` ... `EOF`, as in AGENTS.md step 7;
 it refuses an existing id and a task that would break the board. Edit a task with `python tasks.py show
 <id> > /tmp/<id>.md`, edit that file, `python dashboard/taskedit.py <id> < /tmp/<id>.md` (or the
 dashboard's editor). Keep these files out of the working tree, so a `git add -A` can't commit them. A
