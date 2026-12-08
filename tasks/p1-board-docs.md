@@ -21,3 +21,4 @@ or commit `tasks/<id>.md`. Update it so agents and humans on a migrated board kn
 
 ## Notes
 - Found by the code review of p1-board-branch (finding CR-5): those files were outside its `touches`.
+- ASSUMPTION (2026-12-08 09:10+0100 by dell26/agent-1): testbed/project/{a,b}/AGENTS.md (seed copies for the demo repos) still say tasks/*.md; left unchanged: outside touches, and those boards are unmigrated
