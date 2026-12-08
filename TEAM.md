@@ -54,6 +54,15 @@ If your laptop dies, nothing is lost: after 20 min another agent takes over your
   their tasks to other laptops and resume by themselves when it resets. Nothing to do. If it happens
   often, run 1 agent instead of 2. "paused" on the dashboard means sessions keep failing for
   another reason (e.g. logged out: run `claude` and log in again). Check `python agents.py logs <n>`.
+- **Models:** each task has a difficulty (1-4) and runs on a fitting model: 1 Haiku, 2 Sonnet, 3 Opus,
+  4 Fable. Your agents use `haiku,sonnet,opus` unless you say otherwise (`--models sonnet,opus`).
+  **Have a scarce strong model (e.g. Fable)?** Run it as one dedicated agent next to your normal ones:
+  ```bash
+  python agents.py start 2 --host <yourname>                          # agents 1-2: haiku/sonnet/opus
+  python agents.py start 1 --first 3 --host <yourname> --models fable # agent 3: only the hardest tasks
+  ```
+  The Fable agent takes difficulty-4 tasks (other agents leave them to it for up to 30 min) and falls
+  back to difficulty 3, never easier ones. All three agents share one subscription limit.
 - **Don't** edit files in `../contest-agents/`, push to main, or change `tasks/` by hand.
 - **Working on something yourself?** `python tasks.py claim <id>` ... `python tasks.py done <id>`.
   See AGENTS.md for the rules.
