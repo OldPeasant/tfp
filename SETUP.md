@@ -19,7 +19,9 @@ takes a few hours, most of it in phases C and D. Don't start phase D before I ap
    what they need (anything not allowed is denied without asking). Adjust the list to the stack:
    ```json
    {"permissions": {
-     "allow": ["Bash(python tasks.py:*)", "Bash(python3 tasks.py:*)", "Bash(git:*)", "Bash(make:*)",
+     "allow": ["Bash(python tasks.py:*)", "Bash(python3 tasks.py:*)",
+               "Bash(python dashboard/taskedit.py:*)", "Bash(python3 dashboard/taskedit.py:*)",
+               "Bash(git:*)", "Bash(make:*)",
                "Bash(npm:*)", "Bash(npx:*)", "Bash(pytest:*)", "Bash(ls:*)", "Bash(cat:*)",
                "Agent", "Task", "Skill"],
      "deny":  ["Bash(git push:*)"]
@@ -164,8 +166,9 @@ path, how many tasks can run in parallel, and anything unclear. Revise until I a
 Optional: keep the board off main with `python tasks.py board init` (moves `tasks/` to its own branch
 `board`; `python tasks.py board where` shows where it is). Best now, before any agent runs; on a board
 that is already in use, `freeze` first and wait for running tasks to finish (README "The board on its
-own branch"). After that, read tasks with `python tasks.py show <id>` and edit them with
-`dashboard/taskedit.py` or the dashboard, not in `tasks/`.
+own branch"). After that, read tasks with `python tasks.py show <id>` and create or edit them with
+`dashboard/taskedit.py` or the dashboard, not in `tasks/` (agents may run it through the
+`dashboard/taskedit.py` rules of the A.5 allow list).
 
 ## E. Dry run (30 min)
 1. Set up the sync: README step 6 (GitLab CI template, or `repos sync --every 30m` in a spare clone).

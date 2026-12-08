@@ -183,8 +183,8 @@ again within a minute, with a fresh budget.
 An agent reads its task file when it claims the task, and never again. So you change the plan by changing
 the board:
 - **Not started (todo):** edit the task file, commit, push (on a migrated board: `python tasks.py show
-  <id> > t.md`, edit t.md, `python dashboard/taskedit.py <id> < t.md`, or the dashboard's editor). Or
-  `drop` / `hold` it.
+  <id> > /tmp/<id>.md`, edit that file, `python dashboard/taskedit.py <id> < /tmp/<id>.md`, or the
+  dashboard's editor). Or `drop` / `hold` it.
 - **In progress:** `hold <id> "<why>" --force` or `drop <id> --note "<why>" --force`. The agent's runner
   notices at its next heartbeat (within ~5 min, `--lease`/4), stops the session, and the work so far stays
   on `wip/<id>`. To change the spec of a running task: hold it, edit the task file, unhold: the next
@@ -223,10 +223,15 @@ publishes them), best before a long run. Migrate at a quiet moment:
 4. `python tasks.py board where`, then `unfreeze`.
 
 On a migrated board: read a task with `python tasks.py show <id>` (there is no `tasks/` in the
-working tree), `new` pushes the new task to `board` itself (nothing to commit), and you edit a task
-with `python tasks.py show <id> > t.md`, edit t.md, `python dashboard/taskedit.py <id> < t.md` (or
-the dashboard's editor). A branch that has a `tasks/` folder again (an old commit replayed by a
-rebase) is refused by `done`: pushed to main, it would move the board back for everyone.
+working tree). `new` pushes the new task to `board` itself (nothing to commit), as a skeleton that is
+claimable at once, before anyone wrote its Goal and criteria. To add a complete task in one push, write
+it (front matter with `title:`, `deps:`, `touches:`, optional `kind:`/`prio:`, then Goal and criteria)
+to a file outside the working tree and run `python dashboard/taskedit.py <id> --create < /tmp/<id>.md`;
+it refuses an existing id and a task that would break the board. Edit a task with `python tasks.py show
+<id> > /tmp/<id>.md`, edit that file, `python dashboard/taskedit.py <id> < /tmp/<id>.md` (or the
+dashboard's editor). Keep these files out of the working tree, so a `git add -A` can't commit them. A
+branch that has a `tasks/` folder again (an old commit replayed by a rebase) is refused by `done`:
+pushed to main, it would move the board back for everyone.
 
 ## Usage limits
 When an agent's Claude subscription runs out (e.g. the 5-hour limit), its runner notices and hands the

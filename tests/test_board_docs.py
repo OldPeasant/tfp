@@ -85,6 +85,20 @@ class AgentFacingDocs(unittest.TestCase):
         self.assertIn("tasks.py new", step7)
         self.assertRegex(step7, MIGRATED)
         self.assertRegex(step7, r"`new` commits and pushes the task to `board` itself")
+        # review CR-1: on a migrated board a task is created complete in one push, not new + a later edit
+        self.assertIn("python dashboard/taskedit.py <id> --create < /tmp/<id>.md", step7)
+
+    def test_scratch_task_files_stay_out_of_the_working_tree(self):
+        """Review CR-3: `show <id> > t.md` in the repo root can be committed by a later `git add -A`."""
+        for name in ("AGENTS.md", "README.md", "SETUP.md"):
+            with self.subTest(name=name):
+                self.assertNotRegex((SRC / name).read_text(encoding="utf-8"), r"> t\.md|< t\.md")
+
+    def test_setup_allow_list_permits_taskedit(self):
+        """Review CR-2: agents are told to run dashboard/taskedit.py; SETUP's allow list must permit it."""
+        setup = (SRC / "SETUP.md").read_text(encoding="utf-8")
+        self.assertIn('"Bash(python dashboard/taskedit.py:*)"', setup)
+        self.assertIn('"Bash(python3 dashboard/taskedit.py:*)"', setup)
 
     def test_sub_agent_templates_read_tasks_with_show(self):
         for path in sorted(TEMPLATES.glob("*.md")):

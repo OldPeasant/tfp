@@ -25,11 +25,16 @@ with `python tasks.py show <id>`, which works either way. Git is the only source
 6. Stuck or abandoning? Commit your work, then `python tasks.py release <id> --note "<what is done, what blocks>"`.
    Your unfinished commits go to `wip/<id>` for the next owner, not to main.
 7. Missing task discovered? `python tasks.py new <id> "<title>" --deps a,b --touches <folders/files>`,
-   then commit and push the new `tasks/<id>.md`. On a migrated board (`board where` names a branch)
-   `new` commits and pushes the task to `board` itself: there is nothing to commit or push, and never
-   add a `tasks/` folder to your branch (`done` refuses it); write its Goal and criteria with
-   `python tasks.py show <id> > t.md`, edit t.md, `python dashboard/taskedit.py <id> < t.md`.
-   `--touches` names what the task will change, so agents avoid working on two tasks that touch the same files at the same time; `python tasks.py check` warns about such tasks without a dep.
+   fill in its Goal and criteria, then commit and push the new `tasks/<id>.md`. On a migrated board
+   (`board where` names a branch) `new` commits and pushes the task to `board` itself, as an empty
+   skeleton that another agent could claim before you fill it in. So there, create the task complete in
+   one push instead: write it to a file outside the repo, e.g. `/tmp/<id>.md` (front matter `title:`,
+   `deps: [a, b]`, `touches: [...]`, optional `kind:` and `prio:`, then the body of
+   `templates/kinds/<kind>.md` filled in), and run
+   `python dashboard/taskedit.py <id> --create < /tmp/<id>.md`. It refuses an existing id or a task
+   that would break the board. Never add a `tasks/` folder to your branch (`done` refuses it).
+   `--touches` names what the task will change, so agents avoid working on two tasks that touch the
+   same files at the same time; `python tasks.py check` warns about such tasks without a dep.
 8. If any command prints `REFUSED` or `LOST`, the task was taken over by someone else (your lease
    expired) or a human changed the plan (dropped it or put it on hold): stop working on it immediately.
 9. If `next` or `claim` prints `FROZEN`, humans are changing the plan: finish a task you already own,
