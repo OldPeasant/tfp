@@ -312,6 +312,27 @@ def is_chore(t):
     return t.get("kind") == "chore"
 
 
+# D29: what is offered first, by kind. Lower class first; inside a class today's ranking (unblocks, prio, id).
+# A proposal is never offered or claimable for implementation: an agent may draft it, a human decides.
+KIND_CLASS = {"incident": 0, "bug": 1, "feature": 1, "investigation": 2, "infra": 2, "chore": 3}
+NOT_OFFERED = ("proposal",)
+
+
+def kind_class(t):
+    """The ranking class of t's kind (D29): incident 0, bug/feature 1, investigation/infra 2, chore 3."""
+    return KIND_CLASS.get(t.get("kind") or DEFAULT_KIND, KIND_CLASS[DEFAULT_KIND])
+
+
+def is_incident(t):
+    """Incidents are offered before anything else (D29), whatever else is ready."""
+    return t.get("kind") == "incident"
+
+
+def offerable(t):
+    """False for kinds that are never offered for implementation (a proposal: a human accepts or rejects it)."""
+    return t.get("kind") not in NOT_OFFERED
+
+
 def no_chores():
     """Why this agent may take no chore now (TASK_NO_CHORES, set by the runner, e.g. token budget), or ""."""
     return os.environ.get("TASK_NO_CHORES", "").strip()
@@ -319,7 +340,7 @@ def no_chores():
 
 def required_ready(ts):
     """Required (non-chore) tasks this machine could claim now."""
-    return [t for t in ts.values() if t["ready"] and not skipped(t) and not is_chore(t)]
+    return [t for t in ts.values() if t["ready"] and not skipped(t) and not is_chore(t) and offerable(t)]
 
 
 ACTIVE_WITHIN = 600  # an agent whose status branch was updated this recently (seconds) counts as active
@@ -446,16 +467,18 @@ def fit_models(r, models, why=None):
             hide("hard", t)
         else:
             out.append(t)
-    strong = strong_agents() if top < 4 and any(t["difficulty"] == 4 for t in out) else []
-    for t in [t for t in out if reserved(t, strong)]:
+    strong = strong_agents() if top < 4 and any(t["difficulty"] == 4 and not is_incident(t) for t in out) else []
+    for t in [t for t in out if not is_incident(t) and reserved(t, strong)]:  # an incident waits for nobody
         out.remove(t)
         hide("reserved", t)
     if low > 1:
         fit = [t for t in out if t["difficulty"] >= low] or [t for t in out if t["difficulty"] >= low - 1]
         for t in out:
-            if t not in fit:
+            if t not in fit and not is_incident(t):  # an incident is never left to weaker models
                 hide("easy", t)
-        out = sorted(fit, key=lambda t: -t["difficulty"])  # stable: the usual rank within one difficulty
+        fit = [t for t in out if t in fit or is_incident(t)]
+        # stable: the kind class (D29) first, hardest first inside it, else the usual rank
+        out = sorted(fit, key=lambda t: (kind_class(t), -t["difficulty"]))
     if why is not None:
         for kind, ids in hidden.items():
             n = f"{len(ids)} task{'s' * (len(ids) != 1)}"
@@ -467,13 +490,15 @@ def fit_models(r, models, why=None):
 
 
 def ranked(ts, models=None, why=None):
-    """Ready tasks, best first. A chore is offered only when no required task is ready (and never with
-    TASK_NO_CHORES), so a required task always ranks above every chore, whatever the difficulty. Then only the
-    tasks that fit the agent's models (fit_models(); `models` None: AGENT_MODELS, [] or unset: every model)."""
-    r = [t for t in ts.values() if t["ready"] and not skipped(t)]
+    """Ready tasks, best first. By kind class first (D29): incident > bug = feature > investigation = infra >
+    chore, then by unblocks, prio, id inside a class. A proposal is never offered. A chore is offered only when
+    no required task is ready (and never with TASK_NO_CHORES), so a required task always ranks above every
+    chore, whatever the difficulty. Then only the tasks that fit the agent's models (fit_models(); `models`
+    None: AGENT_MODELS, [] or unset: every model; an incident is never reserved or left to weaker models)."""
+    r = [t for t in ts.values() if t["ready"] and not skipped(t) and offerable(t)]
     if no_chores() or any(not is_chore(t) for t in r):
         r = [t for t in r if not is_chore(t)]
-    r = sorted(r, key=lambda t: (is_chore(t), -t["dependents"], t["prio"], t["id"]))
+    r = sorted(r, key=lambda t: (kind_class(t), -t["dependents"], t["prio"], t["id"]))
     return fit_models(r, agent_models() if models is None else models, why)
 
 
@@ -490,7 +515,8 @@ def offered(ts, why=None):
     r = ranked(ts, why=why)
     if any(is_chore(t) for t in r) and chore_refusal(ts):  # capacity reached: no chore to offer
         r = []  # ranked() offers chores only when nothing required is ready
-    return sorted(r, key=lambda t: (t["id"] in skip, bool(crowded(t, ts, who))))  # stable: keeps the rank otherwise
+    # stable: keeps the rank otherwise; an incident stays first (D29) even if crowded or given up
+    return sorted(r, key=lambda t: (not is_incident(t), t["id"] in skip, bool(crowded(t, ts, who))))
 
 
 # ---------- git ----------
@@ -1234,6 +1260,9 @@ def cmd_claim(a):
         if t["status"] == INBOX:  # also with --force: only a human's `accept` puts it on the plan
             return (f"{tid} is in the inbox: not part of the plan until a human accepts it "
                     f"(python tasks.py accept {tid}). Pick another task: python tasks.py next")
+        if not offerable(t):  # also with --force: a human accepts or rejects a proposal, nobody implements it
+            return (f"{tid} is a {t['kind']}: never claimed for implementation; a human accepts or rejects it. "
+                    "Pick another task: python tasks.py next")
         if t["status"] != "todo" and not t["stale"]:
             return (f"LOST RACE: {tid} is already {t['status']} (owner: {t['owner']}). "
                     "Pick another task: python tasks.py next")
