@@ -113,6 +113,18 @@ class AgentFacingDocs(unittest.TestCase):
         self.assertIn("see step 7", chores)
         self.assertIn("kind: chore", chores)
 
+    def test_agents_md_chores_bullets_that_file_tasks_name_the_migrated_board_route(self):
+        """Review CR-1 (board-docs-heredoc): every Chores bullet that tells an agent to file a task with `new`
+        (a bug a test reveals, an improvement seen on a required task) also names step 7's `taskedit.py --create`
+        for a migrated board, where `new` pushes an empty, claimable skeleton."""
+        text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        chores = text.split("## Chores", 1)[1].split("\n## ", 1)[0]
+        bullets = ["- " + b for b in chores.split("\n- ")[1:]]
+        filing = [b for b in bullets if re.search(r"\(`new[` ]", b)]
+        self.assertEqual(len(filing), 2, bullets)  # the bug bullet and the "While on a required task" bullet
+        for b in filing:
+            self.assertIn("step 7's `taskedit.py --create` on a migrated board", " ".join(b.split()), b)
+
     def test_scratch_task_files_stay_out_of_the_working_tree(self):
         """Review CR-3: `show <id> > t.md` in the repo root can be committed by a later `git add -A`."""
         for name in ("AGENTS.md", "README.md", "SETUP.md"):
