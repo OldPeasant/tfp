@@ -103,10 +103,8 @@ def snapshot(ref):
             git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "main")
     problems = T.problems(ts)
     out = []
-    for t in ts.values():
-        if t.get("archived"):  # loaded only so deps on it resolve: not on the board
-            continue
-        d = {k: v for k, v in t.items() if k != "path"}
+    for t in ts.values():  # with the archived items deps name (archived=True): the web app resolves deps by id
+        d ={k: v for k, v in t.items() if k != "path"}
         d.update(state=B.state_of(t), health=B.health(T, t, now), lease_end=T.lease_end(t),
                  assumptions=T.assumption_entries(t), criteria=T.criteria_entries(t),
                  saved_attempts=[dict(n=n, branch=br, url=B.compare_url(T, base, br)) for n, br in tries.get(t["id"], [])],

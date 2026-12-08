@@ -391,7 +391,9 @@ def problems(ts):
             if d not in ts:
                 out.append(f"{t['id']}: unknown dependency '{d}'")
             elif ts[d]["status"] == "dropped" and t["status"] not in CLOSED:
-                out.append(f"{t['id']}: depends on dropped '{d}': edit its deps, drop it too, or undrop {d}")
+                out.append(f"{t['id']}: depends on dropped '{d}' (archived): edit its deps or drop it too"
+                           if ts[d].get("archived") else  # archived items are read-only: undrop refuses them
+                           f"{t['id']}: depends on dropped '{d}': edit its deps, drop it too, or undrop {d}")
     color = {}
 
     def dfs(i, path):
@@ -1844,7 +1846,7 @@ def done_chore(a, t):
     git("reset", "-q", "--hard", "@{u}")  # the chore's commits are on extras: never let them reach main
     delete_wip(a.id, src=new)
     print(f"DONE {a.id} (on {EXTRAS}, not main)")
-    auto_archive()
+    auto_archive(a.id)
 
 
 def cmd_done(a):
@@ -1897,7 +1899,7 @@ def cmd_done(a):
     if remote():  # the backup is on main now; abandoned attempts (wip/<id>-attemptN) are kept as history
         delete_wip(a.id)
     print(f"DONE {a.id}")
-    auto_archive()
+    auto_archive(a.id)
 
 
 def cmd_redo(a):
@@ -2317,13 +2319,19 @@ def publish_files(paths, msg):
     return True
 
 
-def archive_board():
-    """Move every archivable item to tasks/archive/<yyyy>/ in one pushed commit, retrying lost races.
-    Returns the ids moved ([] if none)."""
+def archive_board(exclude=None):
+    """Move every archivable item (but `exclude`) to tasks/archive/<yyyy>/ in one pushed commit, retrying
+    lost races. An id the archive has already (in any year) stays on the board, with a warning: an archived
+    file is never overwritten. Returns the ids moved ([] if none)."""
     days = archive_days()
     for _ in range(5):
         sync()
-        moving = archivable(load(), days)
+        moving = [(t, y) for t, y in archivable(load(), days) if t["id"] != exclude]
+        clash = with_archived({}, [t["id"] for t, _ in moving])
+        if clash:
+            print(f"warning: not archived, the archive has these ids already: {', '.join(sorted(clash))} "
+                  "(they stay on the board)", file=sys.stderr)
+            moving = [(t, y) for t, y in moving if t["id"] not in clash]
         if not moving:
             return []
         paths = []
@@ -2350,10 +2358,11 @@ def cmd_archive(a):
           f"nothing to archive (done/dropped items move after {archive_days():g} days)")
 
 
-def auto_archive():
-    """After `done`: archive what is due. Never fails the done (it is recorded already): says why instead."""
+def auto_archive(done_id=None):
+    """After `done`: archive what is due, but not the task just finished (`done_id`): the runner's heartbeat
+    must still find it on the board. Never fails the done (it is recorded already): says why instead."""
     try:
-        moved = archive_board()
+        moved = archive_board(done_id)
     except (SystemExit, Exception) as e:  # e.g. a git error: the done stands either way
         return print(f"note: archiving skipped ({e}); run python tasks.py archive later", file=sys.stderr)
     if moved:
@@ -2440,8 +2449,10 @@ def cmd_propose(a):
         m = dedup_match(ts, sig) if sig else None
         if m:
             return seen_again(m, sig, source, a.id)
-        if a.id in ts:
-            sys.exit(f"exists: {a.id} is {ts[a.id]['status']} (a new item needs another id)")
+        old = ts.get(a.id) or with_archived({}, [a.id]).get(a.id)  # archived ids stay taken
+        if old:
+            sys.exit(f"exists: {a.id} is {old['status']}{' (archived)' if old['archived'] else ''} "
+                     "(a new item needs another id)")
         p = DIR / f"{a.id}.md"
         DIR.mkdir(exist_ok=True)
         line = "" if kind == DEFAULT_KIND else f"kind: {kind}\n"
@@ -2526,6 +2537,9 @@ def cmd_triage(a):
         text = f"accept kind={kind} prio={prio}" + (f" deps={','.join(deps)}" if deps else "")
     elif a.action == "merge":
         into = (a.target or "").strip()
+        if into and into != a.id and (ts.get(into) or with_archived({}, [into]).get(into) or {}).get("archived"):
+            sys.exit(f"REFUSED: {into} is archived (read-only): propose a merge into an item on the board, "
+                     "or close this one")
         if not into or into not in ts or into == a.id:
             sys.exit(f"merge needs an existing other item to merge into: triage {a.id} merge <id>")
         if ts[into]["status"] == "dropped":  # the same rule as `merge`, which would refuse to confirm it
@@ -2619,9 +2633,11 @@ def cmd_merge(a):
     stamp = time.strftime(LEASE_FMT, time.gmtime())
 
     def guard(t):
-        target = load().get(a.into)  # the same fresh board update() just loaded
+        target = load().get(a.into) or with_archived({}, [a.into]).get(a.into)  # the fresh board update() loaded
         if not target:
             return f"no such task: {a.into}"
+        if target.get("archived"):
+            return f"REFUSED: {a.into} is archived (read-only): merge into an item on the board, or close this one"
         if target["status"] == "dropped":
             return (f"REFUSED: {a.into} is dropped" + (f" ({target['closed']})" if target["closed"] else "")
                     + ": merge into an open or done item, or close this one")

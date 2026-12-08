@@ -169,7 +169,8 @@ def board_state(findings, sync=True):
     if sync:
         t.sync()
     ts = t.analyze(t.load())
-    known, ids, taken = {}, {}, set(ts)
+    loc = t.board_loc()
+    known, ids, taken = {}, {}, set(ts) | set(t.archive_ids(loc[0] if loc else None))  # archived ids stay taken
     for f in findings:
         m = t.dedup_match(ts, f.signature)
         if m:
