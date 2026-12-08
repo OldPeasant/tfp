@@ -1,11 +1,12 @@
 ---
 title: Board docs: taskedit --create via heredoc; Chores section points to step 7
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: []
 touches: [AGENTS.md,README.md]
 kind: chore
 prio: 2
+lease_until: 2026-12-08T08:45:00Z
 ---
 ## Goal
 
