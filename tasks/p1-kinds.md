@@ -15,7 +15,8 @@ Every item has a `kind` that drives ranking, display and later gates.
 - [x] `kind:` front matter with the phase 1 kinds. `new --kind <k>`; `--chore` stays as an alias.
       Unknown kinds are refused, and a missing kind means `feature`.
   - verified (2026-12-08 08:40+0100 by dell26/agent-1): python3 -I tests/test_kinds.py -> 24 OK: new --kind writes kind: + template for all 7 D29 kinds, --chore alias (and --chore --kind bug refused), unknown kinds (release, epic, Bug) refused with no file written, missing/empty kind: reads as feature; check reports an unknown kind in a file; dashboard/test_dashboard.py -> 14 OK incl. editor refusing kind: epic
-- [ ] `list`, `status`, `BOARD.md` and the dashboard show the kind and can filter by it.
+- [~] `list`, `status`, `BOARD.md` and the dashboard show the kind and can filter by it.
+  - skipped (2026-12-08 08:40+0100 by dell26/agent-1): CLI part verified: python3 -I tests/test_kinds.py -> OK (list/status/graph --kind filter and show kind; BOARD.md Kind column; board.html kind label), python tasks.py list --kind chore / status --kind feature on this board -> filtered output; dashboard/test_dashboard.py -> /api/state sends kind. Dashboard UI (kind select filter, card tag, drawer row) built with npm run build (bundle contains the filter) but NOT run in a browser: the sandbox refused starting dashboard/server.py and there is no Angular/browser test setup
 - [ ] Templates per kind (e.g. `investigation` requires a written finding with evidence, `incident`
       requires follow-up items) as starting criteria for `new`.
 
