@@ -350,10 +350,14 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
 class Runner(Board):
     """`agents.py run` with a fake agent that records its argv and finishes the task it was given."""
     tasks = (("h3", 3), ("e1", 1))
-    models, extra = "haiku,sonnet,opus", ()
+    models, extra, extra_args = "haiku,sonnet,opus", (), ()
+
+    def before_runner(self):
+        """Hook: runs after the board is set up, before the runner starts."""
 
     def setUp(self):
         super().setUp()
+        self.before_runner()
         base = self.tmp / "agents"
         (base / "logs").mkdir(parents=True)
         self.clone, self.log, self.calls = base / "agent-1", base / "logs" / "agent-1.log", self.tmp / "calls.jsonl"
@@ -369,7 +373,7 @@ class Runner(Board):
         self.addCleanup(out.close)
         self.proc = subprocess.Popen(
             [sys.executable, str(SRC / "agents.py"), "run", "agent-1", str(self.clone), "--owner", "box/agent-1",
-             "--cmd", cmd, "--lease", "120", "--models", self.models],
+             "--cmd", cmd, "--lease", "120", "--models", self.models, *self.extra_args],
             stdout=out, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         self.addCleanup(self.kill)
 
@@ -428,6 +432,322 @@ class RunnerFiltered(Runner):
         self.finish("e1")
         self.wait_for("exit: all done", lambda: self.proc.poll() is not None)
         self.assertIn("all tasks done", self.log.read_text())
+
+
+# ---------- added by the test-writer: edge cases of the acceptance criteria ----------
+
+
+class Constants(unittest.TestCase):
+    def test_reservation_constants_at_the_top_of_tasks_py(self):
+        self.assertEqual(T.RESERVE_GRACE, 30 * 60)
+        self.assertEqual(T.RESERVE_DEPENDENTS, 5)
+        self.assertEqual(T.DEFAULT_DIFFICULTY, 2)
+        src = (SRC / "tasks.py").read_text()
+        head = src[:src.index("# ---------- model ----------")]
+        for name in ("RESERVE_GRACE", "RESERVE_DEPENDENTS", "DEFAULT_DIFFICULTY"):
+            self.assertRegex(head, rf"(?m)^{name} = ")
+
+    def test_difficulty_is_not_the_graph_level(self):
+        t = T.parse_text("---\ntitle: x\ndifficulty: 3\n---\n", "x")
+        self.assertEqual(t["difficulty"], 3)
+        ts = T.analyze({"x": t})
+        self.assertEqual(ts["x"]["level"], 0)  # analyze()'s layer, untouched by difficulty
+        self.assertEqual(ts["x"]["difficulty"], 3)
+
+    def test_model_levels(self):
+        self.assertEqual([T.model_level(m) for m in ("haiku", "Sonnet", "claude-opus-5-5", "claude-fable-5-1", "3")],
+                         [1, 2, 3, 4, 3])
+        self.assertIsNone(T.model_level("gpt-5"))
+        self.assertIsNone(T.model_levels([]))
+        self.assertIsNone(T.model_levels(["gpt-5"]))  # only unknown names: every model, as for a human
+
+
+class FallbackToKMinus1(Board):
+    """Weakest model level k > 1 with nothing of difficulty >= k ready: k - 1, never lower."""
+    tasks = (("e1", 1), ("n2", None))
+
+    def test_opus_only_falls_back_to_2_never_1(self):
+        self.assertEqual(self.ranked("opus"), ["n2"])
+        self.assertIn("hidden: 1 task left to weaker models (this agent's weakest model is level 3): e1",
+                      self.tp("next", models="opus").stdout)
+        self.finish("n2")
+        self.assertEqual(self.ranked("opus"), [])
+
+    def test_sonnet_opus_avoids_1_until_nothing_else(self):
+        self.assertEqual(self.ranked("sonnet,opus"), ["n2"])
+        self.finish("n2")
+        self.assertEqual(self.ranked("sonnet,opus"), ["e1"])  # k - 1 = 1
+
+
+class HardestFirstThenUsualRank(Board):
+    """Among eligible tasks a strong agent prefers the highest difficulty, then (-dependents, prio, id)."""
+    tasks = (("f4", 4), ("h3b", 3), ("h3a", 3, ["--prio", "1"]), ("h3z", 3), ("child", None, ["--deps", "h3z"]),
+             ("n2", None))
+
+    def test_order(self):
+        self.assertEqual(self.ranked("opus"), ["f4", "h3z", "h3a", "h3b"])  # f4 first despite 0 dependents
+
+    def test_default_agent_keeps_the_old_ranking(self):
+        # no reservation in play, weakest model level 1: exactly the ranking of a human (no AGENT_MODELS)
+        self.assertEqual(self.ranked(OPUS), self.ranked())
+        self.assertEqual(self.ranked(), ["h3z", "h3a", "f4", "h3b", "n2"])
+
+
+class EscalationEdges(Board):
+    tasks = (("a", None), ("c", 4))
+
+    def test_release_at_4_stays_and_logs_no_change(self):
+        self.tp("claim", "c")
+        self.tp("release", "c", "--note", "hard")
+        t = self.remote_task("c")
+        self.assertEqual(field(t, "difficulty"), "4")
+        self.assertIn("- release by x/agent-1: hard\n", t + "\n")
+        self.assertNotIn("(difficulty", t)
+
+    def test_release_without_note_still_logs_the_raise(self):
+        self.tp("claim", "a")
+        self.tp("release", "a")
+        t = self.remote_task("a")
+        self.assertEqual(field(t, "difficulty"), "3")
+        self.assertIn("- release by x/agent-1: (difficulty 2 -> 3)", t)
+
+    def test_handoff_logs_no_raise(self):
+        self.tp("claim", "a")
+        self.tp("release", "a", "--handoff", "--note", "usage limit")
+        t = self.remote_task("a")
+        self.assertEqual(field(t, "difficulty"), "")  # still the default 2, not written
+        self.assertNotIn("(difficulty", t)
+
+    def test_forced_release_by_a_human_escalates_too(self):
+        self.tp("claim", "a")
+        self.tp("release", "a", "--force", "--note", "taking it back", who="human")
+        self.assertEqual(field(self.remote_task("a"), "difficulty"), "3")
+
+    def test_escalated_task_leaves_the_weak_agent_and_runs_on_opus(self):
+        self.assertIn("a", self.ranked("haiku"))
+        self.tp("claim", "a")
+        self.tp("release", "a", "--note", "failed on sonnet")  # 2 -> 3
+        self.assertNotIn("a", self.ranked("haiku"))  # haiku-only sees up to difficulty 2
+        d = T.parse_text(self.remote_task("a"), "a")["difficulty"]
+        self.assertEqual(agents.session_model(d, OPUS.split(","), agents.MODEL_MAP, T.model_level), "opus")
+
+    def test_redo_at_4_stays(self):
+        self.tp("claim", "c")
+        (self.w / "x.txt").write_text("attempt\n")
+        sh(self.w, "git", "add", "x.txt")
+        sh(self.w, "git", "commit", "-qm", "attempt 1")
+        self.tp("redo", "c")
+        t = self.remote_task("c")
+        self.assertEqual(field(t, "difficulty"), "4")
+        self.assertIn("- redo by x/agent-1: attempt 2\n", t + "\n")
+        self.assertNotIn("(difficulty", t)
+
+
+class SplitInheritsDefault(Board):
+    tasks = (("big", None),)
+
+    def test_parent_without_difficulty_line_gives_2(self):
+        self.tp("claim", "big")
+        f = self.tmp / "split.md"
+        f.write_text("## s1: Part one\nGoal: one.\n## s2: Part two\ndifficulty: 4\ndeps: s1\nGoal: two.\n")
+        self.tp("split", "big", "--from", str(f))
+        s1, s2 = self.remote_task("s1"), self.remote_task("s2")
+        self.assertEqual(field(s1, "difficulty"), "2")
+        self.assertEqual(field(s2, "difficulty"), "4")
+        self.assertEqual(field(s2, "deps"), "[s1]")  # difficulty before deps: both read
+        self.assertNotIn("difficulty:", s2.split("---", 2)[2])  # not left in the body
+
+
+class ReservationEdges(Board):
+    tasks = (("f4", 4), ("g4", 4), ("n2", None))
+
+    def test_finished_agent_reserves_nothing(self):
+        self.agent_status("agent-9", ["fable"], state="finished")
+        self.assertEqual(self.ranked(OPUS), ["f4", "g4", "n2"])
+
+    def test_status_just_under_5_min_old_still_reserves(self):
+        self.agent_status("agent-9", ["fable"], age=T.RESERVE_ALIVE - 60)
+        self.assertEqual(self.ranked(OPUS), ["n2"])
+
+    def test_waiting_fable_agent_reserves(self):
+        self.agent_status("agent-9", ["fable"], state="waiting")
+        self.assertEqual(self.ranked(OPUS), ["n2"])
+
+    def test_agent_with_fable_among_its_models_sees_them(self):
+        self.agent_status("agent-9", ["fable"])
+        self.assertEqual(self.ranked("opus,fable"), ["f4", "g4"])  # weakest 3: no n2
+        self.assertEqual(self.ranked("haiku,sonnet,opus,claude-fable-5-1"), ["f4", "g4", "n2"])
+
+    def test_next_explains_in_one_line_with_count_and_owners(self):
+        self.agent_status("agent-9", ["fable"])
+        self.agent_status("agent-8", ["opus", "fable"])
+        out = self.tp("next", models=OPUS).stdout
+        hidden = [l for l in out.splitlines() if l.startswith("hidden:")]
+        self.assertEqual(hidden, ["hidden: 2 tasks reserved for fable agents (x/agent-8, x/agent-9): f4, g4"])
+        self.assertRegex(out, r"(?m)^n2 ")
+
+    def test_claim_without_id_skips_reserved_and_reports_when_nothing_left(self):
+        self.agent_status("agent-9", ["fable"])
+        self.assertEqual(self.claimed(models=OPUS), "n2")
+        out = self.tp("claim", models=OPUS, who="x/agent-2", check=False)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("reserved for fable agents (x/agent-9)", out.stdout + out.stderr)
+
+    def test_malformed_status_branches_are_ignored(self):
+        for name, data in (("agent-7", "not json"), ("agent-6", json.dumps(["fable"])),
+                           ("agent-5", json.dumps(dict(owner="x/agent-5", state="working", updated=int(time.time()),
+                                                       models="fable"))),
+                           ("agent-4", json.dumps(dict(owner="x/agent-4", state="working", updated="soon",
+                                                       models=["fable"])))):
+            blob = sh(self.w, "git", "hash-object", "-w", "--stdin", input=data).stdout.strip()
+            tree = sh(self.w, "git", "mktree", input=f"100644 blob {blob}\tstatus.json\n").stdout.strip()
+            commit = sh(self.w, "git", "commit-tree", tree, "-m", "status").stdout.strip()
+            sh(self.w, "git", "push", "-q", "-f", "origin", f"{commit}:refs/heads/status/x/{name}")
+        sh(self.w, "git", "fetch", "-q", "origin")
+        self.assertEqual(self.ranked(OPUS), ["f4", "g4", "n2"])  # none of them is a live fable agent
+
+
+class ReservationAlmostExpired(Board):
+    """Ready for just under 30 min: still reserved."""
+    tasks = (("f4", 4), ("n2", None))
+    created_ago = T.RESERVE_GRACE - 120
+
+    def test_still_reserved(self):
+        self.agent_status("agent-9", ["fable"])
+        self.assertEqual(self.ranked(OPUS), ["n2"])
+
+
+class ReservationFourDependents(Board):
+    """One dependent short of RESERVE_DEPENDENTS: still reserved."""
+    tasks = (("f4", 4),) + tuple((f"x{i}", None, ["--deps", "f4"]) for i in range(T.RESERVE_DEPENDENTS - 1))
+
+    def test_still_reserved(self):
+        self.agent_status("agent-9", ["fable"])
+        self.assertEqual(self.ranked(OPUS), [])
+        self.assertEqual(self.ranked("fable"), ["f4"])
+
+
+class ChoreTierOnTop(Board):
+    """Required before chores whatever the difficulty, for a usual agent too."""
+    tasks = (("req1", 1), ("ch3", 3, ["--chore"]))
+
+    def test_required_easy_before_hard_chore(self):
+        self.assertEqual(self.ranked(OPUS), ["req1"])
+        self.assertEqual(self.ranked("sonnet,opus"), ["req1"])  # k - 1 fallback to the required task, no chore
+        self.assertEqual(self.claimed(models="sonnet,opus"), "req1")
+
+
+class BoardShowsDifficultyAndModels(Board):
+    tasks = (("h3", 3), ("n2", None))
+
+    def test_board_html_difficulty_cell_and_agent_models(self):
+        self.agent_status("agent-9", ["opus", "fable"])
+        self.tp("graph")
+        html = (self.w / "board.html").read_text()
+        row = re.search(r"<tr><td><b>h3</b>.*?</tr>", html, re.S).group(0)
+        self.assertRegex(row, r'<td class="num"></td><td class="num">3</td>')  # unblocks (none), difficulty
+        row = re.search(r"<tr><td><b>n2</b>.*?</tr>", html, re.S).group(0)
+        self.assertRegex(row, r'<td class="num"></td><td class="num">2</td>')  # the default
+        self.assertIn("models opus,fable", html)
+
+
+class AgentsStatusShowsModels(Board):
+    def test_status_prints_models(self):
+        base = self.tmp / "w-agents"
+        (base / "logs").mkdir(parents=True)
+        (base / "agents.json").write_text(json.dumps({"agent-1": {"pid": 2 ** 22 + 12345, "owner": "box/agent-1"}}))
+        (base / "logs" / "agent-1.status.json").write_text(json.dumps(dict(owner="box/agent-1", state="waiting",
+                                                                             models=["sonnet", "opus"])))
+        env = {k: v for k, v in os.environ.items() if k not in CLEAN and k != "TASKS_ROOT"}
+        out = sh(self.w, sys.executable, str(SRC / "agents.py"), "status", env=env).stdout
+        self.assertRegex(out, r"(?m)^\s+models: sonnet,opus$")
+
+
+class AgentsStartValidatesModels(Board):
+    tasks = (("n2", None),)
+
+    def start(self, *a):
+        env = {k: v for k, v in os.environ.items() if k not in CLEAN and k != "TASKS_ROOT"}
+        env["AGENT_CMD"] = "true"
+        return sh(self.w, sys.executable, str(SRC / "agents.py"), "start", "1", "--cmd", "true", *a, env=env,
+                  check=False)
+
+    def test_bad_models_or_map_start_nothing(self):
+        shutil.copy(SRC / "agents.py", self.w / "agents.py")
+        sh(self.w, "git", "add", "agents.py")
+        sh(self.w, "git", "commit", "-qm", "agents.py")
+        sh(self.w, "git", "push", "-q")
+        for args, msg in ((["--models", "gpt"], "bad --models"), (["--models", ""], "bad --models"),
+                          (["--model-map", "5=x"], "bad --model-map entry")):
+            p = self.start(*args)
+            self.assertNotEqual(p.returncode, 0, p.stdout)
+            self.assertIn(msg, p.stdout + p.stderr)
+            self.assertFalse((self.tmp / "w-agents" / "agents.json").exists())
+
+
+class HasModelFlag(unittest.TestCase):
+    def test_only_the_model_option_counts(self):
+        self.assertTrue(agents.has_model_flag("claude -p --model opus"))
+        self.assertTrue(agents.has_model_flag("claude --model=opus -p"))
+        self.assertFalse(agents.has_model_flag("claude -p --models opus"))
+        self.assertFalse(agents.has_model_flag("claude -p --model-map x"))
+        self.assertFalse(agents.has_model_flag("claude -p 'use --model opus'"))  # inside an argument
+
+
+class DocsGuidance(unittest.TestCase):
+    def test_agents_md(self):
+        text = (SRC / "AGENTS.md").read_text()
+        self.assertIn("--difficulty", text)
+        self.assertRegex(text, r"Record your guess with `assume`")
+        self.assertRegex(text, r"Never lower a\s+task's difficulty")
+        self.assertRegex(text, r"(?s)deps: auth-model\s+difficulty: 1")  # the split file example
+
+    def test_team_md(self):
+        text = (SRC / "TEAM.md").read_text()
+        self.assertRegex(text, r"python agents\.py start 2 --host \S+")
+        self.assertRegex(text, r"python agents\.py start 1 --first 3 --host \S+ --models fable")
+        self.assertIn("share one subscription limit", text)
+
+
+class RunnerReservedWaitsThenTakesIt(Runner):
+    """An opus runner with only a reserved difficulty-4 task waits; once the fable agent stops, it takes the
+    task and runs it on its strongest model (opus)."""
+    tasks = (("f4", 4),)
+
+    def before_runner(self):
+        self.agent_status("agent-9", ["fable"])
+
+    def test_waits_while_reserved_then_takes_it_on_opus(self):
+        self.wait_for("waiting", lambda: "reserved for fable agents (x/agent-9)" in self.log.read_text())
+        self.assertIsNone(self.proc.poll(), self.log.read_text())
+        self.assertEqual(self.status()["state"], "waiting")
+        self.assertEqual(self.calls_made(), [])
+        self.assertNotIn("blocked", self.status()["state"])
+        self.agent_status("agent-9", ["fable"], state="stopped")
+        self.wait_for("f4 done", lambda: self.calls_made() and self.proc.poll() is not None)
+        self.assertEqual(self.calls_made()[0], ["--model", "opus", "f4"])
+
+
+class RunnerFallbackToStronger(Runner):
+    """A sonnet,opus runner: a difficulty-1 task runs on sonnet (the nearest stronger model it has)."""
+    tasks = (("e1", 1),)
+    models = "sonnet,opus"
+
+    def test_runs_on_sonnet(self):
+        self.wait_for("done", lambda: self.calls_made() and self.proc.poll() is not None)
+        self.assertEqual(self.calls_made()[0], ["--model", "sonnet", "e1"])
+        self.assertEqual(self.status()["models"], ["sonnet", "opus"])
+
+
+class RunnerModelMap(Runner):
+    """--model-map overrides the model name the session gets."""
+    tasks = (("h3", 3),)
+    extra_args = ("--model-map", "3=claude-opus-9-9")
+
+    def test_mapped_name(self):
+        self.wait_for("done", lambda: self.calls_made() and self.proc.poll() is not None)
+        self.assertEqual(self.calls_made()[0], ["--model", "claude-opus-9-9", "h3"])
+
 
 
 if __name__ == "__main__":
