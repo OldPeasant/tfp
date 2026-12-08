@@ -138,3 +138,60 @@ None.
 ## Review conclusion
 
 No material issues found. Round 2's CR-1 is fixed correctly and covered by a passing test. The full dashboard suite passes (43 tests). CR-3 and CR-4 are optional P3 improvements. CR-2 of round 2 remains open by the parent's recorded decision.
+
+---
+
+# Code Review (round 4: final code)
+
+Date: 2026-12-08
+
+Task: multi-repo-dashboard - Combined dashboard: one view of the boards and agents of several repos
+
+Scope: commit fc44569, which fixes round 3's CR-3 and CR-4, reviewed closely. I also re-checked the whole task diff `git diff 6566527 fc44569 -- dashboard/` for regressions, except the built bundle in `dashboard/app`. Since the round 3 revision (9051b39 / bf89e4f), the only code changes are in fc44569: `dashboard/server.py` (+3/-2) and `dashboard/test_dashboard.py`. Commit 6d7fb03 changes only `reviews/`.
+
+Reviewed revision: fc44569f1e171ca0327b5cf564d58eb5428ffcea
+
+Requirements:
+- Task acceptance criteria, notes and assumptions (`python tasks.py show multi-repo-dashboard`)
+- AGENTS.md (this repository has no SPEC.md, docs/ARCHITECTURE.md or docs/QUALITY.md)
+- Parent instructions: CR-2 of round 2 stays open by decision (recorded assumption), so I did not report it again
+
+Git range:
+- Branch: main
+- HEAD: fc44569f1e171ca0327b5cf564d58eb5428ffcea
+- Base/start: 6566527663926f413d8d48ee5f376005953edd5c
+- Commits reviewed: 1 closely (fc44569). The rest of the task diff was re-checked for regressions.
+- Uncommitted changes: none in tracked files. Untracked `.scratch/` was not reviewed.
+
+Summary: 0 P0, 0 P1, 0 P2, 0 P3
+
+Validation I ran:
+- `python3 -I -W always dashboard/test_dashboard.py`: 44 tests OK in about 31 s. The count was 43 in round 3; the extra test is the new nohup test.
+- `python3 -I -W always dashboard/test_dashboard.py CombinedAgents`: 6 tests OK. These include `test_8_closing_the_terminal_stops_every_repo_dashboard` and `test_8_nohup_keeps_every_repo_dashboard_running_when_the_terminal_closes`. I saw no warning about `preexec_fn`. The warnings that did appear existed before this task: the `ResourceWarning` from `JobRunner.run` (server.py:216, not in the task diff) and the unclosed-socket warning at exit that earlier rounds already reported.
+
+Status of round 3's findings:
+- CR-3 (nohup's ignored SIGHUP was overridden): resolved. In `main_combined` (server.py:808-812), SIGTERM always gets the handler. SIGHUP gets it only when `signal.getsignal(SIGHUP) != SIG_IGN`. Python does not reset SIGHUP at startup, so a disposition set by `nohup` reaches this check unchanged. The new test sets SIG_IGN in the child through `preexec_fn`, which is what `nohup` does. It then sends SIGHUP, checks that the overview is still running and still serves `/api/overview` with both repos, and checks that SIGTERM still stops the children and removes their logs. With the old unconditional handler, the overview exits quickly: the children have no handler of their own and die on SIGTERM. So the 0.5 s wait followed by `poll()` and the follow-up GET would catch a regression. The single-repo mode installs no handler and is unchanged.
+- CR-4 (a failing test leaked its child dashboards): resolved. `own_overview` calls `addCleanup(stop_own, proc)` immediately after `Popen` and before the readiness loop. So a readiness `self.fail`, an assertion failure or a `wait` timeout still triggers cleanup. `stop_own` sends SIGTERM first, which lets `atexit` run `stop_all` and stop the children. It falls back to SIGKILL only after 10 s, and it always drains the output with `communicate`. Both SIGHUP tests use this helper, and the shared assertions are in `assert_children_gone`.
+- CR-2 (round 2): still open by decision. Not reported again.
+
+Regression check of the rest of the task diff: `Repo`, `summarize`, `repo_agents`, `repo_names`, the read-only combined handler, the `--repo` append and the single-repo path are byte-identical to the code reviewed in round 3. The single-repo tests (`SingleRepoUnchanged`) still pass.
+
+## P0 Critical
+
+None.
+
+## P1 High
+
+None.
+
+## P2 Medium
+
+None.
+
+## P3 Low
+
+None.
+
+## Review conclusion
+
+No material issues found. Round 3's CR-3 and CR-4 are fixed correctly and covered by passing tests. The full dashboard suite passes (44 tests). CR-2 of round 2 remains open by the parent's recorded decision.

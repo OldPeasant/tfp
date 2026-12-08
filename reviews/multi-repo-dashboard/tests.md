@@ -285,3 +285,112 @@ No more tests were needed. The new `test_8` covers the SIGHUP cleanup behaviour,
 (43 tests, OK) at 44e5891, whose code is identical to bf89e4f. No production defects found. Coverage could
 not be measured (`coverage` not installed). The mutation run was not possible under this session's
 permissions. `.taskcheck` is left to the parent.
+
+# Round 4
+
+Date: 2026-12-08
+
+Task: multi-repo-dashboard (final pass after review round 3)
+
+Scope: HEAD fc44569f1e171ca0327b5cf564d58eb5428ffcea, base 6566527663926f413d8d48ee5f376005953edd5c. The new
+commit is fc44569 (from the parent): `dashboard/server.py` `main_combined` now installs the SIGHUP handler
+only when SIGHUP is not ignored (`nohup`), and `dashboard/test_dashboard.py` adds the `own_overview` /
+`stop_own` / `assert_children_gone` helpers and `test_8_nohup_keeps_every_repo_dashboard_running_when_the_terminal_closes`.
+No uncommitted changes under `dashboard/` (only an untracked `.scratch/` outside the scope).
+
+Snapshot (sha256):
+- `dashboard/server.py`: 5fe55142e2f85ca7079ea71ba9ecfaf67f57fd81401f92ed4f50af6540bb6034
+- `dashboard/test_dashboard.py`: efdf39151de10eefd40de39bb9d172e9521e18de3decb993ecf4dca7390dc152
+
+## Test files changed (round 4)
+
+None. This round adds no tests.
+
+## Adequacy of the round 3 tests
+
+- `test_8_nohup_...` starts the overview with SIGHUP set to `SIG_IGN` in the child (`preexec_fn`), as `nohup`
+  does. The setting is inherited across exec, so `signal.getsignal(SIGHUP)` sees `SIG_IGN` in `main_combined`.
+  The test sends SIGHUP after the overview is ready, so the handler step has already run. It then checks that
+  the process is still alive and still serves both repos. After that it checks that SIGTERM still stops every
+  child dashboard and removes their logs. So it covers both sides of the new condition: SIGHUP is skipped,
+  and SIGTERM is still always installed.
+- The other side of the condition (SIGHUP not ignored, so the handler is installed) is still covered by
+  `test_8_closing_the_terminal_stops_every_repo_dashboard`, which now uses the shared helper.
+- Without the fix, the handler would call `sys.exit(0)` on SIGHUP, and `test_8_closing...` shows that this
+  exit happens. So the nohup test would fail through `assertIsNone(proc.poll())`. One weakness: the test
+  waits a fixed 0.5 s, so an exit slower than that would let it pass by mistake. That makes the test
+  possibly too lenient, never flaky-failing. This is acceptable, and I added no test for it.
+- `stop_own` is registered with `addCleanup` before the readiness wait. A failing test therefore still sends
+  SIGTERM, so atexit stops the children, which run in their own sessions. SIGKILL comes only after a 10 s
+  timeout. This fixes the round 3 leak risk. The SIGKILL fallback itself is not exercised, which is fine:
+  it is test-harness code.
+- Mutation proof was not attempted again. Round 3 showed that this session may not edit production code
+  even temporarily.
+
+## Focused / full test execution (round 4)
+
+Command (working directory: the repo root):
+
+`python3 -I /home/eric/work/tfp-agents/agent-3/dashboard/test_dashboard.py`
+
+Result: Pass. `Ran 44 tests in 31.401s`, `OK`, at fc44569. Both `test_8_*` tests print `ok`. Output also has
+the existing `ResourceWarning: unclosed file` noise from `Jobs.run` (`server.py:216`) in the `Server` tests,
+which this task did not change. At interpreter exit it also has one
+`ResourceWarning: unclosed <socket.socket ... laddr=('127.0.0.1', ...)>`. That is only a warning, with no
+test failure. I did not trace it to a specific test.
+
+## .taskcheck (round 4)
+
+Not run by the test-writer. The parent must run it.
+
+## Bugs found (round 4)
+
+None.
+
+## Coverage (round 4)
+
+Status: unavailable. `python3 -c "import coverage"` -> `ModuleNotFoundError: No module named 'coverage'`
+(Python 3.14.10). The project has no coverage configuration, and I may not install it.
+
+Metric: whole-file coverage of task-changed production files - not measured.
+Changed-line coverage: not measured.
+
+Evidence:
+- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: multi-repo-dashboard;
+  base 6566527663926f413d8d48ee5f376005953edd5c; HEAD fc44569f1e171ca0327b5cf564d58eb5428ffcea; commits
+  `git log 6566527..HEAD` (from the parent)
+- Source/test snapshot identifier: the sha256 values above (committed)
+- Exact included files: would be `dashboard/server.py`; `dashboard/web/src/app/*.ts` has no test runner;
+  `dashboard/app/*` is build output (excluded)
+- Provider/version, command, working directory, and test selection: none available
+- Run start/completion time and exit status: N/A
+- Generated report paths and report hashes/run identifier: N/A
+- Evidence outputs are fresh and inputs stayed unchanged: N/A (no coverage output)
+- Final run after latest test additions and production fixes: yes for the test suite (at fc44569); N/A for coverage
+
+| Changed file | Statements | Branches | Functions | Lines |
+|---|---:|---:|---:|---:|
+| `dashboard/server.py` | N/A (not measured) | N/A | N/A | N/A |
+
+Manual inspection of the new lines (not a measurement):
+
+| File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
+|---|---|---|
+| `dashboard/server.py` `main_combined` SIGHUP condition, SIGHUP ignored -> handler skipped | nohup'd overview must outlive the terminal | Exercised by `test_8_nohup_...` |
+| same condition, SIGHUP default -> handler installed | closed terminal stops every child | Exercised by `test_8_closing_the_terminal_...` |
+| same condition, SIGTERM always installed even under nohup | SIGTERM still cleans up | Exercised by `test_8_nohup_...` (terminate -> children gone) |
+| `sig is None` (no SIGHUP, Windows) | startup must not crash | Not tested: needs Windows |
+| Earlier gaps (`Repo.stop()` kill after timeout, `Repo.loop()` exception, browser opening, `main()` without `--repo`) | see the round 2 table | Unchanged, still not tested |
+
+## Unable to test (round 4)
+
+- The Windows path without SIGHUP: no Windows here.
+- A real `nohup` launch from a real terminal or pty that then closes: the test copies nohup's effect
+  (SIGHUP ignored before exec) and sends SIGHUP directly.
+- Mutation proof that `test_8_nohup_...` fails without the fix: production edits are not allowed in this session.
+
+## Summary (round 4)
+
+No more tests were needed. The round 3 tests cover the new nohup condition in both directions. The full suite
+passes (44 tests, OK) at fc44569, and no production defects were found. Coverage is still unavailable
+(`coverage` not installed). `.taskcheck` is left to the parent.
