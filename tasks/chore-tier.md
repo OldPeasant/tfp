@@ -53,10 +53,11 @@ Token budget (automatic, no configuration)
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (waits_then_exits_when_the_chore_is_done, takes_the_chore_and_exits, exits_as_all_done, stops_without_taking_the_chore) -> OK
 
 The extras branch
-- [ ] `done` on a chore targets `extras`, not `main`: it creates `extras` from `main` if it does not exist,
+- [x] `done` on a chore targets `extras`, not `main`: it creates `extras` from `main` if it does not exist,
       merges the latest `origin/main` into `extras`, then merges the chore as **one merge commit per chore**
       (so it can be reverted or cherry-picked on its own), runs `.taskcheck` on the result and pushes `extras`.
       Only `main` → `extras` merging, never automatically back.
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_extras.py (done_on_chore_creates_extras_and_leaves_main_without_its_code, each_chore_is_one_merge_commit_and_main_is_merged_in_first) -> 33 tests OK
 - [ ] Before marking a chore done, `done` runs the check several times (default 3, configurable) and refuses if
       any run fails, so flaky tests don't reach `extras`.
 - [ ] A chore's work never reaches `main`: `done` for chores never pushes `main`. The task-file status change
