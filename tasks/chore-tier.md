@@ -58,8 +58,9 @@ The extras branch
       (so it can be reverted or cherry-picked on its own), runs `.taskcheck` on the result and pushes `extras`.
       Only `main` → `extras` merging, never automatically back.
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_extras.py (done_on_chore_creates_extras_and_leaves_main_without_its_code, each_chore_is_one_merge_commit_and_main_is_merged_in_first) -> 33 tests OK
-- [ ] Before marking a chore done, `done` runs the check several times (default 3, configurable) and refuses if
+- [x] Before marking a chore done, `done` runs the check several times (default 3, configurable) and refuses if
       any run fails, so flaky tests don't reach `extras`.
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_extras.py (check_runs_three_times_by_default_and_is_configurable, a_flaky_check_refuses_and_nothing_moves, chore_checks_setting) -> OK
 - [ ] A chore's work never reaches `main`: `done` for chores never pushes `main`. The task-file status change
       (the chore's `status: done`) still goes to `main` like any other board change.
 - [ ] `tasks.py status` shows how far `extras` is ahead of `main` (number of chores, changed files) and how
