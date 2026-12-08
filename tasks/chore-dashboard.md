@@ -1,11 +1,11 @@
 ---
 title: token windows in the dashboard
-status: todo
-owner: 
+status: in_progress
+owner: dell26/agent-1
 deps: [chore-runner]
 prio: 2
 parent: chore-tier
-lease_until: 
+lease_until: 2026-12-08T07:11:59Z
 hold: 
 releases: 0
 extended: 
