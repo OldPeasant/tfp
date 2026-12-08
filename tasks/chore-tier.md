@@ -67,7 +67,8 @@ The extras branch
 - [x] `tasks.py status` shows how far `extras` is ahead of `main` (number of chores, changed files) and how
       many chores have been merged into `extras`.
   - verified (2026-12-08 08:01+0100 by dell26/agent-1): python3 -I tests/test_extras.py test_status_shows_extras_ahead_of_main -> OK
-- [ ] `repos sync` publishes `main` only (unchanged behaviour); publishing `extras` is left to humans.
+- [x] `repos sync` publishes `main` only (unchanged behaviour); publishing `extras` is left to humans.
+  - verified (2026-12-08 08:01+0100 by dell26/agent-1): python3 -I tests/test_extras.py test_repos_sync_publishes_main_only -> OK
 
 Agent guidance
 - [ ] `AGENTS.md` gets a short "Chores" section: chores never before required work; behaviour-preserving only;
