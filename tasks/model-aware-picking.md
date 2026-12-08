@@ -4,7 +4,7 @@ status: in_progress
 owner: dell26/agent-2
 deps: [chore-tier]
 prio: 2
-lease_until: 2026-12-08T08:32:49Z
+lease_until: 2026-12-08T08:37:52Z
 ---
 ## Goal
 
