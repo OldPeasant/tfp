@@ -37,9 +37,10 @@ Per-task model (runner)
       A mapping difficulty -> model lives in one place in `agents.py` and can be overridden with
       `--model-map 1=haiku,2=sonnet,3=opus,4=claude-fable-5-1`.
   - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; ModelChoice.test_model_map_overrides, SessionModelNames, AgentsStartValidatesModels, RunnerModelMap pass
-- [ ] After `CLAIMED`, the runner starts the session with `--model <m>`, where m is the model for the task's
+- [x] After `CLAIMED`, the runner starts the session with `--model <m>`, where m is the model for the task's
       difficulty; if the agent doesn't have that model, the nearest stronger one it has, else its strongest.
       With a custom `--cmd`/`AGENT_CMD` that already contains `--model`, the runner does not add one.
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; ModelChoice (4), SessionModelNames (6), RunnerModels, RunnerFallbackToStronger, RunnerCustomModel, RunnerFullModelNames pass (fake claude records --model argv)
 - [ ] The runner publishes `models` in its status (`status/<owner>`); `agents.py status` and the dashboard show it.
 
 Picking (`ranked()` gets the agent's models; `next`/`claim` without id read them from `AGENT_MODELS`,
