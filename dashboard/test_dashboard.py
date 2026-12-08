@@ -3,7 +3,7 @@
 
 Each test run builds a throwaway origin + clone with this repo's tasks.py/board.py/agents.py, so nothing
 touches your real repo or remote."""
-import json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import json, os, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -953,6 +953,44 @@ class CombinedAgents(unittest.TestCase):
         self.assertEqual(self.post("/api/refresh"), 202)
         ov = self.overview(lambda o: o["repos"][1]["holds"])
         self.assertEqual([(h["id"], h["reason"]) for h in ov["repos"][1]["holds"]], [("api", "fictitious licence question")])
+
+    @unittest.skipUnless(hasattr(signal, "SIGHUP"), "no SIGHUP on this platform")
+    def test_8_closing_the_terminal_stops_every_repo_dashboard(self):
+        """SIGHUP (terminal or ssh session closed) cleans up like SIGTERM: the children run in their own sessions."""
+        import socket
+        self.overview(self.ready)  # the shared overview's logs exist already: only the new ones count below
+        glob = lambda: set(Path(tempfile.gettempdir()).glob(f"tfp-dashboard-{self.a.dir.name}_proj-*.log"))
+        before = glob()
+        port = free_ports(3)
+        env = {**os.environ, "TFP_DASHBOARD_TOKEN": "tok"}
+        env.pop("TASKS_ROOT", None)
+        proc = subprocess.Popen([PY, str(HERE / "server.py"), "--repo", str(self.a.clone), "--repo", str(self.b.clone),
+                                 "--port", str(port), "--no-browser", "-n", "3600"],
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            ov = None
+            for _ in range(400):
+                try:
+                    ov = self.get("/api/overview", port=port)[1]
+                    if all(r["ok"] for r in ov["repos"]):
+                        break
+                except (urllib.error.URLError, ConnectionError):
+                    pass
+                time.sleep(0.1)
+            else:
+                self.fail(f"overview never got ready: {json.dumps(ov)[:2000]}")
+            logs = glob() - before
+            self.assertEqual(len(logs), 1)
+            proc.send_signal(signal.SIGHUP)
+            proc.wait(20)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=20)
+        for r in ov["repos"]:
+            with socket.socket() as s:
+                self.assertNotEqual(s.connect_ex(("127.0.0.1", r["port"])), 0, f"{r['name']} still serves")
+        self.assertFalse(any(p.exists() for p in logs))
 
     def test_9_stopping_the_overview_stops_every_repo_dashboard(self):
         import socket

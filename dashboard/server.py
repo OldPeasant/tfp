@@ -805,7 +805,10 @@ def main_combined(a):
         for r in repos:
             r.stop()
     atexit.register(stop_all)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # SIGHUP too (a closed terminal or ssh session): the children run in their own sessions, so they don't get it
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):  # Windows has no SIGHUP
+        if sig is not None:
+            signal.signal(sig, lambda *_: sys.exit(0))
     for r in repos:
         r.start()
         threading.Thread(target=r.loop, daemon=True).start()

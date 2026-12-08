@@ -114,3 +114,62 @@ Remaining unresolved findings:
 ## Final status
 
 All validated findings fixed and validation passed (`.taskcheck` still to be run by the parent worker).
+
+---
+
+# Fix Report (round 2: second review)
+
+Date: 2026-12-08
+
+Task: multi-repo-dashboard
+
+Scope: second review, `reviews/multi-repo-dashboard/review.md` (reviewed revision cfc2da6), finding CR-1. CR-2 (P3, optional) was left out on the parent worker's decision.
+
+## Fixed findings
+
+### CR-1 — Closing the terminal leaves every per-repo dashboard running
+
+Files changed:
+- `dashboard/server.py`
+- `dashboard/test_dashboard.py`
+
+Problem:
+Each child dashboard runs in its own session (`start_new_session=True`), but `main_combined` handled only Ctrl-C and SIGTERM. When the terminal or ssh session closes, SIGHUP killed the overview through the default action. `atexit` (`stop_all`) did not run, so the children kept running and their temp logs stayed.
+
+Fix:
+`main_combined` now installs the same `sys.exit(0)` handler for SIGHUP as for SIGTERM. It does this only when `signal.SIGHUP` exists, because Windows has no SIGHUP. `atexit` then stops every child and removes its log. New test `CombinedAgents.test_8_closing_the_terminal_stops_every_repo_dashboard` is skipped where there is no SIGHUP. It starts its own overview over the same two repos on fresh ports (from `free_ports`, so never 8765-8767) and waits until both repos are ok. It takes the new `tfp-dashboard-*` log by diffing against the logs that already existed, sends SIGHUP, and asserts three things: the overview exits, every child port refuses connections, and the new log is removed. The shared overview stays up for `test_9`.
+
+Validation:
+- `python3 -I dashboard/test_dashboard.py CombinedAgents`: Pass (5 tests)
+- Not done: I could not show that the new test fails without the fix. The command to revert the handler temporarily was denied in this session.
+
+## Not fixed
+
+### CR-2 — A child that runs but no longer answers keeps its last board
+
+Status:
+Out of scope (requires decision)
+
+Reason:
+P3 and optional. The parent worker chose to leave it unchanged.
+
+## Validation summary
+
+Focused tests:
+- `python3 -I dashboard/test_dashboard.py CombinedAgents`: Pass (5 tests)
+
+Full test suite:
+- `python3 -I dashboard/test_dashboard.py`: Pass (43 tests, ~26 s). The `ResourceWarning: unclosed <socket>` at interpreter exit is the same one reported in round 1.
+
+Lint/type-check/build:
+- Not applicable. No frontend change.
+
+`.taskcheck`:
+- Not run: the command to run it was denied in this session. It covers only `tests/`, not `dashboard/`. The parent worker has to run it.
+
+Remaining unresolved findings:
+1 (CR-2, P3, left out by decision)
+
+## Final status
+
+All validated findings fixed and validation passed. CR-2 was left unchanged by the parent's decision, and `.taskcheck` still has to be run by the parent worker.
