@@ -1,4 +1,4 @@
-import { openCriteria, Task } from './store';
+import { isInbox, openCriteria, Task } from './store';
 
 /** Every action the dashboard can run: what it is called, what it does (in plain words, shown before you
  * confirm), what it asks for, and the CLI command it runs (shown live, so the page teaches the CLI). */
@@ -317,7 +317,11 @@ export function offersFor(t: Task, me: string, frozen: boolean): { main: Offer[]
   const more: Offer[] = [];
   const edit: Offer = { key: 'edit', label: 'Edit task', hint: 'Change the title, dependencies, goal or acceptance criteria.' };
   const assume: Offer = { key: 'assume', hint: 'Note a decision taken without asking.', preset: id };
-  if (t.state === 'dropped') {
+  if (isInbox(t)) {
+    // Not on the plan: no claim/hold/release (tasks.py refuses them). A human accepts, merges or closes it: tasks.py inbox.
+    main.push(edit);
+    more.push(assume);
+  } else if (t.state === 'dropped') {
     main.push({ key: 'undrop', hint: 'Put it back on the board.', preset: id });
   } else if (t.state === 'done') {
     main.push({ key: 'followup', label: 'Add a follow-up task', hint: 'Done work is on main. Change it with a new task that depends on this one.' });

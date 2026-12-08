@@ -10,7 +10,7 @@ Leases: with TASK_LEASE=<seconds> set (agents.py does this), a claim records
 lease has expired is "stale" and can be claimed again (a takeover), so a crashed
 machine cannot block the board. Claims without TASK_LEASE (humans) never expire.
 """
-import argparse, atexit, calendar, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import argparse, atexit, calendar, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 if __name__ == "__main__" and os.name == "nt" and not sys.flags.utf8_mode:  # Windows: UTF-8 for files,
@@ -1732,6 +1732,10 @@ def save_work(tid):
 def give_back(tid, verb, note, force=False, count=True, extra=None, **fields):
     """Release a task (status todo, no owner) with a note. Counts releases: the MAX_RELEASES-th puts
     the task on hold, so a task nobody can finish stops bouncing between agents."""
+    inbox = (f"REFUSED: {tid} is in the inbox, not claimed work: only a human's accept puts it on the plan "
+             f"(python tasks.py inbox: accept, merge or close it)")
+    if load().get(tid, {}).get("status") == INBOX:  # before save_work: an inbox item has no work to save
+        sys.exit(inbox)
     save_work(tid)
     held = {}
 
@@ -1742,6 +1746,8 @@ def give_back(tid, verb, note, force=False, count=True, extra=None, **fields):
         return dict(fields, releases=n, **({"hold": f"given back {n} times; last: {note}"[:200]} if auto else {}))
 
     def guard(t):
+        if t["status"] == INBOX:  # not even with --force: it would land on the plan (todo) without accept
+            return inbox
         err = None if force else owned_by_me(t)
         if not err:
             set_fields(t, **fields_for(t))
@@ -1749,7 +1755,7 @@ def give_back(tid, verb, note, force=False, count=True, extra=None, **fields):
     t, err = update(tid, f"{verb}: {tid} by {me()}", guard, append=f"- {verb} by {me()}: {note}" if note else None,
                     extra=extra, status="todo", owner="", lease_until="", extended="")
     if err:
-        sys.exit(f"REFUSED: {err}. Use --force for someone else's task.")
+        sys.exit(err if err == inbox else f"REFUSED: {err}. Use --force for someone else's task.")
     if held.get("auto"):
         print(f"ON HOLD {tid}: given back {MAX_RELEASES} times, a human has to look at it (tasks.py unhold)")
     return t
@@ -1858,6 +1864,7 @@ def cmd_drop(a):
         sys.exit(f"no such task: {a.id}")
     if ts[a.id]["status"] == "in_progress" and ts[a.id]["owner"] == me():
         save_work(a.id)  # my unpushed commits go to wip/<id>, not main
+    stamp = time.strftime(LEASE_FMT, time.gmtime())  # when it closed: the dedup window counts from here
 
     def guard(t):
         if t["status"] == "done":
@@ -1868,9 +1875,11 @@ def cmd_drop(a):
         if t["status"] == "in_progress" and t["owner"] != me() and not t["stale"] and not a.force:
             return (f"REFUSED: {a.id} is in progress (owner: {t['owner']}). --force drops it anyway: that "
                     f"agent stops within ~5 min, its work stays on {wip_branch(a.id)}")
+        if t["status"] == INBOX:  # closed from the inbox, like `close`: undrop puts it back there, not on the plan
+            set_fields(t, closed=one_line(f"dropped: {a.note}"), proposal="")
         return None
     _, err = update(a.id, f"drop: {a.id} by {me()}", guard, append=f"- dropped by {me()}: {a.note}",
-                    status="dropped", owner="", lease_until="", hold="", extended="")
+                    status="dropped", owner="", lease_until="", hold="", extended="", closed_at=stamp)
     if err:
         sys.exit(err)
     print(f"DROPPED {a.id}")
@@ -1885,10 +1894,12 @@ def cmd_drop(a):
 def cmd_undrop(a):
     back = []
 
-    def extra(t):  # a closed or merged inbox item goes back to the inbox: only `accept` puts it on the plan
+    def extra(t):  # a closed, merged or dropped inbox item goes back to the inbox: only `accept` puts it on the plan
         if t["closed"]:
             set_fields(t, status=INBOX, closed="", closed_at="", merged_into="")
             back.append(1)
+        elif t["closed_at"]:
+            set_fields(t, closed_at="")
         return []
     _, err = update(a.id, f"undrop: {a.id} by {me()}",
                     lambda t: None if t["status"] == "dropped" else f"{a.id} is {t['status']}, not dropped",
@@ -1932,14 +1943,19 @@ def dedup_days():
 
 
 def closed_time(t):
-    """When a done/dropped item closed (epoch s): its closed_at (close, merge), else the last commit that
-    changed its file on the board (done, drop); None if unknown."""
+    """When a done/dropped item closed (epoch s): its closed_at (close, merge, drop), else the time of the
+    commit that closed it (`done: <id> ...`, `drop: <id> ...`), else of the last commit of its file that
+    was no occurrence (`seen:`): occurrences must not move the dedup window. None if unknown."""
     try:
         return calendar.timegm(time.strptime(t["closed_at"], LEASE_FMT))
     except ValueError:
         pass
     ref = (board_loc() or ["HEAD"])[0]
-    out = git("log", "-1", "--format=%ct", ref, "--", f"tasks/{t['id']}.md", check=False).stdout.strip()
+    out = git("log", "-1", "--format=%ct", "-E", f"--grep=^(done|drop): {t['id']} ", ref, check=False).stdout.strip()
+    if out.isdigit():
+        return int(out)
+    log = git("log", "--format=%ct %s", ref, "--", f"tasks/{t['id']}.md", check=False).stdout.splitlines()
+    out = next((line.split(" ", 1)[0] for line in log if not line.partition(" ")[2].startswith("seen: ")), "")
     return int(out) if out.isdigit() else None
 
 
@@ -1985,6 +2001,9 @@ def accept_fields(kind, prio, deps, ts, tid):
     bad = [d for d in deps if d not in ts or d == tid]
     if bad:
         sys.exit(f"unknown dependency: {', '.join(bad)}")
+    off = [f"{d} ({ts[d]['status']})" for d in deps if ts[d]["status"] in (INBOX, "dropped")]
+    if off:  # it could never become ready: an inbox item isn't on the plan, a dropped one never gets done
+        sys.exit(f"REFUSED: dependency not on the plan: {', '.join(off)}")
     return kind, prio, deps
 
 
@@ -2034,6 +2053,9 @@ def cmd_propose(a):
             push_failed(a.id, "Could not add the item to the inbox: the remote refuses the push.")
         if not lost_race():
             time.sleep(RETRY_PAUSE)
+    if not lost_race():  # failed 5 times, not because others pushed in between (as cmd_new)
+        push_failed(a.id, f"Could not add {a.id} to the inbox: the push keeps failing (network, the remote?). "
+                    "Nothing changed on the board.")
     sys.exit(f"BUSY: could not add {a.id} to the inbox: {RACE_HINT} 5 times; try again.")
 
 
@@ -2043,7 +2065,7 @@ def seen_again(m, sig, source, proposed_as):
     count = []
 
     def extra(t):
-        count.append(t["occurrences"] + 1)
+        count.append(max(t["occurrences"], 1) + 1)  # an item without occurrences: it was seen once
         set_fields(t, occurrences=count[-1], last_seen=stamp)
         return []
     note = f"{source} " if source else ""
@@ -2078,6 +2100,9 @@ def cmd_triage(a):
         into = (a.target or "").strip()
         if not into or into not in ts or into == a.id:
             sys.exit(f"merge needs an existing other item to merge into: triage {a.id} merge <id>")
+        if ts[into]["status"] == "dropped":  # the same rule as `merge`, which would refuse to confirm it
+            sys.exit(f"REFUSED: {into} is dropped" + (f" ({ts[into]['closed']})" if ts[into]["closed"] else "")
+                     + ": propose a merge into an open or done item, or close this one")
         text = f"merge {into}"
     else:
         reason = one_line(a.reason or a.target)
@@ -2101,17 +2126,23 @@ def cmd_inbox(a):
     print(f"inbox ({len(items)})" + (": nothing waits for a human" if not items else ""))
     for t in items:
         p = parse_proposal(t["proposal"])
-        triage = re.findall(r"^- TRIAGE \((.+?) by ([^)]+)\): .*?(?: -- (.*))?$", t["body"], re.M)
+        triage = re.findall(r"^- TRIAGE \((.+?) by ([^)]+)\): (.*)$", t["body"], re.M)
         print(f"\n{t['id']}  [{t['kind']}]  seen {max(t['occurrences'], 1)}x  {t['title']}")
         if t["source"]:
             print(f"  source:    {t['source']}")
         if t["signatures"]:
             print(f"  signature: {', '.join(t['signatures'])}")
         if p:
-            by = f" (by {triage[-1][1]}{': ' + triage[-1][2] if triage[-1][2] else ''})" if triage else ""
+            by = ""
+            if triage:  # the last TRIAGE line is `<proposal>[ -- <note>]`; the proposal itself may contain ' -- '
+                rest = triage[-1][2]
+                head = t["proposal"] + " -- "
+                note = rest[len(head):] if rest.startswith(head) else ""
+                by = f" (by {triage[-1][1]}{': ' + note if note else ''})"
             print(f"  proposal:  {t['proposal']}{by}")
-            cmd = {"accept": f"accept {t['id']}", "merge": f"merge {t['id']} {p.get('into', '')}",
-                   "close": f"close {t['id']} --reason \"{p.get('reason', '')}\""}[p["action"]]
+            q = shlex.quote  # the reason comes from outside (finding text, via the triage agent): never shell syntax
+            cmd = {"accept": f"accept {q(t['id'])}", "merge": f"merge {q(t['id'])} {q(p.get('into', ''))}",
+                   "close": f"close {q(t['id'])} --reason {q(p.get('reason', ''))}"}[p["action"]]
             print(f"  confirm:   python tasks.py {cmd}")
         else:
             print(f"  proposal:  none yet (accept {t['id']} / merge {t['id']} <into> / close {t['id']} --reason ...)")
@@ -2164,7 +2195,7 @@ def cmd_merge(a):
     def extra(t):
         target = parse(DIR / f"{a.into}.md")
         sigs = target["signatures"] + [s for s in t["signatures"] if s not in target["signatures"]]
-        fields = dict(occurrences=target["occurrences"] + max(t["occurrences"], 1))
+        fields = dict(occurrences=max(target["occurrences"], 1) + max(t["occurrences"], 1))
         if sigs:
             fields["signature"] = ", ".join(sigs)
         set_fields(target, **fields)

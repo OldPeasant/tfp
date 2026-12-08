@@ -326,6 +326,106 @@ class Inbox(unittest.TestCase):
         self.assertEqual(self.field("a2", "merged_into"), "")
         self.assertNotIn("a2", self.tp("next").stdout)
 
+    # --- fixer: review findings CR-1..CR-7, TW-1, TW-2 ---
+    def test_release_and_hold_refuse_inbox_items(self):  # CR-1: only accept puts an item on the plan
+        self.tp("propose", "a1", "Finding")
+        for args in (("release", "a1", "--force"), ("release", "a1"), ("hold", "a1", "why", "--force"), ("hold", "a1", "why")):
+            r = self.tp(*args, check=False)
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertIn("REFUSED: a1 is in the inbox", r.stderr, args)
+            self.assertEqual(self.field("a1", "status"), "inbox", args)
+            self.assertFalse(self.field("a1", "hold"), args)
+        self.assertNotIn("a1", self.tp("next").stdout)
+
+    def test_drop_then_undrop_inbox_item_returns_to_inbox(self):  # CR-1 / TW-2
+        self.tp("propose", "a1", "Finding", "--signature", "S:1")
+        self.tp("triage", "a1", "accept")
+        self.tp("drop", "a1", "--note", "plan changed")
+        self.assertEqual(self.field("a1", "status"), "dropped")
+        self.assertEqual(self.field("a1", "closed"), "dropped: plan changed")
+        self.assertTrue(self.field("a1", "closed_at"))
+        self.assertEqual(self.field("a1", "proposal"), "")
+        self.assertIn("back in the inbox", self.tp("undrop", "a1").stdout)
+        self.assertEqual(self.field("a1", "status"), "inbox")
+        self.assertEqual((self.field("a1", "closed"), self.field("a1", "closed_at")), ("", ""))
+        self.assertNotIn("a1", self.tp("next").stdout)
+        self.tp("drop", "base", "--note", "not wanted")  # a task on the plan: closed_at only, back to todo
+        self.assertTrue(self.field("base", "closed_at"))
+        self.assertFalse(self.field("base", "closed"))
+        self.assertIn("back on the board", self.tp("undrop", "base").stdout)
+        self.assertEqual(self.field("base", "status"), "todo")
+        self.assertFalse(self.field("base", "closed_at"))
+
+    def test_occurrence_on_done_item_does_not_extend_its_window(self):  # CR-2 / TW-1
+        old = f"@{int(time.time()) - 20 * 86400} +0000"
+        dates = dict(GIT_COMMITTER_DATE=old, GIT_AUTHOR_DATE=old)
+        self.tp("propose", "a1", "Finding", "--signature", "S:1", **dates)
+        self.tp("accept", "a1", **dates)
+        self.tp("claim", "a1", **dates)
+        self.tp("done", "a1", "--force", "--skip-check", **dates)
+        self.tp("verify", "a1", "1", "late note", check=False)  # a later edit of the file doesn't count either
+        out = self.tp("propose", "a2", "Again", "--signature", "S:1").stdout  # 20 days < 30: an occurrence today
+        self.assertIn("DUPLICATE: signature S:1 is a1 (done)", out)
+        self.assertEqual(self.field("a1", "occurrences"), "2")
+        out = self.tp("propose", "a3", "Again", "--signature", "S:1", TASK_DEDUP_DAYS="10").stdout
+        self.assertIn("PROPOSED a3", out)  # closed 20 days ago, outside a 10-day window despite today's occurrence
+        self.assertEqual(self.field("a1", "occurrences"), "2")
+
+    def test_accept_and_triage_refuse_deps_off_the_plan(self):  # CR-6
+        self.tp("propose", "a1", "Finding")
+        self.tp("propose", "a2", "Waiting")
+        self.tp("propose", "a3", "Closed")
+        self.tp("close", "a3", "--reason", "noise")
+        for dep, status in (("a2", "inbox"), ("a3", "dropped")):
+            r = self.tp("triage", "a1", "accept", "--deps", dep, check=False)
+            self.assertIn(f"not on the plan: {dep} ({status})", r.stderr)
+            r = self.tp("accept", "a1", "--deps", f"base,{dep}", check=False)
+            self.assertIn(f"not on the plan: {dep} ({status})", r.stderr)
+            self.assertEqual(self.field("a1", "status"), "inbox")
+        self.assertFalse(self.field("a1", "proposal"))  # nothing stored
+        r = self.tp("triage", "a1", "merge", "a3", check=False)  # merge would refuse to confirm it
+        self.assertIn("REFUSED: a3 is dropped (noise)", r.stderr)
+        self.assertFalse(self.field("a1", "proposal"))
+        self.tp("triage", "a1", "merge", "a2")  # into another inbox item: fine
+        self.assertEqual(self.field("a1", "proposal"), "merge a2")
+
+    def test_inbox_confirm_line_is_shell_quoted_and_notes_parse(self):  # CR-3, CR-7
+        import shlex
+        reason = 'x"; $(touch pwned) `id` -- it\'s fine'
+        self.tp("propose", "a1", "Finding")
+        self.tp("triage", "a1", "close", "--reason", reason, "--note", "from the scanner")
+        out = self.tp("inbox").stdout
+        line = next(l for l in out.splitlines() if "confirm:" in l)
+        self.assertEqual(line.split("confirm:", 1)[1].strip(), f"python tasks.py close a1 --reason {shlex.quote(reason)}")
+        self.assertEqual(shlex.split(line.split("confirm:", 1)[1])[-1], reason)
+        self.assertIn(f"proposal:  close {reason} (by x/agent-1: from the scanner)", out)
+        self.tp("triage", "a1", "close", "--reason", "a -- b")  # ' -- ' in the reason, no note
+        out = self.tp("inbox").stdout
+        self.assertIn("proposal:  close a -- b (by x/agent-1)\n", out)
+        self.assertIn("--reason 'a -- b'", out)
+
+    def test_first_duplicate_counts_the_item_as_seen_once(self):  # CR-7: occurrences start at 1
+        self.tp("propose", "b1", "Finding", "--signature", "S:5")
+        self.tp("merge", "b1", "base")  # base never had occurrences: seen once itself, plus b1
+        self.assertEqual(self.field("base", "occurrences"), "2")
+        self.assertIn("Recorded occurrence 3", self.tp("propose", "b2", "Again", "--signature", "S:5").stdout)
+        if not self.migrated:  # an item with a signature but no occurrences: field
+            (self.w / "tasks" / "s1.md").write_text("---\ntitle: S\nstatus: todo\nowner:\ndeps: []\nprio: 2\n"
+                                                    "signature: S:6\n---\n")
+            sh(self.w, "git", "add", "tasks/s1.md")
+            sh(self.w, "git", "commit", "-qm", "s1")
+            sh(self.w, "git", "push", "-q")
+            self.assertIn("Recorded occurrence 2", self.tp("propose", "s2", "Again", "--signature", "S:6").stdout)
+            self.assertEqual(self.field("s1", "occurrences"), "2")
+
+    def test_propose_reports_a_failing_push_as_push_failure(self):  # CR-5
+        sh(self.w, "git", "remote", "set-url", "--push", "origin", str(self.tmp / "nowhere.git"))
+        r = self.tp("propose", "a1", "Finding", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("PUSH FAILED", r.stderr)
+        self.assertNotIn("lost the push race", r.stderr)
+        self.assertFalse(self.remote_has("a1"))
+
     def test_status_and_check_with_inbox_items(self):
         self.tp("propose", "a1", "Finding", "--kind", "bug")
         self.tp("propose", "c1", "Extra test", "--kind", "chore")
