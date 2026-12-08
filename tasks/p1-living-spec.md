@@ -25,3 +25,4 @@ SPEC.md describes the product as it is now. Decisions are recorded as ADRs.
 
 - 02-domain-model 'Living spec'.
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
+- ASSUMPTION (2026-12-08 08:47+0100 by dell26/agent-1): Accepting a proposal marks its ADR accepted by a documented manual step (the human sets Status: accepted in the commit recording the decision; proposal template criterion 3), not by tasks.py code: touches excludes tasks.py, phase 1 has no accept command for proposals yet (D16: a person runs it), and p1-inbox is changing tasks.py now.
