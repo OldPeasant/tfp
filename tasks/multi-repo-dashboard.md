@@ -1,11 +1,11 @@
 ---
 title: Combined dashboard: one view of the boards and agents of several repos
-status: in_progress
+status: done
 owner: dell26/agent-3
 deps: [p1-inbox]
 touches: [dashboard/server.py,dashboard/web,dashboard/app,dashboard/README.md,dashboard/test_dashboard.py]
 prio: 2
-lease_until: 2026-12-08T10:40:39Z
+lease_until: 
 ---
 ## Goal
 
@@ -55,3 +55,4 @@ who is doing what.
 - ASSUMPTION (2026-12-08 10:22+0100 by dell26/agent-3): Overview 'agents running' counts alive agents not offline/stopped/finished (including waiting/limited), and remote agents' alive state comes from their status branch (offline after board.OFFLINE_AFTER)
 - ASSUMPTION (2026-12-08 10:22+0100 by dell26/agent-3): Holds in 'Waiting for you' include chores on hold; per-status counts and progress are required tasks only (like the single board's header)
 - ASSUMPTION (2026-12-08 10:42+0100 by dell26/agent-3): Left review finding (2nd pass) CR-2 P3 open: a child dashboard that still runs but stops answering keeps showing its last board and agents (with the 'does not answer' error); only an exited child drops its state. Showing the last known board matches the single dashboard's offline behaviour
+- done by dell26/agent-3: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py tests/test_board_docs.py tests/test_model_picking.py tests/test_inbox.py tests/test_scan.py tests/test_priorities.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 540s on 33255adee; criteria verified 7/7
