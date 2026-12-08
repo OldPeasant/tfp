@@ -970,8 +970,10 @@ def board_name():
     return loc[0].split("/", 2)[2] if loc else None
 
 
-BOARD_EDIT = ("python tasks.py show <id> > t.md, edit t.md, python dashboard/taskedit.py <id> < t.md "
-              "(or the dashboard's editor)")  # how a human edits a task on a migrated board
+BOARD_EDIT = ("python tasks.py show <id> > /tmp/<id>.md, edit /tmp/<id>.md, "
+              "python dashboard/taskedit.py <id> < /tmp/<id>.md (or the dashboard's editor)")
+# how a human edits a task on a migrated board: the scratch file stays outside the repo, so a later
+# `git add -A` can't commit it (AGENTS.md step 7, README)
 
 
 def stray_tasks():

@@ -822,6 +822,10 @@ class GiveBackOnBoard(Project):
         self.assertIn("origin/board", out)
         self.assertIn("taskedit.py", out)
         self.assertNotIn("commit and push", out)
+        # the scratch file goes outside the repo (a `t.md` in the working tree can be committed by `git add -A`)
+        self.assertIn("python tasks.py show <id> > /tmp/<id>.md", out)
+        self.assertIn("python dashboard/taskedit.py <id> < /tmp/<id>.md", out)
+        self.assertNotRegex(out, r"[<>] t\.md")
 
     def test_board_edit_recipe_from_the_drop_hint_updates_deps_on_the_board(self):
         """The edit recipe the hints give (show > file, edit, taskedit.py < file) really edits the task on
