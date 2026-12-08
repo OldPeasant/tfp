@@ -29,3 +29,4 @@ D26, phase 1 part: dependency scanner results become inbox items automatically.
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
 - ASSUMPTION (2026-12-08 10:20+0100 by dell26/agent-2): Project setting for the cap = env var SCAN_MAX_NEW (default 10, --max overrides), like the other TASK_* settings in tasks.py; the CI snippets set it in the job env.
 - ASSUMPTION (2026-12-08 10:20+0100 by dell26/agent-2): Urgent mark = title prefix 'URGENT:' since tasks.py propose has no urgent/priority flag and scan.py must not change tasks.py.
+- ASSUMPTION (2026-12-08 10:20+0100 by dell26/agent-2): Findings already on the board (dedup match) don't count toward the cap; over-cap findings are listed in the SUMMARY and proposed by the next run.
