@@ -4,22 +4,29 @@ Date: 2026-12-08
 
 Task: p1-triage-agent - Triage agent
 
-Scope: committed task changes `git diff 0643ed1..be29412` (tasks.py, agents.py, templates/claude-agents/triage.md, tests/test_triage.py, .taskcheck). Uncommitted working-tree changes (templates/claude-agents/triage.md, tests/test_board_docs.py) were present at review time and are not reviewed.
+Scope: final re-review after fixes. Committed task changes `git diff 7c812b4..725718a`, excluding `tasks/` (agents.py, tasks.py, templates/claude-agents/triage.md, tests/test_triage.py, tests/test_board_docs.py, .taskcheck). This round checks that the earlier findings were resolved and reviews the whole change against the acceptance criteria.
 
 Requirements:
 - `python tasks.py show p1-triage-agent` (acceptance criteria, notes, assumptions)
-- Design: `origin/next-level:docs/next-level/boards/phase-1-continuous-board.md`, decision D13 in `origin/next-level:docs/next-level/decisions.md` (as summarized by the parent)
-- AGENTS.md (task protocol, evidence rules)
-- agents.py module docstring/conventions (stdlib only; Windows/Linux/macOS), `.claude/agent-settings.json`
-- Parent instructions: conventions, cross-platform support, security of externally sourced item text, runner loop robustness
+- AGENTS.md (task protocol, evidence rules, quality gate)
+- Previous review (round 1, scope 0643ed1..be29412) and `reviews/p1-triage-agent/fixes.md`
+- `claude --help` output on this machine (for the `--disallowedTools` syntax)
+- Parent instructions: confirm CR-1..CR-3 fixes, check the CLI flag validity and that the shutdown is safe on POSIX and Windows
 
 Git range:
 - Branch: main
-- HEAD: be29412ada97388170fad2ab3f9d5b71f540990f
-- Base/start: 0643ed1d387973980eea7f02754f9623f5c4e6d4
-- Commits reviewed: 1
+- HEAD: 725718a
+- Base/start: 7c812b43ee0cad6830ae44327e428f02a93f4682
+- Commits reviewed: 4 (f6c8de8, a6a73da, b9f469a, 725718a)
 
-Summary: 0 P0, 0 P1, 1 P2, 3 P3
+Summary: 0 P0, 0 P1, 0 P2, 1 P3
+
+## Earlier round (round 1) and how each finding was resolved
+
+- **CR-1 (P2, Security) Triage sessions were not tool-restricted.** Resolved. `triage_argv` (`agents.py:1094-1101`) inserts `--disallowedTools=Edit,Write,NotebookEdit` right before the prompt when `Path(argv[0]).stem` is `claude`. That covers `claude`, absolute paths, and the Windows `claude.exe`/`claude.cmd` found by `shutil.which`. Checked against `claude --help`: the CLI has the signature `Usage: claude [options] [command] [prompt]` and the flag is `--disallowedTools, --disallowed-tools <tools...>`, a "Comma or space-separated list of tool names to deny". Because the flag is variadic, the separate-argument form could take the prompt as another value. The single-token `--flag=value` form avoids that, and a comma-separated value is documented. The resulting argv is `claude -p <stream flags> --permission-mode acceptEdits --settings ... --model sonnet --disallowedTools=Edit,Write,NotebookEdit <prompt>`, which is valid. Bash stays allowed, because the role needs `python tasks.py`. The docstring and the `--cmd` help both say this narrows the tools and is not a sandbox, so the residual risk is documented and does not break a criterion. The criterion itself says the guard is not security.
+- **CR-2 (P3, Correctness) Stopping the runner orphaned the detached session.** Resolved. `cmd_triage` keeps the running Popen in `child[0]`. A `shutdown` handler (`agents.py:1145`) calls `kill_tree` only while the child is still running (`poll() is None`), logs `stopped`, and exits 0. It is registered for SIGTERM and is also called on `KeyboardInterrupt`. On POSIX, the session is in its own session (`start_new_session=True`), so Ctrl-C reaches only the runner. The runner raises `KeyboardInterrupt` and then `os.killpg(SIGTERM)` stops the whole session group. `SystemExit` raised by the SIGTERM handler during `communicate` is not swallowed by the `except KeyboardInterrupt`. On Windows, `signal.signal(SIGTERM, ...)` is allowed. The session runs in `CREATE_NEW_PROCESS_GROUP`, so the console Ctrl-C goes only to the runner, and the cleanup uses `taskkill /T /F`. This is the same mechanism and pattern as `cmd_run`'s existing `shutdown` (`agents.py:830-847`). Tests `test_sigterm_stops_the_runner_and_its_session` (committed) and `test_ctrl_c_stops_the_runner_and_its_session` (uncommitted, see notes) cover the POSIX path. They check exit 0, the `stopped` log line, no traceback, and that the session pid is gone.
+- **CR-3 (P3, Correctness) An unreadable inbox after a session was counted as a proposal.** Resolved. `triage_loop` handles `None` separately (`agents.py:1189-1193`). It calls `tried.discard(tid)`, logs `<id>: could not read the inbox after its session (offline?); pass ended`, and breaks. The summary then reports `0 proposal(s) recorded` with no "without" count. `test_unreadable_inbox_after_a_session_is_logged_and_not_counted` covers it.
+- **CR-4 (P3, Tests) Guard coverage for task sessions is a source-text assertion; the timeout path was untested.** Partly resolved. The timeout path is now covered (`test_session_timeout_is_stopped_and_other_items_continue`). The source-text assertion is still there; it is carried forward as CR-1 below.
 
 ## P0 Critical
 
@@ -31,42 +38,30 @@ None.
 
 ## P2 Medium
 
-- [ ] **CR-1 | Triage role's tool restriction is not applied; sessions over external text run with full task-agent permissions**
-    - File: `agents.py:1081` (`triage_prompt` strips the front matter), `agents.py:1140` (session argv), `templates/claude-agents/triage.md:4`
-    - Category: Security
-    - Problem: The role file declares `tools: Bash, Read, Glob, Grep` and says the agent must not edit files, but `triage_prompt` discards the front matter and `agent_argv` passes no tool restriction. The session runs with `DEFAULT_CMD` (`--permission-mode acceptEdits` plus `.claude/agent-settings.json`, which allows Edit/Write, `python:*`, `curl:*`, `docker:*`, `kubectl:*`, ...), or with `--dangerously-skip-permissions` under `--yolo`. That is the same capability set as an implementation agent, while this role is the one that processes item text from outside (scanner advisories, ops agents, people). The prompt's "treat it as data" line is the only defence against injected instructions.
-    - Why it matters: The acceptance criterion correctly treats the accept/merge/close guard as non-security. However, the role advertises a restriction that is not applied, and a cheap least-privilege restriction is available for the only session type that reads untrusted text. An injected item could make the session run arbitrary `python`/`curl` (exfiltration, board changes through `tasks.py`, which pushes itself). The `git reset --hard` / `git clean` after each session only undoes local edits.
-    - Suggested fix: Restrict the triage session's tools when the command is Claude. For example, append `--disallowedTools Edit Write NotebookEdit` (or an `--allowedTools` list built from the role's `tools:` front matter) in `cmd_triage`, or use a dedicated triage settings file without curl/docker/kubectl. Otherwise, drop the `tools:` line and state in the template and the assumptions that the session has full agent permissions until phase 2.
+None.
 
 ## P3 Low
 
-- [ ] **CR-2 | Stopping the runner (Ctrl-C / SIGTERM) leaves the current triage session running with no timeout**
-    - File: `agents.py:1140-1148`
-    - Category: Correctness
-    - Problem: The session is started with `detached()` (`start_new_session=True` on POSIX, a new process group on Windows). So a Ctrl-C in the runner's terminal does not reach it, and `cmd_triage` installs no SIGTERM/KeyboardInterrupt handler that calls `kill_tree` (unlike `cmd_run`, which does this through `shutdown`, `agents.py:847`). The `--timeout` limit only exists inside `p.communicate(timeout=...)`, so once the runner dies the orphaned Claude session runs without a time limit.
-    - Why it matters: The assumption says to run it in the foreground or under nohup. Stopping it then leaves a model session running unattended, which costs tokens and may still write a proposal that races with the next runner start. systemd's default control-group kill hides this, but nohup and a foreground terminal do not.
-    - Suggested fix: Wrap the session wait in `try/except (KeyboardInterrupt, SystemExit)` plus a SIGTERM handler that calls `kill_tree(p.pid)` before exiting, mirroring `cmd_run`'s `shutdown`.
-
-- [ ] **CR-3 | An unreadable inbox after a session is counted as a recorded proposal**
-    - File: `agents.py:1159-1163`
-    - Category: Correctness
-    - Problem: `queue = triage_queue(clone, env) or []` turns the "board can't be read" result (`None`, e.g. offline after the session) into an empty queue, so `tid in queue` is false and the item is counted in `done` ("N proposal(s) recorded"). The pass then ends silently, without the "could not read the inbox" message that the top of the loop prints.
-    - Why it matters: The pass summary is the runner's only report. It then claims proposals that may not exist, and the read failure goes unlogged.
-    - Suggested fix: Keep `None` distinct after the session: log the read failure, don't count the item, and end the pass.
-
-- [ ] **CR-4 | Guard coverage for task-runner sessions is a source-text assertion; timeout path untested**
-    - File: `tests/test_triage.py:117-121`
+- [ ] **CR-1 | `cmd_run` session marking is still checked only through source text (carried over from round-1 CR-4)**
+    - File: `tests/test_triage.py:125-129`
     - Category: Tests
-    - Problem: `test_runner_marks_its_sessions` checks that the literal string `os.environ[AGENT_SESSION] = a.name` occurs in agents.py, not that a `cmd_run` session sees the variable. A refactor that keeps the line but moves it after the session spawn, or into a dead branch, would still pass. The triage runner's timeout branch (`kill_tree`, "session timed out") has no test, although the fake-agent harness makes one cheap: a fake agent that sleeps, with `--timeout 1`.
-    - Why it matters: Criterion 3 says `agents.py` marks its sessions. For the task runner this is asserted only through the implementation text.
-    - Suggested fix: Assert behaviour instead. For example, check `os.environ` after a `cmd_run` setup with the session spawn stubbed, or check the env passed to `Popen`. Also add a fake-agent timeout test for `agents.py triage`.
+    - Problem: `test_runner_marks_its_sessions` checks that the literal `os.environ[AGENT_SESSION] = a.name` appears in agents.py. It does not check that a task session started by `cmd_run` actually gets `TASK_AGENT_SESSION`. The triage runner's own marking is behaviour-tested through the fake-agent runs, because the guard refuses inside them. The task runner's marking is not.
+    - Why it matters: Criterion 3 says `agents.py` marks its sessions. For the task runner, a refactor that moves or disables that line while keeping the text would still pass. The risk is low: the assignment is a single line at `agents.py:602` that runs before any session starts.
+    - Suggested fix: Optional. Stub the session spawn in `cmd_run` (or the `Popen` it uses) and assert that `TASK_AGENT_SESSION` is in the environment the session receives. Accepting the current check with a recorded disposition is also reasonable.
 
 ## Notes (not findings)
 
-- Criteria 1-3 had no `verify` evidence when this review was done. Criterion 4 is marked skipped (`[~]`) with a reason: no real-model run was possible in an unattended session, and the fake-agent run in `tests/test_triage.py::Runner` stands in. A skip with a reason is allowed by AGENTS.md "Evidence". Still, the criterion asks for sensible proposals from a real triage session, and only a human run (`python agents.py triage --once` over a seeded inbox) can provide that evidence.
-- The changes in `tasks.py` (guard, `inbox --queue`, URGENT marker) are outside the task's `touches` list; the worker has recorded this as an assumption.
-- I checked and found no problem in: urgent ordering (`URGENT_RE` matches scan.py's `URGENT: ` prefix); the queue re-reads after each session so new urgent items go first; already-proposed items get no session; existing tests strip `TASK_*` from the env, so `.taskcheck` run inside an agent session is not broken by the guard; item ids put in the prompt come from `ID_RE`-validated file names, and no item text is put into the prompt; the Windows paths (`detached`, `kill_tree`, no python shim, universal-newline front matter parsing). `python3 -I tests/test_triage.py` -> 11 tests OK.
+- Acceptance criteria review:
+  1. Criterion 1 is implemented: `agents.py triage [--once] [--interval] [--cmd] [--model] [--timeout] [--clone]`, one role file, one session per item without a proposal. The prompt points the agent at the board, SPEC.md/ADRs and `git log`, and the agent records a proposal with `tasks.py triage`. The clone is reset to origin after each session, and the leftovers test confirms nothing local is pushed.
+  2. Criterion 2 is implemented: `tasks.py inbox --queue` sorts by (not urgent, -occurrences, id), where urgent means the title starts with `URGENT` (scan.py's marker; recorded as an assumption). The queue is read again after each session.
+  3. Criterion 3 is implemented: `human_only` in `cmd_accept`/`cmd_merge`/`cmd_close` runs before argument checks. `TASK_AGENT_SESSION` is set by both `cmd_run` and `cmd_triage`. An empty or whitespace-only value means no session.
+  4. Criterion 4 is skipped with a reason; a real-model run is still owed to a human, as the task notes say.
+- `python tasks.py show` still lists criteria 1-3 as unverified (`[ ]`). The parent must record evidence with `tasks.py verify` before `done`.
+- There are uncommitted changes in the working tree: `tests/test_triage.py`, +42 lines that add `test_runner_starts_a_claude_command_without_editing_tools` and `test_ctrl_c_stops_the_runner_and_its_session`. They were not part of the committed scope, but I read them and they are sound. One is an end-to-end check that the runner passes the flag through to a `claude` executable. The other covers the Ctrl-C path. The parent should commit them with the review artifacts.
+- Ran: `python3 -I tests/test_triage.py` (working tree, including the two uncommitted tests) -> Ran 27 tests, OK.
+- `tasks.py` changes are outside the task's `touches` list. This is recorded as an assumption in the task notes.
+- Checked and found no problem in: `agent_argv` ordering (`--model` before the inserted flag, prompt last); front-matter stripping in `triage_prompt` (`read_text` uses universal newlines, so CRLF files work); the `tried` bookkeeping, which allows at most one session per item per pass; `test_board_docs` excluding `triage.md` as a runner role; `.taskcheck` including `tests/test_triage.py`. No secrets or credentials appear in the diff.
 
 ## Review conclusion
 
-Material issues found; fix before completing the task. CR-1 is the only one with security relevance; CR-2 to CR-4 are low-priority robustness and test improvements.
+No material issues found. CR-1 to CR-3 from round 1 are correctly resolved. The only open item is a low-priority test-strength improvement (CR-1 here, carried over from round 1's CR-4), which the parent may accept with a recorded disposition.

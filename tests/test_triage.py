@@ -202,6 +202,48 @@ class Runner(Inbox):
         self.assertIn("net: could not read the inbox after its session", out)
         self.assertIn("pass done: 0 proposal(s) recorded\n", out)
 
+    @unittest.skipIf(os.name == "nt", "POSIX executable script named claude")
+    def test_runner_starts_a_claude_command_without_editing_tools(self):
+        # an executable named `claude` (a stand-in, not Claude): the runner must build its argv with triage_argv
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        claude = bindir / "claude"
+        claude.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                          "open(os.environ['FAKE_LOG'], 'a').write(repr(sys.argv[1:]) + '\\n')\n")
+        claude.chmod(0o755)
+        self.propose("one", "Null pointer", "--signature", "O")
+        argv, env = self.triage_argv()
+        argv[argv.index("--cmd") + 1] = f"{shlex.quote(str(claude))} -p"
+        argv[argv.index("--model") + 1] = "sonnet"
+        out = sh(self.w, *argv, env=env).stdout
+        import ast
+        got = ast.literal_eval(self.flog.read_text().splitlines()[0])
+        self.assertEqual(got[:-1], ["-p", "--model", "sonnet", "--disallowedTools=Edit,Write,NotebookEdit"], out)
+        self.assertIn("Triage exactly one item: `one`", got[-1])
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_ctrl_c_stops_the_runner_and_its_session(self):
+        import signal, time
+        self.propose("hang", "slow item", "--signature", "H")
+        argv, env = self.triage_argv(timeout=120)
+        runner = subprocess.Popen(argv, cwd=self.w, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True)
+        self.addCleanup(lambda: runner.poll() is None and runner.kill())
+        deadline = time.time() + 60
+        while not (self.flog.exists() and "slow pid=" in self.flog.read_text()) and time.time() < deadline:
+            time.sleep(0.1)
+        pid = int(re.search(r"slow pid=(\d+)", self.flog.read_text()).group(1))
+        self.addCleanup(lambda: agents.alive(pid) and os.kill(pid, signal.SIGKILL))
+        runner.send_signal(signal.SIGINT)  # what Ctrl-C sends: KeyboardInterrupt in the runner
+        out, _ = runner.communicate(timeout=30)
+        self.assertEqual(runner.returncode, 0, out)
+        self.assertIn("stopped", out)
+        self.assertNotIn("Traceback", out)
+        deadline = time.time() + 10
+        while agents.alive(pid) and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(agents.alive(pid), "the session outlived the runner")
+
     @unittest.skipIf(os.name == "nt", "POSIX signals")
     def test_sigterm_stops_the_runner_and_its_session(self):
         import signal, time
