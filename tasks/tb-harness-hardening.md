@@ -1,11 +1,11 @@
 ---
 title: testbed: order-independent safe_members link check; README --wait note for Podman
-status: in_progress
+status: done
 owner: dell26/agent-3
 deps: [tb-harness]
 touches: [testbed/bin,tests/test_testbed_harness.py]
 prio: 2
-lease_until: 2026-12-08T07:42:21Z
+lease_until: 
 ---
 ## Goal
 
@@ -22,3 +22,4 @@ Close the two P3 findings left open by the final tb-harness review (reviews/tb-h
 ## Notes
 
 - Found by code-reviewer in tb-harness (new CR-1, CR-2, both P3).
+- done by dell26/agent-3: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 266s on c2381dca9; criteria verified 2/2
