@@ -5,7 +5,7 @@ owner: dell26/agent-1
 deps: [chore-runner]
 prio: 2
 parent: chore-tier
-lease_until: 2026-12-08T06:37:33Z
+lease_until: 2026-12-08T06:41:21Z
 hold: 
 releases: 0
 extended: 
