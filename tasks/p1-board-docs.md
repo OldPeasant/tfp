@@ -17,7 +17,8 @@ or commit `tasks/<id>.md`. Update it so agents and humans on a migrated board kn
       names `tasks/<id>.md`) say to read a task with `python tasks.py show <id>`, valid on both migrated and
       unmigrated boards; step 7 (`new`) explains that on a migrated board `new` pushes to `board` itself.
   - verified (2026-12-08 09:19+0100 by dell26/agent-1): read AGENTS.md intro + step 7 and templates/claude-agents/{code-reviewer,test-writer,fixer}.md (+ identical .claude/agents copies): all read tasks with 'python tasks.py show <id>'; step 7 says new pushes to board itself on a migrated board; python3 -I tests/test_board_docs.py -> 14 OK; python3 -I tests/test_board_branch.py (show/new/taskedit --create on migrated board) -> 50 OK
-- [ ] README/SETUP document `tasks.py board init` / `board where` and when to migrate (freeze first).
+- [x] README/SETUP document `tasks.py board init` / `board where` and when to migrate (freeze first).
+  - verified (2026-12-08 09:19+0100 by dell26/agent-1): README section 'The board on its own branch' (board init, board where with exact output, when to migrate: freeze first, steps) + SETUP D note; checked against tasks.py cmd_board and Migration.test_init_moves_tasks_in_one_commit_on_each_side / test_new_freeze_... (pass); test_board_docs README/SETUP checks -> OK
 - [ ] grep for `tasks/<id>` / `tasks/{id}` in agent-facing text finds no instruction that breaks on a migrated board.
 
 ## Notes
