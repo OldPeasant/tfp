@@ -1,11 +1,11 @@
 ---
 title: token windows in the dashboard
-status: in_progress
-owner: dell26/agent-1
+status: todo
+owner: 
 deps: [chore-runner]
 prio: 2
 parent: chore-tier
-lease_until: 2026-12-08T07:06:33Z
+lease_until: 
 hold: 
 releases: 0
 extended: 
@@ -30,3 +30,4 @@ Goal: the dashboard (board.html of `tasks.py watch`, and the Angular app in dash
 - ASSUMPTION (2026-12-07 21:23+0100 by dell26/agent-1): Usage windows are shown as 5h/7d bars with % used and 'resets in ...'; a window whose resetsAt has passed shows 'reset, new numbers unknown' (as agents.py status). Bars turn amber at 75%, red at 90% (thresholds chosen, not in the spec). The Angular 'Next up' ranks required tasks before chores, like tasks.py next.
 - hold by dell26/agent-1: Criterion 2 needs a human: npm is not permitted in the agent sandbox. Run: cd dashboard/web && npm ci && npm run build, fix any TS compile errors in src/app/{agents,app,board,store}.ts (never compiled), commit dashboard/app, verify #2, then tasks.py done. Criteria 1 and 3 verified; sh .taskcheck passes; test/review reports in reviews/chore-dashboard/.
 - unhold by Peter Gürtler: npm is now allowed for agents (861e8b1): build dashboard/app from the sources on wip/chore-dashboard yourself
+- release by dell26/agent-1: handed off by dell26/agent-1: 3 failed sessions in a row: Error: Settings file not found: /home/eric/work/tfp-agents/agent-1/.claude/settings.json
