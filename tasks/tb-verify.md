@@ -7,7 +7,7 @@ touches: [testbed/VERIFY.md]
 quality: exempt
 quality_reason: checklist and verification run, no code
 prio: 2
-lease_until: 2026-12-08T07:24:06Z
+lease_until: 2026-12-08T07:27:09Z
 ---
 ## Goal
 
