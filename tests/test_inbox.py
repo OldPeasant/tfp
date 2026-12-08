@@ -5,7 +5,7 @@ proposal, and a human runs `inbox`, `accept`, `merge` and `close`. The inbox sho
 `list`, BOARD.md, board.html and the dashboard snapshot.
 Runs tasks.py against a local bare remote in a temp dir (also with the board on its own branch).
 Run: python3 tests/test_inbox.py"""
-import os, re, shutil, subprocess, sys, tempfile, time, unittest
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent
@@ -30,7 +30,7 @@ class Inbox(unittest.TestCase):
         self.w = self.tmp / "w"
         sh(self.w, "git", "config", "user.email", "human@t")
         sh(self.w, "git", "config", "user.name", "human")
-        for f in ("tasks.py", "board.py"):
+        for f in ("tasks.py", "board.py", "agents.py"):  # agents.py: the dashboard server imports it
             shutil.copy(SRC / f, self.w / f)
         shutil.copytree(SRC / "templates" / "kinds", self.w / "templates" / "kinds")
         (self.w / "tasks").mkdir()
@@ -197,6 +197,252 @@ class Inbox(unittest.TestCase):
         html = (self.w / "board.html").read_text()
         self.assertIn("Inbox (2)", html)
         self.assertIn("2</b> in the inbox", html)
+
+    # --- more edge cases (test-writer) ---
+    def test_propose_refuses_empty_title_and_comma_in_signature(self):
+        self.assertIn("title is empty", self.tp("propose", "a1", "   ", check=False).stderr)
+        self.assertIn("can't contain ','", self.tp("propose", "a1", "T", "--signature", "S:1,S:2", check=False).stderr)
+        self.assertFalse(self.remote_has("a1"))
+
+    def test_open_item_wins_over_recently_closed_one(self):
+        self.tp("propose", "a1", "Finding", "--signature", "S:1")
+        self.tp("close", "a1", "--reason", "noise")
+        self.assertIn("PROPOSED a2", self.tp("propose", "a2", "Again", "--signature", "S:1", TASK_DEDUP_DAYS="0").stdout)
+        out = self.tp("propose", "a3", "Third", "--signature", "S:1").stdout  # a1 closed recently, a2 is open
+        self.assertIn("is a2 (inbox)", out)
+        self.assertEqual(self.field("a2", "occurrences"), "2")
+        self.assertEqual(self.field("a1", "occurrences"), "1")
+        self.assertFalse(self.remote_has("a3"))
+
+    def test_bad_dedup_days_is_refused(self):
+        self.tp("propose", "a1", "Finding", "--signature", "S:1")
+        self.tp("close", "a1", "--reason", "noise")
+        r = self.tp("propose", "a2", "Again", "--signature", "S:1", TASK_DEDUP_DAYS="soon", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("TASK_DEDUP_DAYS must be a number", r.stderr)
+        self.assertFalse(self.remote_has("a2"))
+
+    def test_done_item_within_window_dedups_and_can_be_merged_into(self):
+        self.tp("propose", "a1", "Finding", "--signature", "S:1")
+        self.tp("accept", "a1")
+        self.tp("claim", "a1")
+        self.tp("done", "a1", "--force", "--skip-check")
+        out = self.tp("propose", "a2", "Again", "--signature", "S:1").stdout
+        self.assertIn("DUPLICATE", out)
+        self.assertIn("is a1 (done)", out)
+        self.assertEqual(self.field("a1", "status"), "done")  # a done item stays done
+        self.assertEqual(self.field("a1", "occurrences"), "2")
+        self.assertFalse(self.remote_has("a2"))
+        self.tp("propose", "b1", "Same as a1", "--signature", "S:9")
+        self.assertIn("MERGED b1 into a1", self.tp("merge", "b1", "a1").stdout)  # into a done item: allowed
+        self.assertEqual(self.field("a1", "status"), "done")
+        self.assertEqual(self.field("a1", "signature"), "S:1, S:9")
+        self.assertEqual(self.field("a1", "occurrences"), "3")
+
+    def test_merge_refuses_dropped_target_and_non_inbox_source(self):
+        self.tp("propose", "a1", "Finding")
+        self.tp("propose", "a2", "Other")
+        self.tp("close", "a1", "--reason", "noise")
+        r = self.tp("merge", "a2", "a1", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("REFUSED", r.stderr)
+        self.assertIn("noise", r.stderr)
+        self.assertEqual(self.field("a2", "status"), "inbox")
+        r = self.tp("merge", "base", "a2", check=False)  # base is on the plan, not in the inbox
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not in the inbox", r.stderr)
+        self.assertEqual(self.field("base", "status"), "todo")
+        self.assertEqual(self.field("a2", "occurrences"), "1")  # nothing moved to the target
+
+    def test_triage_refusals_and_positional_close_reason(self):
+        self.tp("propose", "a1", "Finding")
+        self.tp("triage", "a1", "close", "known false positive")
+        self.assertEqual(self.field("a1", "proposal"), "close known false positive")
+        self.tp("triage", "a1", "accept")  # defaults: the item's own kind and prio
+        self.assertEqual(self.field("a1", "proposal"), "accept kind=feature prio=2")
+        for args in (("merge",), ("merge", "a1"), ("merge", "nope")):
+            self.assertIn("merge needs", self.tp("triage", "a1", *args, check=False).stderr)
+        self.assertIn("no such task", self.tp("triage", "nope", "close", "--reason", "x", check=False).stderr)
+        self.assertEqual(self.field("a1", "proposal"), "accept kind=feature prio=2")  # refusals changed nothing
+
+    def test_accept_over_another_proposal_and_clearing_deps(self):
+        self.tp("propose", "a1", "Finding")
+        self.tp("triage", "a1", "merge", "base")
+        self.tp("accept", "a1")
+        self.assertEqual(self.field("a1", "status"), "todo")
+        self.assertEqual(self.field("a1", "proposal"), "")
+        self.assertIn("proposal was: merge base", self.task("a1"))
+        self.tp("propose", "a2", "Other")
+        self.tp("triage", "a2", "accept", "--deps", "base")
+        self.tp("accept", "a2", "--deps", "")  # '' overrides the proposed deps with none
+        self.assertEqual(self.field("a2", "deps"), "[]")
+        self.assertIn("no such task", self.tp("accept", "nope", check=False).stderr)
+        self.tp("propose", "a3", "Third")
+        r = self.tp("accept", "a3", "--prio", "x", check=False)  # argparse refuses a non-number prio
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--prio", r.stderr)
+        self.assertEqual(self.field("a3", "status"), "inbox")
+
+    def test_close_refusals(self):
+        self.tp("propose", "a1", "Finding")
+        self.assertIn("--reason is empty", self.tp("close", "a1", "--reason", "   ", check=False).stderr)
+        self.assertEqual(self.field("a1", "status"), "inbox")
+        self.assertIn("REFUSED", self.tp("close", "base", "--reason", "x", check=False).stderr)
+        self.assertEqual(self.field("base", "status"), "todo")
+        self.tp("close", "a1", "--reason", "dup of a ticket")
+        r = self.tp("close", "a1", "--reason", "again", check=False)
+        self.assertIn("REFUSED", r.stderr)
+        self.assertIn("closed: dup of a ticket", r.stderr)
+        self.assertEqual(self.field("a1", "closed"), "dup of a ticket")  # the first reason stays
+
+    def test_inbox_lists_most_seen_first_with_details_and_closed_items(self):
+        self.tp("propose", "a1", "Seen once", "--signature", "S:a")
+        self.tp("propose", "b1", "Seen twice", "--signature", "S:b", "--source", "trivy nightly")
+        self.tp("propose", "b2", "Seen twice again", "--signature", "S:b")
+        self.tp("triage", "b1", "accept", "--note", "looks real")
+        out = self.tp("inbox").stdout
+        self.assertIn("inbox (2)", out)
+        self.assertLess(out.index("\nb1 "), out.index("\na1 "))  # most seen first
+        self.assertIn("seen 2x", out)
+        self.assertIn("source:    trivy nightly", out)
+        self.assertIn("signature: S:b", out)
+        self.assertIn("proposal:  accept kind=feature prio=2 (by x/agent-1: looks real)", out)
+        self.assertIn("confirm:   python tasks.py accept b1", out)
+        self.assertIn("proposal:  none yet", out)
+        self.tp("merge", "a1", "b1")
+        self.tp("close", "b1", "--reason", "accepted risk")
+        out = self.tp("inbox", "--all").stdout
+        self.assertIn("inbox (0): nothing waits for a human", out)
+        self.assertIn("closed (2):", out)
+        self.assertIn("merged into b1", out)
+        self.assertIn("accepted risk", out)
+
+    def test_undrop_merged_item_returns_to_inbox(self):
+        self.tp("propose", "a1", "Finding")
+        self.tp("propose", "a2", "Dup")
+        self.tp("merge", "a2", "a1")
+        self.assertIn("back in the inbox", self.tp("undrop", "a2").stdout)
+        self.assertEqual(self.field("a2", "status"), "inbox")
+        self.assertEqual(self.field("a2", "merged_into"), "")
+        self.assertNotIn("a2", self.tp("next").stdout)
+
+    def test_status_and_check_with_inbox_items(self):
+        self.tp("propose", "a1", "Finding", "--kind", "bug")
+        self.tp("propose", "c1", "Extra test", "--kind", "chore")
+        out = self.tp("status").stdout
+        self.assertIn("inbox (1): a1 (bug)", out)
+        self.assertIn("required done: 0/1", out)  # the bug in the inbox isn't required work yet
+        self.assertIn("  inbox (1): c1", out)  # chores section
+        r = self.tp("check", check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ok", r.stdout)
+
+    def test_inbox_chore_never_offered_even_without_required_work(self):
+        self.tp("propose", "c1", "Extra test", "--kind", "chore")
+        self.tp("claim", "base")  # nothing required left: chores would be offered now
+        self.assertNotIn("c1", self.tp("next").stdout)
+        r = self.tp("claim", check=False)
+        self.assertNotIn("CLAIMED c1", r.stdout)
+        self.assertEqual(self.field("c1", "status"), "inbox")
+        lst = self.tp("list").stdout
+        self.assertIn("inbox (1", lst)
+        self.assertNotIn("Chores", lst.split("inbox (1")[0])  # not listed as a chore on the plan
+        self.tp("release", "base")
+
+    def test_board_escapes_titles_and_shows_empty_inbox(self):
+        self.tp("graph")
+        md = (self.w / "BOARD.md").read_text()
+        self.assertIn("## Inbox (0)", md)
+        self.assertIn("Empty.", md)
+        self.assertNotIn("in the inbox", (self.w / "board.html").read_text())
+        self.tp("propose", "x1", "a|b <script>alert(1)</script>", "--source", "<img src=x onerror=alert(2)>")
+        self.tp("graph")
+        md = (self.w / "BOARD.md").read_text()
+        row = next(l for l in md.splitlines() if l.startswith("| x1 |"))
+        self.assertEqual(row.count("|"), 6)  # a '|' in the title can't add a column
+        html = (self.w / "board.html").read_text()
+        self.assertNotIn("<script>alert(1)</script>", html)
+        self.assertNotIn("<img src=x", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+
+    # --- dashboard snapshot (dashboard/server.py) ---
+    def snapshot(self):
+        code = ("import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import server as S; "
+                "S.load_modules(Path(sys.argv[2])); b = S.Board(3600); b.refresh(); "
+                "print(json.dumps(dict(data=b.data, error=b.error), default=str))")
+        p = sh(self.w, sys.executable, "-I", "-B", "-c", code, str(SRC / "dashboard"), str(self.w), env=self.env())
+        out = json.loads(p.stdout)
+        self.assertIsNotNone(out["data"], out["error"])
+        return out["data"]
+
+    def test_dashboard_snapshot_shows_inbox_items_apart(self):
+        self.tp("propose", "a1", "Finding", "--kind", "bug", "--source", "trivy", "--signature", "S:1")
+        self.tp("propose", "a9", "Finding again", "--signature", "S:1")
+        self.tp("triage", "a1", "close", "--reason", "noise")
+        self.tp("propose", "a2", "Other")
+        self.tp("close", "a2", "--reason", "not ours")
+        self.tp("drop", "base", "--note", "plan changed")  # nothing left on the plan: only the inbox
+        snap = self.snapshot()
+        ids = {t["id"]: t for t in snap["tasks"]}
+        a1 = ids["a1"]
+        self.assertEqual((a1["status"], a1["state"]), ("inbox", "inbox"))
+        self.assertEqual(a1["kind"], "bug")
+        self.assertEqual(a1["source"], "trivy")
+        self.assertEqual(a1["signatures"], ["S:1"])
+        self.assertEqual(a1["occurrences"], 2)
+        self.assertEqual(a1["proposal"], "close noise")
+        self.assertEqual((a1["closed"], a1["merged_into"]), ("", ""))
+        self.assertFalse(a1["ready"])
+        a2 = ids["a2"]
+        self.assertEqual(a2["state"], "dropped")
+        self.assertEqual(a2["closed"], "not ours")
+        self.assertTrue(a2["closed_at"])
+        self.assertNotIn("a9", ids)  # deduplicated, never created
+        self.assertEqual(snap["critical_path"], 0)  # inbox items are not remaining work
+        self.assertEqual(snap["problems"], [])
+        kinds = {(f["kind"], f["task"]) for f in snap["feed"]}
+        self.assertLessEqual({("propose", "a1"), ("seen", "a1"), ("triage", "a1"), ("close", "a2")}, kinds)
+
+
+class InboxRendering(unittest.TestCase):
+    """board.py / tasks.py helpers in process (no git): critical path, the board.html section, proposals."""
+
+    @classmethod
+    def setUpClass(cls):
+        def load(name):
+            spec = importlib.util.spec_from_file_location(f"{name}_under_test", SRC / f"{name}.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+        cls.B, cls.T = load("board"), load("tasks")
+
+    def test_critical_path_ignores_inbox_items(self):
+        cp = self.B.critical_path
+        self.assertEqual(cp({"i": dict(status="inbox", deps=[])}), 0)
+        self.assertEqual(cp({"a": dict(status="todo", deps=[]), "i": dict(status="inbox", deps=["a"])}), 1)
+        self.assertEqual(cp({"i": dict(status="inbox", deps=[]), "a": dict(status="todo", deps=["i"])}), 1)
+
+    def test_inbox_html_counts_escapes_and_defaults(self):
+        self.assertEqual(self.B.inbox_html([]), "")
+        out = self.B.inbox_html([dict(id="x1", kind="bug", title="<b>t</b>", occurrences=0, source="", proposal=""),
+                                 dict(id="x2", kind="feature", title="T", occurrences=3, source="scan", proposal="merge x1")])
+        self.assertIn("Inbox (2)", out)
+        self.assertIn("&lt;b&gt;t&lt;/b&gt;", out)
+        self.assertNotIn("<b>t</b>", out)
+        self.assertIn('<td class="num">1</td>', out)  # an item without occurrences was seen once
+        self.assertIn('<td class="num">3</td>', out)
+        self.assertIn("no proposal yet", out)
+        self.assertIn("merge x1", out)
+
+    def test_parse_proposal(self):
+        pp = self.T.parse_proposal
+        self.assertEqual(pp("accept kind=bug prio=1 deps=a,b"), dict(action="accept", kind="bug", prio="1", deps="a,b"))
+        self.assertEqual(pp("accept"), dict(action="accept"))
+        self.assertEqual(pp("accept owner=me"), dict(action="accept"))  # unknown keys are ignored
+        self.assertEqual(pp("merge x1"), dict(action="merge", into="x1"))
+        self.assertEqual(pp("close not reachable, see ticket"), dict(action="close", reason="not reachable, see ticket"))
+        for text in ("", None, "   ", "bogus words"):
+            self.assertEqual(pp(text), {})
 
 
 class InboxMigrated(Inbox):
