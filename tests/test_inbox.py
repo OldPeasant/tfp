@@ -2,10 +2,11 @@
 """Tests for the inbox (D13, D26): `propose` creates an `inbox` item that `next`/`claim` never offer, a known
 signature adds an occurrence instead of a new item (dedup, also for recently closed items), `triage` stores a
 proposal, and a human runs `inbox`, `accept`, `merge` and `close`. The inbox shows apart, with its size, in
-`list`, BOARD.md, board.html and the dashboard snapshot.
+`list`, BOARD.md, board.html and the dashboard server's snapshot (dashboard/server.py; the Angular UI
+in dashboard/web has no tests here).
 Runs tasks.py against a local bare remote in a temp dir (also with the board on its own branch).
 Run: python3 tests/test_inbox.py"""
-import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
+import importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent
@@ -303,7 +304,8 @@ class Inbox(unittest.TestCase):
         out = self.tp("inbox").stdout
         self.assertIn("inbox (2)", out)
         self.assertLess(out.index("\nb1 "), out.index("\na1 "))  # most seen first
-        self.assertIn("seen 2x", out)
+        self.assertRegex(out, r"\nb1  \[feature\]  seen 2x \(last \d{4}-\d\d-\d\dT[\d:]+Z\)  Seen twice\n")  # CR-7
+        self.assertRegex(out, r"\na1  \[feature\]  seen 1x  Seen once\n")  # never seen again: no last
         self.assertIn("source:    trivy nightly", out)
         self.assertIn("signature: S:b", out)
         self.assertIn("proposal:  accept kind=feature prio=2 (by x/agent-1: looks real)", out)
@@ -417,6 +419,32 @@ class Inbox(unittest.TestCase):
             sh(self.w, "git", "push", "-q")
             self.assertIn("Recorded occurrence 2", self.tp("propose", "s2", "Again", "--signature", "S:6").stdout)
             self.assertEqual(self.field("s1", "occurrences"), "2")
+
+    def test_concurrent_proposes_of_one_signature_make_one_item(self):  # CR-7: the dedup compare-and-swap
+        # A second clone proposes S:1 as a2. Its pre-push hook first lets this clone propose S:1 as a1 (the
+        # winner), so a2's push loses the race; the retry re-reads the board, finds a1 and adds an occurrence.
+        sh(self.tmp, "git", "clone", "-q", "remote.git", "w2")
+        w2 = self.tmp / "w2"
+        sh(w2, "git", "config", "user.email", "other@t")
+        sh(w2, "git", "config", "user.name", "other")
+        env = " ".join(shlex.quote(f"{k}={v}") for k, v in self.env().items() if not k.startswith("GIT_"))
+        hook = w2 / ".git" / "hooks" / "pre-push"
+        hook.write_text("#!/bin/sh\n"
+                        '[ -e "$0.ran" ] && exit 0\n'
+                        'touch "$0.ran"\n'
+                        f"cd {shlex.quote(str(self.w))} && env -i {env} {shlex.quote(sys.executable)} tasks.py "
+                        "propose a1 Finding --signature S:1 >/dev/null 2>&1\n"
+                        "exit 0\n")
+        hook.chmod(0o755)
+        r = sh(w2, sys.executable, "tasks.py", "propose", "a2", "Finding too", "--signature", "S:1", "--source", "scan 2",
+               env={**self.env(), "TASKS_ROOT": str(w2), "TASK_OWNER": "x/agent-2"})
+        self.assertTrue((w2 / ".git" / "hooks" / "pre-push.ran").exists())  # the race did happen
+        self.assertIn("DUPLICATE: signature S:1 is a1", r.stdout)
+        self.assertTrue(self.remote_has("a1"))
+        self.assertFalse(self.remote_has("a2"))
+        self.tp("inbox", "--pull")  # the occurrence came from w2: read the latest board here
+        self.assertEqual(self.field("a1", "occurrences"), "2")
+        self.assertIn("scan 2", self.task("a1"))
 
     def test_propose_reports_a_failing_push_as_push_failure(self):  # CR-5
         sh(self.w, "git", "remote", "set-url", "--push", "origin", str(self.tmp / "nowhere.git"))

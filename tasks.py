@@ -64,12 +64,13 @@ def parse_text(text, tid, path=None):
                 releases=int(meta.get("releases") or 0), subtasks=meta.get("subtasks", ""),
                 quality=meta.get("quality", ""), quality_reason=meta.get("quality_reason", ""),
                 kind=meta.get("kind") or DEFAULT_KIND,
-                # inbox items (D13): where they came from, dedup signatures, how often seen, the triage proposal,
+                # inbox items (D13): where they came from, dedup signatures, how often (and last) seen, the triage proposal,
                 # and for a closed one why (closed, closed_at, merged_into)
                 source=meta.get("source", ""), proposal=meta.get("proposal", ""),
                 signatures=[s.strip() for s in meta.get("signature", "").split(",") if s.strip()],
                 occurrences=int(meta.get("occurrences") or 0), closed=meta.get("closed", ""),
                 closed_at=meta.get("closed_at", ""), merged_into=meta.get("merged_into", ""),
+                last_seen=meta.get("last_seen", ""),
                 deps=deps, touches=touches, prio=int(meta.get("prio", "2") or 2), body=body)
 
 
@@ -2127,7 +2128,8 @@ def cmd_inbox(a):
     for t in items:
         p = parse_proposal(t["proposal"])
         triage = re.findall(r"^- TRIAGE \((.+?) by ([^)]+)\): (.*)$", t["body"], re.M)
-        print(f"\n{t['id']}  [{t['kind']}]  seen {max(t['occurrences'], 1)}x  {t['title']}")
+        last = f" (last {t['last_seen']})" if t["last_seen"] else ""  # the latest duplicate (seen_again)
+        print(f"\n{t['id']}  [{t['kind']}]  seen {max(t['occurrences'], 1)}x{last}  {t['title']}")
         if t["source"]:
             print(f"  source:    {t['source']}")
         if t["signatures"]:
