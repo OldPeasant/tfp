@@ -255,6 +255,7 @@ class Scan(unittest.TestCase):
         r = self.scan(check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("not UTF-8", r.stderr)
         self.assertEqual(self.inbox(), {})
 
     def test_malformed_vulnerability_entries_do_not_crash(self):
@@ -313,6 +314,37 @@ class Scan(unittest.TestCase):
 
 class ScanMigrated(Scan):
     migrated = True
+
+
+class CiSnippets(unittest.TestCase):
+    """The CI snippets are thin (they call the commands only); the GitLab one skips the job's own commits.
+    Static checks only: no CI runner here."""
+
+    def read(self, name):
+        return (SRC / "templates" / "ci" / name).read_text()
+
+    def test_snippets_run_scan_and_import_only(self):
+        for name in ("github-scan.yml", "gitlab-scan.yml"):
+            text = self.read(name)
+            self.assertIn("python3 scan.py import trivy.json", text, name)
+            self.assertRegex(text, r"(?m)^\s+SCAN_MAX_NEW: \"10\"", name)  # the project setting, in the job env
+            self.assertRegex(text, r"trivy|trivy-action", name)
+            self.assertNotIn("tasks.py propose", text, name)  # thin: scan.py does the work
+            self.assertNotIn("\t", text, name)  # YAML: no tabs
+
+    def test_gitlab_rule_skips_own_commits_only(self):
+        text = self.read("gitlab-scan.yml")
+        rule = re.search(r"\$CI_COMMIT_AUTHOR =~ /(.+)/\s*\n\s*when: never", text)
+        self.assertIsNotNone(rule, "never-rule for the job's own commits")
+        name = re.search(r'user\.name "([^"]+)"', text).group(1)
+        pattern = re.compile(rule.group(1))
+        # GitLab's CI_COMMIT_AUTHOR is "Name <email>"
+        self.assertTrue(pattern.search(f"{name} <{name}@gitlab.example.test>"))
+        for human in ("Erika Example <erika@example.test>", "dependency-scanner <x@example.test>",
+                      "Bot dependency-scan <x@example.test>"):
+            self.assertFalse(pattern.search(human), human)
+        # the never-rule must come before the rule that runs the job
+        self.assertLess(text.index("when: never"), text.index("$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"))
 
 
 class Unit(unittest.TestCase):

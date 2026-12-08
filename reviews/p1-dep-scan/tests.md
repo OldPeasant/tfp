@@ -4,15 +4,27 @@ Date: 2026-12-08
 
 Task: p1-dep-scan - Security findings into the inbox (Trivy)
 
-Scope: base a78039ba72ed3107badb1d557e7666a59ee901fe .. HEAD 9fd91ea (branch main); task commits 9e8e290
-(scan.py, templates/ci/github-scan.yml, templates/ci/gitlab-scan.yml) and 9fd91ea (tests/test_scan.py,
-.taskcheck), as given by the parent worker and confirmed with `git log` / `git diff --stat` over that range.
-Uncommitted input: tests/test_scan.py (this report's additions). `.scan-demo/` (untracked) is the parent's
-demo and was not part of the measurement.
+Scope: re-run on the final code. Base a78039ba72ed3107badb1d557e7666a59ee901fe .. HEAD
+57e6e4fcd72a2731689554bf4329fa2e9c421b59 (branch main); task commits 9e8e290, 9fd91ea, 764de4e, 57e6e4f
+(confirmed with `git log --oneline a78039b..HEAD` and `git diff --stat a78039b..HEAD`). Production files in
+scope: `scan.py`, `templates/ci/github-scan.yml`, `templates/ci/gitlab-scan.yml`.
+
+Uncommitted inputs at test time (sha256):
+- `scan.py` c3526ba794d62f1c17a9dee3c32ab68b58836817f141517f44bd70654635f6d3 (same as HEAD)
+- `tests/test_scan.py` 4097e901399903ed767c491e0caae30f6d520020161cb02d655414e92ff6494c (this run's additions)
+- `templates/ci/github-scan.yml` 821239dc71f65c9c773cc4d91898c406b3ffeec5f85ab0b819e9258f31ecbe50 (same as HEAD)
+- `templates/ci/gitlab-scan.yml` ff5bf5ed460b122e64d53f2b8b90023d369ab708118b11a7de193ad862398a5b: an
+  uncommitted change not made by the test-writer appeared during this run (the never-rule is now limited to
+  `$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_AUTHOR =~ /^dependency-scan </`). The final test run used
+  this working-tree version; the new CiSnippets tests are written so they pass with both the HEAD and the
+  working-tree version. If that change is committed, the code under review differs from 57e6e4f.
+- `.scan-demo/` (untracked parent demo) not part of the measurement.
 
 Requirements:
 - `python tasks.py show p1-dep-scan` (acceptance criteria and recorded assumptions: cap = env SCAN_MAX_NEW,
   `--max` overrides, default 10; urgent = `URGENT:` title prefix; known findings don't count to the cap)
+- `reviews/p1-dep-scan/fixes.md` (CR-1..3, TW-1..4 fixes: free_id, board_state, dry-run without sync,
+  GitLab self-trigger rule, malformed entries, non-UTF-8 report)
 - tasks.py `propose` / `dedup_match` behaviour (the inbox contract scan.py relies on)
 - No SPEC.md / docs/ARCHITECTURE.md in this repository; AGENTS.md read.
 
@@ -22,246 +34,125 @@ Requirements:
 
 ## Tests added or updated
 
-Count: 22 test methods added (12 integration methods in `Scan`, each also run by `ScanMigrated` on a board
-branch, and 10 in `Unit`); no existing test changed. Suite total 56 test runs.
+Count: 3 (this run)
+- Added class `CiSnippets` with `test_snippets_run_scan_and_import_only` (both snippets call
+  `python3 scan.py import trivy.json`, set `SCAN_MAX_NEW: "10"` in the job env, run Trivy, don't call
+  `tasks.py propose` themselves, no tabs) and `test_gitlab_rule_skips_own_commits_only` (the `when: never`
+  rule's regex matches `<user.name of the job> <email>` in GitLab's `CI_COMMIT_AUTHOR` format, does not match
+  human authors or look-alike names such as `dependency-scanner`, and comes before the rule that runs the job).
+- Strengthened `test_report_not_utf8_is_a_clean_error` to assert the `not UTF-8` message (TW-4 fix), in
+  addition to "no traceback".
+
+The tests from the previous run already cover the other fixes and were re-checked against the final code:
+`test_similar_package_names_get_separate_items` (TW-1/CR-2), `test_finding_back_after_dedup_window_is_proposed_again`
+(TW-2/CR-2), `test_id_taken_by_an_unrelated_item_gets_another_id`, `Unit.test_free_id_avoids_taken_ids`
+(free_id incl. -2/-3 suffixes and ID_MAX), `test_malformed_vulnerability_entries_do_not_crash` (TW-3),
+`test_dry_run_does_not_pull` (CR-3), `test_failed_propose_is_reported_and_exits_nonzero`. No existing
+test was weakened. Suite total: 63 test runs (integration tests run for both `Scan` and `ScanMigrated`).
 
 ## Requirement coverage
 
 | Requirement | Tests | Command | Result |
 |---|---|---|---|
-| AC1 one item per advisory and package, signature `<advisory>:<package>` | test_one_item_per_advisory_and_package, test_old_trivy_format (existing); test_similar_package_names_get_separate_items (new) | `python3 -I tests/test_scan.py` | Existing: Pass. New: Fail (TW-1) |
-| AC1 kind bug for HIGH/CRITICAL else chore, urgent for CRITICAL | test_kind_and_urgent_by_severity, test_unknown_severity (existing); test_severity_is_case_and_space_insensitive, test_title_urgent_and_truncated (new) | same | Pass |
-| AC1 severity merging across lock files | test_one_item_per_advisory_and_package (existing); test_merge_keeps_most_severe_in_any_order, test_merge_sorts_most_severe_first_then_by_id (new) | same | Pass |
-| AC1 adapter robustness (malformed reports) | test_empty_and_bad_reports (existing); test_missing_report_file, test_report_not_an_object_or_list, test_parse_trivy_rejects_non_report, test_parse_trivy_skips_non_dict_results_and_missing_fields (new): Pass. test_malformed_vulnerability_entries_do_not_crash, test_report_not_utf8_is_a_clean_error (new): Fail | same | Pass / Fail (TW-3, TW-4) |
-| AC1 valid ids for long signatures | test_long_ids_stay_valid_and_unique (existing); test_item_id_short_and_exactly_at_limit, test_long_id_cut_at_a_dash_stays_valid (new) | same | Pass |
-| AC2 cap N per run, default 10, rest in summary | test_cap_reports_the_rest, test_cap_project_setting, test_default_cap_is_10 (existing); test_bad_cap_values, test_max_overrides_project_setting, test_blank_project_setting_means_default, test_cap_zero_proposes_nothing_and_lists_all, test_max_new (new) | same | Pass |
-| AC3 re-run creates nothing new | test_rerun_creates_nothing_new, test_closed_item_stays_closed (existing) | same | Pass |
-| AC3 dedup window expiry (finding comes back after TASK_DEDUP_DAYS) | test_finding_back_after_dedup_window_is_proposed_again (new) | same | Fail (TW-2) |
-| Failed propose reported, exit 1 | test_failed_propose_is_reported_and_exits_nonzero (new) | same | Pass |
-| Dry run changes nothing | test_dry_run_changes_nothing (existing); test_dry_run_with_known_items_records_nothing (new) | same | Pass |
-| Migrated board (board branch) | ScanMigrated (all Scan tests on branch `board`) | same | Same results as Scan |
-| AC4 CI snippets (GitHub Actions, GitLab CI) | none | - | Not run: needs GitHub/GitLab runners; read only (they call `trivy` and `python3 scan.py import trivy.json`, set SCAN_MAX_NEW) |
-| AC5 verified on tba-ci / tbb-ci | none | - | Not run: test beds not reachable from this clone (parent's recorded assumption) |
+| AC1: one item per advisory and package, signature `<advisory>:<package>` | test_one_item_per_advisory_and_package, test_similar_package_names_get_separate_items, test_id_taken_by_an_unrelated_item_gets_another_id, test_old_trivy_format, Unit.test_merge_*, Unit.test_free_id_avoids_taken_ids, Unit.test_item_id_*, Unit.test_long_* (Scan + ScanMigrated) | `python3 -I tests/test_scan.py` | Pass |
+| AC1: kind bug for high/critical else chore; urgent mark for critical | test_kind_and_urgent_by_severity, Unit.test_severity_is_case_and_space_insensitive, Unit.test_unknown_severity, Unit.test_title_urgent_and_truncated | `python3 -I tests/test_scan.py` | Pass |
+| AC1: Trivy JSON behind an adapter; bad input is a clean error | test_empty_and_bad_reports, test_report_not_an_object_or_list, test_malformed_vulnerability_entries_do_not_crash, test_report_not_utf8_is_a_clean_error, test_missing_report_file, Unit.test_parse_trivy_* | `python3 -I tests/test_scan.py` | Pass |
+| AC2: at most N new per run (project setting, default 10), rest in the summary | test_cap_reports_the_rest, test_cap_project_setting, test_default_cap_is_10, test_max_overrides_project_setting, test_blank_project_setting_means_default, test_cap_zero_proposes_nothing_and_lists_all, test_bad_cap_values, Unit.test_max_new | `python3 -I tests/test_scan.py` | Pass |
+| AC3: re-run creates nothing new (dedup through p1-inbox) | test_rerun_creates_nothing_new, test_closed_item_stays_closed, test_finding_back_after_dedup_window_is_proposed_again; tasks.py dedup itself in tests/test_inbox.py | `python3 -I tests/test_scan.py`; `python3 -I tests/test_inbox.py` | Pass (63 OK); Pass (81 OK, 1 skipped) |
+| `--dry-run` changes nothing, no pull (CR-3) | test_dry_run_changes_nothing, test_dry_run_with_known_items_records_nothing, test_dry_run_does_not_pull | `python3 -I tests/test_scan.py` | Pass |
+| AC4: CI snippets for GitHub Actions and GitLab CI, thin; GitLab skips own commits (CR-1) | CiSnippets.test_snippets_run_scan_and_import_only, CiSnippets.test_gitlab_rule_skips_own_commits_only | `python3 -I tests/test_scan.py` | Pass (static checks only). Running the snippets in real GitHub Actions / GitLab pipelines: Not run, no CI runner or GitLab instance reachable from this sub-agent |
+| AC5: verified on test beds tba-ci, tbb-ci with an outdated dependency | none | - | Not run: the test bed projects are not reachable from this clone (parent's recorded assumption; parent used `.scan-demo/` instead, not re-run here) |
 
 ## Focused test execution
 
 Command:
 
-`python3 -I tests/test_scan.py` (2026-12-08 09:22:51Z - 09:23:14Z)
+`python3 -I tests/test_scan.py`
 
 Result:
 
-Fail: Ran 56 tests, failures=8 (4 new tests x {Scan, ScanMigrated}; all are production defects TW-1..TW-4).
-All pre-existing tests and the other 18 new test methods pass.
+Pass: Ran 63 tests, OK (final run on the working tree described above; an earlier run in this session
+was also 63 OK, and the pre-change baseline at HEAD was 61 OK).
 
 ## Full test execution
 
 Command:
 
-`bash .taskcheck`
+`python3 -I tests/test_inbox.py` (the tasks.py propose/dedup suite scan.py depends on)
 
 Result:
 
-Not run: the sandbox denied further shell commands after the focused run (also denied: a coverage run).
-Expected to fail at tests/test_scan.py until TW-1..TW-4 are fixed. The parent must run it.
+Pass: Ran 81 tests, OK (skipped=1). The full `.taskcheck` suite was not run (see below).
 
 ## .taskcheck
 
 Result:
 
-Not run (see above). It includes tests/test_scan.py, so it will fail on the 8 failing tests until fixed.
+Not run: `bash .taskcheck` was denied by the permission system for this sub-agent. The parent worker
+must run it. `tests/test_scan.py` is listed in `.taskcheck`.
 
 ## Bugs found
 
-### Different packages with the same id slug collide (one item, then a failure)
-
-Finding ID:
-
-`TW-1`
-
-Test:
-
-`test_similar_package_names_get_separate_items` (Scan and ScanMigrated)
-
-Production source:
-
-`scan.py:108` (`item_id`)
-
-Requirement:
-
-AC1: one inbox item per advisory and package.
-
-Expected behavior:
-
-`CVE-2023-45133:@babel/traverse` and `CVE-2023-45133:babel-traverse` (both real npm packages, one advisory)
-become two inbox items; exit 0.
-
-Actual behavior:
-
-Both map to id `sec-cve-2023-45133-babel-traverse`. The first is proposed, the second fails with
-`exists: ...` and the run exits 1. Same for any pair that differs only in punctuation (`lodash.merge` /
-`lodash-merge`, scoped vs unscoped). The hash suffix is only added for ids over ID_MAX.
-
-Severity:
-
-Medium
-
-Fix required:
-
-`Yes — production code must be fixed by the parent worker / fixer.`
-
-### Finding that returns after the dedup window fails on every run
-
-Finding ID:
-
-`TW-2`
-
-Test:
-
-`test_finding_back_after_dedup_window_is_proposed_again` (Scan and ScanMigrated)
-
-Production source:
-
-`scan.py:108` (`item_id`, deterministic id) with `scan.py:166` (`propose`)
-
-Requirement:
-
-AC3 dedup through p1-inbox: tasks.py `dedup_match` treats an item closed longer ago than TASK_DEDUP_DAYS
-(default 30) as no match ("it is new").
-
-Expected behavior:
-
-The returning finding gives a new inbox item.
-
-Actual behavior:
-
-scan.py proposes it with the same deterministic id as the closed item; tasks.py refuses
-(`exists: sec-cve-2024-1111-golang-org-x-text is dropped (a new item needs another id)`), the summary lists
-it as FAILED and the run exits 1 on every later run (scheduled CI job permanently red). The test uses
-`TASK_DEDUP_DAYS=-1` to put the close outside the window without waiting.
-
-Severity:
-
-Medium
-
-Fix required:
-
-`Yes — production code must be fixed by the parent worker / fixer.`
-
-### Malformed Vulnerabilities entries crash with a traceback
-
-Finding ID:
-
-`TW-3`
-
-Test:
-
-`test_malformed_vulnerability_entries_do_not_crash` (Scan and ScanMigrated)
-
-Production source:
-
-`scan.py:77-78` (`parse_trivy`: `for v in r.get("Vulnerabilities") or []` then `v.get(...)`)
-
-Requirement:
-
-Adapter reads scanner output; parent asked for malformed-report handling. The adapter already rejects other
-malformed shapes with a clean message (`not a Trivy JSON report`) and skips non-dict results.
-
-Expected behavior:
-
-A clean error message (or the bad entries skipped), no traceback.
-
-Actual behavior:
-
-`{"Results": [{"Vulnerabilities": ["CVE-1"]}]}` (also a dict or `null` entries) raises
-`AttributeError: 'str' object has no attribute 'get'` with a traceback.
-
-Severity:
-
-Low
-
-Fix required:
-
-`Yes — production code must be fixed by the parent worker / fixer.`
-
-### A report that is not UTF-8 crashes with a traceback
-
-Finding ID:
-
-`TW-4`
-
-Test:
-
-`test_report_not_utf8_is_a_clean_error` (Scan and ScanMigrated)
-
-Production source:
-
-`scan.py:175-180` (`cmd_import`: catches OSError and JSONDecodeError, not UnicodeDecodeError)
-
-Requirement:
-
-Clean errors for unreadable reports (the code already does this for missing files and invalid JSON).
-
-Expected behavior:
-
-An error message and a nonzero exit, no traceback (e.g. a UTF-16 report written by PowerShell redirection).
-
-Actual behavior:
-
-`UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff` with a traceback.
-
-Severity:
-
-Low
-
-Fix required:
-
-`Yes — production code must be fixed by the parent worker / fixer.`
+None in this run. TW-1..TW-4 from the previous run are fixed at 57e6e4f; their tests pass.
 
 ## Coverage
 
-Status: unavailable. No coverage tooling is configured for this project: `python3 -m coverage --version`
--> `No module named coverage`, and the repository has no coverage command. Installing it is outside my
-authority. A stdlib `trace`-based measurement (in-process for the Unit tests plus a sitecustomize hook for the
-scan.py subprocesses) was attempted, but the sandbox denied writing the helper files and running the command,
-so no coverage output exists (no partial output either).
+Status: unavailable. `coverage` is not installed (`import coverage` -> ModuleNotFoundError, Python 3.14.10),
+and installing it is outside the test-writer's authority. A stdlib substitute was attempted:
+- `python3 -m trace --count --summary --coverdir /tmp/tw-trace tests/test_scan.py Unit` traces only the
+  test process. Most of scan.py runs in subprocesses (`sys.executable scan.py import ...` in the temp
+  clones), and the in-process Unit tests load scan.py with `importlib` under a different module name; the
+  run also failed to select the `Unit` class (`AttributeError: module '__main__' has no attribute 'Unit'`).
+  No scan.py counters were produced. This output is diagnostic only and not reported as coverage.
+- A subprocess-aware measurement (a temporary `sitecustomize.py` hook in /tmp via PYTHONPATH that
+  records line hits for scan.py in the child processes) was denied by the permission system.
 
-Metric: whole-file coverage of task-changed production files.
+Metric: whole-file coverage of task-changed production files: not measured.
 Changed-line coverage: not measured.
 
 Evidence:
 - Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: p1-dep-scan; base
-  a78039ba72ed3107badb1d557e7666a59ee901fe; HEAD 9fd91ea; commits 9e8e290 and 9fd91ea from the parent,
-  confirmed by `git diff --stat` over the range.
-- Source/test snapshot identifier (including uncommitted inputs): sha256 scan.py
-  07ebe896563f8012e3f58135a47e62d6138ef34b2347dc81e4aa219e296bf4f2, tests/test_scan.py
-  b91f097e3e05a7082fa06fd7262e8e6275f1838645aa4cdbd0793776bbf9bc2f (after the additions; the focused run used
-  this content).
-- Exact included files; renamed/deleted/excluded files and reasons: scope would be `scan.py`; the CI YAML
-  snippets are configuration (not executable by Python tests); tests/test_scan.py and .taskcheck are test/check files.
-- Provider/version, command, working directory, and test selection: none (no provider available).
-- Run start/completion time and exit status: no coverage run.
-- Generated report paths and report hashes/run identifier: none.
-- Evidence outputs are fresh and inputs stayed unchanged: N/A.
-- Final run after latest test additions and production fixes: no; coverage could not be measured, and the
-  TW-1..TW-4 fixes are still pending.
+  a78039ba72ed3107badb1d557e7666a59ee901fe; HEAD 57e6e4fcd72a2731689554bf4329fa2e9c421b59; commits
+  9e8e290, 9fd91ea, 764de4e, 57e6e4f from the parent and `git log a78039b..HEAD`.
+- Source/test snapshot identifier (including uncommitted inputs): sha256 values listed under Scope.
+- Exact included files; renamed/deleted/excluded files and reasons: scan.py (Python, measurable in
+  principle); templates/ci/github-scan.yml and templates/ci/gitlab-scan.yml (YAML configuration, not
+  executable by Python coverage; checked statically by CiSnippets). Excluded: tests/test_scan.py (test),
+  .taskcheck (test list), reviews/* (reports). No renames or deletions.
+- Provider/version, command, working directory, and test selection: no coverage provider available;
+  attempts listed above, working directory /home/eric/work/tfp-agents/agent-2.
+- Run start/completion time and exit status: trace attempt exited with a test-selection error; the
+  subprocess hook attempt was denied before running.
+- Generated report paths and report hashes/run identifier: none (no coverage report produced).
+- Evidence outputs are fresh and inputs stayed unchanged: N/A, no coverage output. Note that
+  templates/ci/gitlab-scan.yml changed in the working tree during this session (not by the test-writer).
+- Final run after latest test additions and production fixes: tests yes (63 OK on the final working
+  tree); coverage no (unavailable).
 
 | Changed file | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
 | `scan.py` | N/A (not measured) | N/A (not measured) | N/A (not measured) | N/A (not measured) |
+| `templates/ci/github-scan.yml` | N/A (YAML) | N/A | N/A | N/A |
+| `templates/ci/gitlab-scan.yml` | N/A (YAML) | N/A | N/A | N/A |
+
+No aggregate: nothing was measured.
 
 | File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
 |---|---|---|
-| `scan.py` (not measured) | By inspection, every function and every error branch in `cmd_import`/`max_new` is exercised by a test now: missing file, invalid JSON, non-report, empty report, bad caps, failed propose, dry run, known/over-cap/new paths | Follow-up: measure once a coverage provider is configured (project setup decision) |
-| `templates/ci/*.yml` | AC4 CI snippets | Not testable here (needs GitHub/GitLab runners) |
+| `scan.py` (no line data) | Manual review of every function against the tests: parse_trivy, merge_findings, item_id, free_id (incl. the `-2`, `-3` loop and the ID_MAX cut), item_title, item_source, board_state (sync and no-sync), propose, max_new, cmd_import (OSError, UnicodeDecodeError, JSONDecodeError, ValueError, no findings, cap, dry-run, DUPLICATE, FAILED and exit 1), main | Each branch is exercised by at least one named test above (by reading, not measured). Not exercised: `propose` failing with empty output (`exit N` fallback text) - a defensive message path, low risk |
+| `templates/ci/*.yml` | Real pipeline behavior (Trivy action, push with token, the GitLab never-rule in GitLab's rule engine) | Static checks only (CiSnippets); needs a real CI run, see Unable to test |
 
 ## Unable to test
 
-- AC4 CI snippets: need real GitHub Actions / GitLab CI runners; follow-up on a test bed.
-- AC5 verification on tba-ci / tbb-ci: test beds not reachable from this clone (recorded assumption).
-- Coverage: no coverage provider configured; the stdlib-trace attempt was blocked by the sandbox.
-- `.taskcheck` and test_publish.sh: shell commands were denied after the focused run; the parent must run them.
+- AC5 (test beds tba-ci, tbb-ci with an outdated dependency): not reachable from this clone. Follow-up:
+  the parent records it with `verify --skip` and an assumption, or a human runs it.
+- The CI snippets in real GitHub Actions and GitLab pipelines (including that GitLab's `=~` rule and
+  `CI_COMMIT_AUTHOR` behave as the static test assumes): no CI runner here. Follow-up on a test bed.
+- Task-scoped coverage: no coverage tool installed, the subprocess-aware stdlib measurement was denied.
+- `.taskcheck`: denied for this sub-agent; the parent must run it.
 
 ## Summary
 
-Tests added; production defects were discovered and must be passed to the `fixer` before task completion.
+Tests added and all validation passed (test_scan 63 OK, test_inbox 81 OK). No production defects found in
+this run. Coverage could not be measured, `.taskcheck` was not run here, and AC5 plus the real CI pipeline
+runs remain untested and need follow-up by the parent worker.

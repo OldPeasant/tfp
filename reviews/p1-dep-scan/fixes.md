@@ -110,3 +110,53 @@ Remaining unresolved findings:
 ## Final status
 
 All validated findings are fixed and the focused validation passed. The full `.taskcheck` is still to be run by the parent worker.
+
+# Fix Report (second review cycle)
+
+Date: 2026-12-08
+
+Task: p1-dep-scan - Security findings into the inbox (Trivy)
+
+Scope: current task; only finding CR-1 (P2) from the second reviews/p1-dep-scan/review.md, as supplied by the parent worker.
+
+## Fixed findings
+
+### CR-1 (second review) — The GitLab self-trigger rule also stops scheduled and manual scans
+
+Files changed:
+- `templates/ci/gitlab-scan.yml`
+
+Problem:
+The rule `if: $CI_COMMIT_AUTHOR =~ /^dependency-scan </` with `when: never` did not check the pipeline source. With the board on main, the scan's own `propose:`/`seen:` commit becomes the head of main, so scheduled and manual ("Run pipeline") pipelines also matched the rule and skipped the scan until a human pushed. The earlier fix report claimed schedules and manual runs still ran; that was wrong for this case.
+
+Fix:
+The rule is now `if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_AUTHOR =~ /^dependency-scan </` with `when: never`, so only push pipelines started by the scan's own commits are skipped. The comment above it now says that schedules and manual runs still scan even when main's newest commit is the scan's own.
+
+Validation:
+- `python3 -I -c "import yaml; d=yaml.safe_load(open('templates/ci/gitlab-scan.yml')); print(d['dependency-scan']['rules'])"` — Pass (valid YAML; the first rule's `if` is the full expression with `when: never`, the second rule is unchanged)
+- Not run in a real GitLab pipeline (no GitLab instance available here); the rule semantics follow GitLab's documented `CI_PIPELINE_SOURCE` values (`push`, `schedule`, `web`).
+
+## Not fixed
+
+None.
+
+## Validation summary
+
+Focused tests:
+- YAML parse of `templates/ci/gitlab-scan.yml` — Pass.
+
+Full test suite:
+- Not run. Only the YAML snippet changed; no test reads its rules, and tests/test_scan.py was being edited by another helper at the same time and was left untouched as instructed.
+
+Lint/type-check/build:
+- Not applicable (the project has no linter; YAML parse above).
+
+`.taskcheck`:
+- Not run by this fixer; the parent worker must run it.
+
+Remaining unresolved findings:
+0
+
+## Final status
+
+All validated findings fixed and validation passed.

@@ -16,8 +16,10 @@ dependency-scan:
   resource_group: dependency-scan     # never two imports at once
   rules:
     # Pushes made with SCAN_TOKEN start pipelines (unlike CI_JOB_TOKEN). With the board on main, the
-    # job's own `propose:`/`seen:` commits would start the scan again, without end: skip those.
-    - if: $CI_COMMIT_AUTHOR =~ /^dependency-scan </
+    # job's own `propose:`/`seen:` commits would start the scan again, without end: skip push
+    # pipelines for those commits. Schedules and manual runs still scan, even when main's newest
+    # commit is the scan's own.
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_AUTHOR =~ /^dependency-scan </
       when: never
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
