@@ -24,3 +24,4 @@ Done and dropped items leave the active board, so `tasks/` stays small and `task
 - 02-domain-model 'The board over a long lifetime'. Ordered after `p1-priorities` only to serialize changes to tasks.py.
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
 - ASSUMPTION (2026-12-08 11:29+0100 by dell26/agent-1): Project setting for N days: first line of .taskarchive in the project root (like .taskcheck), TASK_ARCHIVE_DAYS env overrides; default 30. No settings file existed, .taskcheck is the closest convention.
+- ASSUMPTION (2026-12-08 11:29+0100 by dell26/agent-1): Age is counted from closed_at (drop/close/merge), else the newest 'done:/drop: <id>' commit (one git log pass), else the file's last commit; done does not write closed_at (writing it changed inbox dedup windows, test_inbox). Year folder = UTC year it closed.
