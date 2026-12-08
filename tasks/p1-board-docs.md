@@ -22,3 +22,4 @@ or commit `tasks/<id>.md`. Update it so agents and humans on a migrated board kn
 ## Notes
 - Found by the code review of p1-board-branch (finding CR-5): those files were outside its `touches`.
 - ASSUMPTION (2026-12-08 09:10+0100 by dell26/agent-1): testbed/project/{a,b}/AGENTS.md (seed copies for the demo repos) still say tasks/*.md; left unchanged: outside touches, and those boards are unmigrated
+- ASSUMPTION (2026-12-08 09:10+0100 by dell26/agent-1): Also updated .claude/agents/*.md (this repo's own copies of templates/claude-agents) to keep them identical; added tests/test_board_docs.py to .taskcheck (outside touches, read-only doc test)
