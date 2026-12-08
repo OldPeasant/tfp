@@ -19,7 +19,8 @@ Such "chores" land on a separate long-lived `extras` branch, never on `main`. `m
 ## Acceptance criteria
 
 Tier and priority
-- [ ] Tasks can be marked as chores (`kind: chore` in the front matter; `tasks.py new <id> "<title>" --chore`).
+- [x] Tasks can be marked as chores (`kind: chore` in the front matter; `tasks.py new <id> "<title>" --chore`).
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chores.py (test_new_chore_writes_kind_and_is_chore_reads_it) on main 03b5de9 -> 18 tests OK
 - [ ] `ranked()` / `next` / `claim` without id offer a chore only when no required (non-chore) task is ready.
       A required task always ranks above every chore, whatever their `dependents`/`prio`.
 - [ ] Chores are ignored by the runner's "all tasks done, exiting" check and by the "blocked" detection
