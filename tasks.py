@@ -1260,9 +1260,9 @@ def cmd_claim(a):
         if t["status"] == INBOX:  # also with --force: only a human's `accept` puts it on the plan
             return (f"{tid} is in the inbox: not part of the plan until a human accepts it "
                     f"(python tasks.py accept {tid}). Pick another task: python tasks.py next")
-        if not offerable(t):  # also with --force: a human accepts or rejects a proposal, nobody implements it
+        if not offerable(t) and not a.force:  # a human accepts or rejects a proposal, nobody implements it
             return (f"{tid} is a {t['kind']}: never claimed for implementation; a human accepts or rejects it. "
-                    "Pick another task: python tasks.py next")
+                    "Pick another task: python tasks.py next (Humans: --force claims it to draft its ADR.)")
         if t["status"] != "todo" and not t["stale"]:
             return (f"LOST RACE: {tid} is already {t['status']} (owner: {t['owner']}). "
                     "Pick another task: python tasks.py next")

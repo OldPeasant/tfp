@@ -5,7 +5,8 @@ branch `board` (`python tasks.py board where` says which; main then has no `task
 with `python tasks.py show <id>`, which works either way. Git is the only source of truth. Never edit the
 `status`/`owner` fields by hand; use `python tasks.py`.
 
-1. `python tasks.py next` - ready tasks, most-blocking first. Prefer the top one.
+1. `python tasks.py next` - ready tasks: incidents first, then bugs/features, then investigations/infra,
+   chores last; most-blocking first inside each. Proposals are never offered. Prefer the top one.
 2. `python tasks.py claim <id>` - atomic. If it prints `LOST RACE`, go back to step 1.
    Do not start work before you see `CLAIMED`. If it says earlier unfinished work exists on
    `origin/wip/<id>` (its previous owner died or released it), merge that first and continue from it
