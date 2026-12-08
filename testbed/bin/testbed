@@ -229,18 +229,28 @@ def ensure_network() -> str:
 
 
 def leftovers() -> list[str]:
-    """Everything of the test bed that still exists (containers, volumes, networks, cluster)."""
+    """Everything of the test bed that still exists (containers, volumes, networks, cluster).
+    Fail if the container engine cannot be listed: an empty answer must not count as "nothing left"."""
     found = []
     d = docker()
-    names = out([d, "ps", "-a", "--format", "{{.Names}}"], check=False).splitlines()
+
+    def listing(cmd: list[str]) -> str:
+        p = run(cmd, check=False, capture=True, quiet=True)
+        if p.returncode != 0:
+            detail = (p.stderr or p.stdout or "").strip()
+            raise Fail(f"cannot check for leftovers: {' '.join(cmd)} failed ({p.returncode}); "
+                       "is the container engine running?" + (f"\n{detail}" if detail else ""))
+        return p.stdout.strip()
+
+    names = listing([d, "ps", "-a", "--format", "{{.Names}}"]).splitlines()
     found += [f"container {n}" for n in names if "tfp-testbed" in n]
     for p in [OBS_PROJECT] + [compose_project(e) for e in ENVS]:
-        ids = out([d, "ps", "-aq", "--filter", f"label=com.docker.compose.project={p}"], check=False)
+        ids = listing([d, "ps", "-aq", "--filter", f"label=com.docker.compose.project={p}"])
         found += [f"container {i} (compose project {p})" for i in ids.split()
                   if not any(i in f for f in found)]
-    vols = out([d, "volume", "ls", "--format", "{{.Name}}"], check=False).splitlines()
+    vols = listing([d, "volume", "ls", "--format", "{{.Name}}"]).splitlines()
     found += [f"volume {v}" for v in vols if "tfp-testbed" in v]
-    nets = out([d, "network", "ls", "--format", "{{.Name}}"], check=False).splitlines()
+    nets = listing([d, "network", "ls", "--format", "{{.Name}}"]).splitlines()
     found += [f"network {n}" for n in nets if "tfp-testbed" in n]
     if have("k3d"):
         clusters = json.loads(out(["k3d", "cluster", "list", "-o", "json"], check=False) or "[]")
@@ -443,6 +453,16 @@ def safe_members(tar: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
     def through_link(name: str) -> bool:
         return any(name == l or name.startswith(l + "/") for l in links)
 
+    def via_link(base: str, target: str) -> bool:
+        # a link target is resolved component by component on disk, so `d/..` with `d -> .`
+        # leaves dest although it normalizes to `.`: check every intermediate component
+        path = base
+        for part in target.replace("\\", "/").split("/")[:-1]:
+            path = os.path.normpath(os.path.join(path, part))
+            if through_link(path):
+                return True
+        return False
+
     members = []
     for m in tar.getmembers():
         name = m.name
@@ -451,11 +471,12 @@ def safe_members(tar: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
                or not inside(os.path.join(root, name)) or through_link(norm))
         if not bad and m.issym():
             bad = (os.path.isabs(m.linkname)
-                   or not inside(os.path.join(root, os.path.dirname(norm), m.linkname)))
+                   or not inside(os.path.join(root, os.path.dirname(norm), m.linkname))
+                   or via_link(os.path.dirname(norm), m.linkname))
             links.add(norm)
         elif not bad and m.islnk():
             bad = (os.path.isabs(m.linkname) or not inside(os.path.join(root, m.linkname))
-                   or through_link(os.path.normpath(m.linkname)))
+                   or through_link(os.path.normpath(m.linkname)) or via_link("", m.linkname))
         elif not bad and not (m.isfile() or m.isdir()):
             bad = True
         if bad:
@@ -796,7 +817,8 @@ def up(projects: list[str], no_deploy: bool) -> None:
             continue
         for env in ENVS:
             try:
-                deploy(project, env, version)
+                # the committed settings only: FAULT_* of the shell is for `testbed/deploy`
+                deploy(project, env, version, faults={})
             except Fail as e:
                 say(f"WARNING: {project}/{env}: {e}")
                 failed.append(f"{project}/{env}")

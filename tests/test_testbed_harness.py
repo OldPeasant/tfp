@@ -243,6 +243,12 @@ class SafeMembers(unittest.TestCase):
             "hardlink out": [("h", "hard", "../outside")],
             "write through a symlink": [("d", "sym", "."), ("d/e", "sym", "..")],
             "file through a symlink": [("d", "sym", "src"), ("d/x", "file", None)],
+            # CR-4 (2026-12-08): `d/..` normalizes to `.`, but on disk it resolves through d
+            "symlink target through a symlink": [("d", "sym", "."), ("e", "sym", "d/..")],
+            "symlink target through a nested symlink": [("s", "dir", None), ("s/d", "sym", "."),
+                                                        ("s/e", "sym", "d/../..")],
+            "hardlink target through a symlink": [("d", "sym", "."), ("x", "file", None),
+                                                  ("h", "hard", "d/../x")],
             "special file": [("p", "fifo", None)],
         }
         for case, entries in cases.items():
@@ -561,6 +567,8 @@ if a == ["--version"]:
     print("Docker version 27.0.0, build fake"); sys.exit(0)
 if a[:2] == ["compose", "version"]:
     print("Docker Compose version v2.30.0"); sys.exit(0)
+if s.get("engine_down"):
+    print("Cannot connect to the Docker daemon", file=sys.stderr); sys.exit(1)
 if a[0] == "compose":
     sys.exit(0)  # `compose down` does nothing here; the harness must clean up by label
 if a[0] == "ps":
@@ -682,6 +690,30 @@ class Down(FakeDockerCase):
         self.write_state(s)
         with quiet(), self.assertRaisesRegex(tb.Fail, "(?s)left these behind:.*tfp-testbed-b-dev_api_1"):
             tb.down()
+
+    def test_unreachable_engine_fails_leftovers_and_down_instead_of_reporting_nothing_left(self):
+        # CR-3 (2026-12-08): failing listings must not count as "nothing left"
+        s = self.read_state()
+        s["engine_down"] = True
+        self.write_state(s)
+        with self.assertRaisesRegex(tb.Fail, r"(?s)cannot check for leftovers: .* ps -a .*"
+                                             r"container engine running.*Cannot connect"):
+            tb.leftovers()
+        with quiet() as out, self.assertRaisesRegex(tb.Fail, "cannot check for leftovers"):
+            tb.down()
+        self.assertNotIn("no test bed containers", out.getvalue())
+
+    def test_leftovers_fails_when_only_a_later_listing_fails(self):
+        real_run = tb.run
+
+        def run(cmd, **kw):
+            if cmd[1:3] == ["volume", "ls"]:
+                return subprocess.CompletedProcess(cmd, 125, "", "volume listing broken")
+            return real_run(cmd, **kw)
+
+        with mock.patch.object(tb, "run", side_effect=run), \
+                self.assertRaisesRegex(tb.Fail, r"(?s)volume ls .*volume listing broken"):
+            tb.leftovers()
 
     def test_down_removes_k3d_node_volumes_without_k3d_installed(self):
         with quiet():
@@ -1030,6 +1062,20 @@ class Up(unittest.TestCase):
             tb.up(["b"], no_deploy=False)
         self.assertEqual(deployed, [("b", e, "3f9c2a1b7d4e") for e in ("dev", "qa", "prod")])
         status.assert_called_once()
+
+    def test_up_deploys_the_committed_settings_and_ignores_fault_variables_of_the_shell(self):
+        # CR-2 (2026-12-08): FAULT_* pass-through is for `testbed/deploy` only
+        with mock.patch.dict(os.environ, {"FAULT_ERROR_RATE": "0.5", "FAULT_LATENCY_MS": "300"}), \
+                mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"]), \
+                mock.patch.object(tb, "cluster_exists", return_value=False), \
+                mock.patch.object(tb, "obs_up"), \
+                mock.patch.object(tb, "latest_main", return_value="3f9c2a1b7d4e"), \
+                mock.patch.object(tb, "deploy") as deploy, \
+                mock.patch.object(tb, "status", return_value=0), quiet():
+            tb.up(["b"], no_deploy=False)
+        self.assertEqual(deploy.call_count, 3)
+        for call in deploy.call_args_list:
+            self.assertEqual(call.kwargs.get("faults"), {}, call)
 
     def test_up_without_a_main_build_reports_the_project(self):
         with mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"]), \
