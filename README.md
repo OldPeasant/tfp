@@ -34,6 +34,7 @@ force-pushes `wip/*`, `status/*` and `sync-status`.
 ```bash
 git clone git@gitlab.com:org/contest.git && cd contest
 cp ../tfp/{tasks.py,agents.py,board.py,repos.py,AGENTS.md,.gitignore} .
+mkdir -p templates && cp -r ../tfp/templates/kinds templates/   # starting criteria for `new --kind`
 git add -A && git commit -m "TFP" && git branch -M main && git push -u origin main
 ```
 
