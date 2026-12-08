@@ -19,7 +19,8 @@ or commit `tasks/<id>.md`. Update it so agents and humans on a migrated board kn
   - verified (2026-12-08 09:19+0100 by dell26/agent-1): read AGENTS.md intro + step 7 and templates/claude-agents/{code-reviewer,test-writer,fixer}.md (+ identical .claude/agents copies): all read tasks with 'python tasks.py show <id>'; step 7 says new pushes to board itself on a migrated board; python3 -I tests/test_board_docs.py -> 14 OK; python3 -I tests/test_board_branch.py (show/new/taskedit --create on migrated board) -> 50 OK
 - [x] README/SETUP document `tasks.py board init` / `board where` and when to migrate (freeze first).
   - verified (2026-12-08 09:19+0100 by dell26/agent-1): README section 'The board on its own branch' (board init, board where with exact output, when to migrate: freeze first, steps) + SETUP D note; checked against tasks.py cmd_board and Migration.test_init_moves_tasks_in_one_commit_on_each_side / test_new_freeze_... (pass); test_board_docs README/SETUP checks -> OK
-- [ ] grep for `tasks/<id>` / `tasks/{id}` in agent-facing text finds no instruction that breaks on a migrated board.
+- [x] grep for `tasks/<id>` / `tasks/{id}` in agent-facing text finds no instruction that breaks on a migrated board.
+  - verified (2026-12-08 09:19+0100 by dell26/agent-1): grep -rnE 'tasks/(<id>|\{id\}|<task-id>)' AGENTS.md README.md SETUP.md TEAM.md templates/ .claude/agents/ dashboard/README.md -> only AGENTS.md step 7 unmigrated-path sentence (migrated case explained next to it); enforced by tests/test_board_docs.py in .taskcheck -> OK
 
 ## Notes
 - Found by the code review of p1-board-branch (finding CR-5): those files were outside its `touches`.
