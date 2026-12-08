@@ -4,7 +4,7 @@ status: in_progress
 owner: dell26/agent-2
 deps: [chore-tier]
 prio: 2
-lease_until: 2026-12-08T09:03:31Z
+lease_until: 2026-12-08T09:08:33Z
 extended: 
 releases: 1
 difficulty: 3
