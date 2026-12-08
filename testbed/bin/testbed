@@ -168,7 +168,11 @@ def is_podman() -> bool:
 
 
 def compose_supports_wait() -> bool:
-    """`up --wait` is Docker Compose v2; podman-compose doesn't have it (we wait ourselves anyway)."""
+    """`up --wait` of Docker Compose v2. Not with Podman: podman-compose 1.6 has `--wait` but never
+    returns when the project has one-shot services (migrate, seed) that exited. We wait ourselves
+    anyway (wait_serving)."""
+    if is_podman():
+        return False
     p = subprocess.run(compose_cmd() + ["up", "--help"], capture_output=True, text=True)
     return "--wait" in (p.stdout + p.stderr)
 
@@ -249,8 +253,12 @@ def remove_compose_project(name: str) -> None:
     the compose file, with Docker Compose and podman-compose)."""
     d = docker()
     label = f"label=com.docker.compose.project={name}"
-    ids = out([d, "ps", "-aq", "--filter", label], check=False).split()
-    if ids:
+    # Podman refuses to remove a container whose dependent (depends_on) comes later in the same
+    # `rm` call; each pass removes at least the dependents, so a few passes clear the project.
+    for _ in range(5):
+        ids = out([d, "ps", "-aq", "--filter", label], check=False).split()
+        if not ids:
+            break
         run([d, "rm", "-f", "-v", *ids], check=False)
     vols = out([d, "volume", "ls", "-q", "--filter", label], check=False).split()
     vols += [v for v in out([d, "volume", "ls", "-q"], check=False).split()
