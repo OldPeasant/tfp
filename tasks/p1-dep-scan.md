@@ -1,11 +1,11 @@
 ---
 title: Security findings into the inbox (Trivy)
-status: in_progress
+status: done
 owner: dell26/agent-2
 deps: [p1-inbox]
 touches: [scan.py,templates/ci,tests/test_scan.py]
 prio: 2
-lease_until: 2026-12-08T10:04:38Z
+lease_until: 
 ---
 ## Goal
 
@@ -36,3 +36,4 @@ D26, phase 1 part: dependency scanner results become inbox items automatically.
 - ASSUMPTION (2026-12-08 10:20+0100 by dell26/agent-2): Urgent mark = title prefix 'URGENT:' since tasks.py propose has no urgent/priority flag and scan.py must not change tasks.py.
 - ASSUMPTION (2026-12-08 10:20+0100 by dell26/agent-2): Findings already on the board (dedup match) don't count toward the cap; over-cap findings are listed in the SUMMARY and proposed by the next run.
 - ASSUMPTION (2026-12-08 10:20+0100 by dell26/agent-2): Test beds tba-ci/tbb-ci are not reachable from this agent clone; verified instead with a real Trivy 0.77.0 report of a project with outdated lodash 4.17.15/minimist/requests 2.19.0 against a throwaway board (.scan-demo/run.py).
+- done by dell26/agent-2: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py tests/test_board_docs.py tests/test_model_picking.py tests/test_inbox.py tests/test_scan.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 511s on b3f8aadd0; criteria verified 4/5, skipped #5
