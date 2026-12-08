@@ -103,9 +103,12 @@ def snapshot(ref):
             git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "main")
     problems = T.problems(ts)
     out = []
+    # deps on archived items raise the levels: the graph's first column is the lowest level it shows (not
+    # archived, not inbox), so no empty column is laid out
+    low = min((t["level"] for t in ts.values() if not t.get("archived") and t["status"] != "inbox"), default=0)
     for t in ts.values():  # with the archived items deps name (archived=True): the web app resolves deps by id
-        d ={k: v for k, v in t.items() if k != "path"}
-        d.update(state=B.state_of(t), health=B.health(T, t, now), lease_end=T.lease_end(t),
+        d = {k: v for k, v in t.items() if k != "path"}
+        d.update(level=max(0, t["level"] - low), state=B.state_of(t), health=B.health(T, t, now), lease_end=T.lease_end(t),
                  assumptions=T.assumption_entries(t), criteria=T.criteria_entries(t),
                  saved_attempts=[dict(n=n, branch=br, url=B.compare_url(T, base, br)) for n, br in tries.get(t["id"], [])],
                  unblocks_direct=[c["id"] for c in ts.values() if t["id"] in c["deps"]])
@@ -539,7 +542,7 @@ def summarize(st, now):
     """The overview numbers of one repo from its dashboard's /api/state (None while it has none yet)."""
     st = st or {}
     b = st.get("board") or {}
-    ts = b.get("tasks") or []
+    ts = [t for t in b.get("tasks") or [] if not t.get("archived")]  # archived: sent only so deps resolve
     req = [t for t in ts if t.get("kind") != "chore" and t.get("status") != "inbox" and t.get("state") != "dropped"]
     counts = {}
     for t in req:

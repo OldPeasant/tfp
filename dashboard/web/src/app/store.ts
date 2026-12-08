@@ -65,6 +65,8 @@ export interface Task {
   merged_into: string;
   /** 1 mechanical (Haiku), 2 normal (Sonnet, the default), 3 hard (Opus), 4 the best model (Fable). */
   difficulty: number;
+  /** In tasks/archive/: sent only because a dep names it (it resolves as done). Not on the board: only in byId. */
+  archived?: boolean;
 }
 
 export const isInbox = (t: Pick<Task, 'status'>) => t.status === 'inbox';
@@ -240,8 +242,10 @@ export class Store {
 
   readonly board = computed(() => this.state()?.board ?? null);
   readonly local = computed(() => this.state()?.local ?? null);
-  readonly tasks = computed(() => this.board()?.tasks ?? []);
-  readonly byId = computed(() => new Map(this.tasks().map((t) => [t.id, t])));
+  /** The items on the board. Archived items the snapshot sends (deps name them) are left out here. */
+  readonly tasks = computed(() => (this.board()?.tasks ?? []).filter((t) => !t.archived));
+  /** Every item sent, archived deps included, so a dep on an archived item resolves as done. */
+  readonly byId = computed(() => new Map((this.board()?.tasks ?? []).map((t) => [t.id, t])));
   readonly me = computed(() => this.local()?.me ?? '');
 
   /** Board-wide numbers for the header: required work only (chores are optional extras, counted apart).

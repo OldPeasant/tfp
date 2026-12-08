@@ -182,7 +182,7 @@ export class AgentsView {
     const now = this.store.now();
     const done = new Map<string, number>();
     const active = new Map<string, string>();
-    for (const t of b.tasks) {
+    for (const t of this.store.tasks()) {
       if (t.status === 'done' && t.owner) done.set(t.owner, (done.get(t.owner) ?? 0) + 1);
       if (t.status === 'in_progress') active.set(t.owner, t.id);
     }

@@ -136,6 +136,9 @@ class Archive(Project):
         self.assertIn("ARCHIVED 1 item(s)", self.tp(ag, "archive", who="agent-1", TASK_ARCHIVE_DAYS="0").stdout)
         done = self.on_remote("board", f"tasks/archive/{year}/open.md")
         self.assertEqual(field(done, "status"), "done")  # aged from its `done:` commit (no closed_at)
+        # the runner still holds the id: an archived done task is DONE for its owner, not LOST (CR-2)
+        self.assertIn("DONE open", self.tp(ag, "heartbeat", "open", who="agent-1").stdout)
+        self.assertIn("LOST open archived", self.tp(ag, "heartbeat", "open", who="agent-2").stdout)
 
     def test_done_archives_with_default_days(self):
         """Default 30 days: done moves the old items, keeps the recent ones (unmigrated board)."""
@@ -345,6 +348,31 @@ class ArchivedDepsElsewhere(Project):
         self.assertFalse(ids["open"]["archived"])
         self.assertTrue(ids["open"]["ready"])  # its dep is archived, and done
         self.assertEqual(out["data"]["problems"], [])
+
+    def test_dashboard_levels_and_overview_without_archived(self):
+        """CR-3: when every item on the board depends on an archived one, the snapshot's levels still start
+        at 0 (the web graph lays out no empty first column), and the overview numbers don't count the
+        archived items the snapshot sends."""
+        shutil.copy(SRC / "agents.py", self.w / "agents.py")
+        self.archived(False)
+        sh(self.w, "git", "pull", "-q")
+        sh(self.w, "git", "rm", "-q", "tasks/new-done.md")
+        sh(self.w, "git", "commit", "-qm", "only open is left on the board")
+        sh(self.w, "git", "push", "-q")
+        code = ("import json, sys, time; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import server as S; "
+                "S.load_modules(Path(sys.argv[2])); b = S.Board(3600); b.refresh(); "
+                "s = S.summarize(dict(board=b.data), time.time()) if b.data else None; "
+                "print(json.dumps(dict(data=b.data, error=b.error, summary=s), default=str))")
+        import json
+        p = sh(self.w, PY, "-I", "-B", "-c", code, str(self.w / "dashboard"), str(self.w), env=self.env(self.w))
+        out = json.loads(p.stdout)
+        self.assertIsNotNone(out["data"], out["error"])
+        ids = {t["id"]: t for t in out["data"]["tasks"]}
+        self.assertEqual(sorted(ids), ["old-done", "open"])
+        self.assertTrue(ids["old-done"]["archived"])
+        self.assertEqual(ids["open"]["level"], 0)  # 1 on the raw board: its dep is archived
+        s = out["summary"]
+        self.assertEqual((s["total"], s["done"], s["counts"]), (1, 0, {"todo": 1}))
 
     def check_assumptions_all(self, migrated):
         f = self.w / "tasks" / "old-done.md"

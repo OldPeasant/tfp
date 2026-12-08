@@ -2794,9 +2794,13 @@ def cmd_heartbeat(a):
     who, ts = me(), analyze(load())
     lease = int(os.environ.get("TASK_LEASE", "0") or 0) or DEFAULT_LEASE
     ids = set(a.ids) | {i for i, t in ts.items() if t["status"] == "in_progress" and t["owner"] == who}
+    ts = with_archived(ts, ids)  # done and archived since the last beat (another agent's done archived it)
     for i in sorted(ids):
         if i not in ts:
             print(f"LOST {i} no such task")
+            continue
+        if ts[i].get("archived"):  # read-only: no lease to renew
+            print(f"DONE {i}" if ts[i]["status"] == "done" and ts[i]["owner"] == who else f"LOST {i} archived")
             continue
         until = new_lease(lease)
         t, err = update(i, f"heartbeat: {i} by {who}", owned_by_me, lease_until=until)
