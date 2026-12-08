@@ -283,6 +283,25 @@ class ReservationReadySince(Board):
         self.assertEqual(self.ranked(OPUS), ["d4"])
 
 
+class ReservationReadySinceCreated(Board):
+    """base was done long ago, d4 (depending on it) is created just now: ready since its creation, so reserved."""
+    tasks = (("base", 1),)
+    created_ago = 3 * 3600
+
+    def test_dependency_done_long_ago_task_created_just_now(self):
+        self.agent_status("agent-9", ["fable"])
+        self.finish("base", at=time.time() - 2 * 3600)
+        self.tp("new", "d4", "Task d4", "--difficulty", "4", "--deps", "base")
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "add d4")
+        sh(self.w, "git", "push", "-q", "origin", "main")
+        self.assertEqual(self.ranked(OPUS), [])  # still reserved for the fable agent
+        self.assertEqual(self.ranked("fable"), ["d4"])
+        out = sh(self.w, sys.executable, "-c", "import tasks\nprint(tasks.ready_since(tasks.load()['d4']))",
+                 env=self.env()).stdout
+        self.assertLess(abs(int(out) - time.time()), 120)
+
+
 class ReservationDependents(Board):
     """f4 unblocks RESERVE_DEPENDENTS tasks: on the critical path, nobody waits for the fable agent."""
     tasks = (("f4", 4),) + tuple((f"x{i}", None, ["--deps", "f4"]) for i in range(T.RESERVE_DEPENDENTS))
@@ -328,6 +347,16 @@ class ModelChoice(unittest.TestCase):
         with self.assertRaises(SystemExit):
             agents.model_list("haiku,gpt", T.model_level)
         self.assertEqual(agents.model_list(agents.DEFAULT_MODELS, T.model_level), ["haiku", "sonnet", "opus"])
+
+    def test_full_names_in_models_are_used_as_given_unless_model_map_sets_the_level(self):
+        models = "haiku,claude-opus-4-1,claude-fable-5-0"
+        self.assertEqual([self.m(d, models) for d in (1, 3, 4)], ["haiku", "claude-opus-4-1", "claude-fable-5-0"])
+        self.assertEqual(self.m(2, models), "claude-opus-4-1")  # nearest stronger, as given
+        spec = "3=claude-opus-9"
+        sm = lambda d: agents.session_model(d, models.split(","), agents.model_map(spec), self.lv,
+                                            set(agents.model_map(spec, {})))
+        self.assertEqual([sm(d) for d in (1, 3, 4)], ["haiku", "claude-opus-9", "claude-fable-5-0"])
+        self.assertEqual(agents.model_map(spec, {}), {3: "claude-opus-9"})
 
     def test_argv_adds_model_unless_cmd_has_one(self):
         self.assertEqual(agents.agent_argv("echo -p", "do it", "opus")[1:], ["-p", "--model", "opus", "do it"])

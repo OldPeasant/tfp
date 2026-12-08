@@ -388,16 +388,16 @@ def model_levels(models):
 
 
 def ready_since(t):
-    """When t became ready (epoch), from git: the commit that marked its last dependency done (or, if none says
-    so, that last changed the dependency's file), else the commit that created t. None if git doesn't know."""
+    """When t became ready (epoch), from git: the later of the commit that created t and the commit that marked
+    its last dependency done (or, if none says so, that last changed the dependency's file); a task can't be
+    ready before it exists. None if git doesn't know."""
     ref = (board_loc() or [None])[0] or upstream() or "HEAD"
 
     def at(*a):
         out = git("log", ref, "-1", "--format=%ct", *a, check=False).stdout.split()
         return int(out[0]) if out else None
-    if not t["deps"]:
-        return at("--diff-filter=A", "--", f"tasks/{t['id']}.md")
-    times = [at("--fixed-strings", f"--grep=done: {d} by") or at("--", f"tasks/{d}.md") for d in t["deps"]]
+    times = [at("--diff-filter=A", "--", f"tasks/{t['id']}.md")]
+    times += [at("--fixed-strings", f"--grep=done: {d} by") or at("--", f"tasks/{d}.md") for d in t["deps"]]
     return None if None in times else max(times)
 
 

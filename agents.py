@@ -127,11 +127,13 @@ JOB_CLAIMED = "\nThe runner claimed it for you just now (difficulty {d}); `tasks
 # them from AGENT_MODELS to pick fitting tasks (and to keep difficulty-4 tasks for agents with a level-4 model).
 DEFAULT_MODELS = "haiku,sonnet,opus"
 MODEL_MAP = {1: "haiku", 2: "sonnet", 3: "opus", 4: "claude-fable-5-1"}  # difficulty -> `claude --model` value
+MODEL_ALIASES = ("haiku", "sonnet", "opus", "fable")  # bare names in --models: they only select a level
 
 
-def model_map(spec):
-    """MODEL_MAP with the overrides of --model-map ("1=haiku,4=claude-fable-5-1"); exits on a malformed one."""
-    out = dict(MODEL_MAP)
+def model_map(spec, base=MODEL_MAP):
+    """`base` (MODEL_MAP) with the overrides of --model-map ("1=haiku,4=claude-fable-5-1"); exits on a malformed
+    one. With base={} only the overrides."""
+    out = dict(base)
     for part in filter(None, (p.strip() for p in (spec or "").split(","))):
         k, _, v = part.partition("=")
         if k.strip() not in ("1", "2", "3", "4") or not v.strip():
@@ -150,12 +152,15 @@ def model_list(spec, level):
     return models
 
 
-def session_model(difficulty, models, mapping, level):
+def session_model(difficulty, models, mapping, level, overridden=()):
     """The `--model` for a task of `difficulty`: the level the difficulty asks for if the agent has a model of it,
-    else the nearest stronger level it has, else its strongest; mapped through `mapping` (MODEL_MAP)."""
+    else the nearest stronger level it has, else its strongest. That level's full model name from --models (not a
+    bare alias such as "opus") if the agent has one, unless --model-map sets the level (`overridden`); else
+    mapped through `mapping` (MODEL_MAP)."""
     have = sorted({level(m) for m in models} - {None})
     lv = difficulty if difficulty in have else next((l for l in have if l > difficulty), have[-1])
-    return mapping[lv]
+    named = [m for m in models if level(m) == lv and m.strip().lower() not in (*MODEL_ALIASES, str(lv))]
+    return named[0] if named and lv not in overridden else mapping[lv]
 
 
 def has_model_flag(cmd):
@@ -602,6 +607,7 @@ def cmd_run(a):
         os.environ["PATH"] = f"{shim}{os.pathsep}{os.environ['PATH']}"
     tasks = import_tasks(clone)
     models, mapping = model_list(a.models, tasks.model_level), model_map(a.model_map)
+    overridden = set(model_map(a.model_map, {}))  # levels --model-map sets: they win over full names in --models
     os.environ["AGENT_MODELS"] = ",".join(models)  # tasks.py (claim, next) picks tasks that fit them
     log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
     log(f"{a.name} up as {a.owner}; lease {a.lease}s; models {','.join(models)}; cmd: {a.cmd}"
@@ -943,7 +949,7 @@ def cmd_run(a):
                 idle(30, state="waiting", doing=f"nothing claimed: {one_line(said, 100)}")
             continue  # the next round resumes it (on the model for its difficulty)
         diff = mine[0]["difficulty"]
-        model = None if has_model_flag(a.cmd) else session_model(diff, models, mapping, tasks.model_level)
+        model = None if has_model_flag(a.cmd) else session_model(diff, models, mapping, tasks.model_level, overridden)
         job = JOB_RESUME.format(id=mine[0]["id"])
         said, verdict = claimed.pop(mine[0]["id"], (None, ""))
         if said is not None:
@@ -1085,9 +1091,10 @@ def main():
     s.add_argument("--blocked-retry", type=int, default=1800, help="seconds between retries of a task whose "
                    "pushes the remote refuses (blocked: no sessions on it meanwhile)")
     s.add_argument("--models", default=DEFAULT_MODELS, help="models these agents may use (comma-separated: haiku, "
-                   "sonnet, opus, fable); each task runs on the one for its difficulty")
+                   "sonnet, opus, fable, or full model names containing one of them); each task runs on the one for its "
+                   "difficulty: a full name as given, a bare one through the difficulty -> model mapping")
     s.add_argument("--model-map", default="", help="override the difficulty -> model mapping, e.g. "
-                   "1=haiku,2=sonnet,3=opus,4=claude-fable-5-1")
+                   "1=haiku,2=sonnet,3=opus,4=claude-fable-5-1 (wins over full names in --models)")
     s.set_defaults(f=cmd_start)
     sp.add_parser("status").set_defaults(f=cmd_status)
     s = sp.add_parser("stop"); s.set_defaults(f=cmd_stop)

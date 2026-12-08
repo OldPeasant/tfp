@@ -56,6 +56,8 @@ If your laptop dies, nothing is lost: after 20 min another agent takes over your
   another reason (e.g. logged out: run `claude` and log in again). Check `python agents.py logs <n>`.
 - **Models:** each task has a difficulty (1-4) and runs on a fitting model: 1 Haiku, 2 Sonnet, 3 Opus,
   4 Fable. Your agents use `haiku,sonnet,opus` unless you say otherwise (`--models sonnet,opus`).
+  A full model name in `--models` (e.g. `claude-opus-4-1`) is used as given for its level; `--model-map`
+  (e.g. `--model-map 3=claude-opus-4-1`) picks the exact model for a level and wins over `--models`.
   **Have a scarce strong model (e.g. Fable)?** Run it as one dedicated agent next to your normal ones:
   ```bash
   python agents.py start 2 --host <yourname>                          # agents 1-2: haiku/sonnet/opus
