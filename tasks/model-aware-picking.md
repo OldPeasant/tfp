@@ -19,9 +19,10 @@ All of it is deterministic in `tasks.py` / `agents.py`; agents don't reason abou
 ## Acceptance criteria
 
 Difficulty
-- [ ] Tasks have `difficulty: 1|2|3|4` in the front matter (default 2 when missing). Not `level`: `analyze()`
+- [x] Tasks have `difficulty: 1|2|3|4` in the front matter (default 2 when missing). Not `level`: `analyze()`
       already uses `level` for the layer in the dependency graph.
       1 = mechanical (Haiku), 2 = normal (Sonnet), 3 = hard (Opus), 4 = needs the best available model (Fable).
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py (HEAD 85c5797) -> 77 OK; Difficulty.test_default_and_new_flag, test_check_reports_bad_difficulty, Constants.test_difficulty_is_not_the_graph_level pass
 - [ ] `tasks.py new <id> "<title>" --difficulty N`; `split` subtasks inherit the parent's difficulty unless the
       split file gives a `difficulty:` line per subtask (next to `deps:`).
 - [ ] Escalation: each `release` (not `--handoff`) and each `redo` raises the difficulty by one (max 4),
