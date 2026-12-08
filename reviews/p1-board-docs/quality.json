@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "task": "p1-board-docs",
+  "reviewed_revision": "1e4663e211f0912c92682f81d907ec02131558b0",
+  "helpers": {
+    "test-writer":   {"status": "completed", "report": "reviews/p1-board-docs/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/p1-board-docs/review.md"},
+    "fixer":         {"status": "completed", "report": "reviews/p1-board-docs/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "R1/CR-1", "source": "code-reviewer", "severity": "P2", "disposition": "fixed",
+     "note": "Round 1: new + later edit left a claimable empty task on a migrated board; docs now create the complete task with dashboard/taskedit.py <id> --create (verified in round 2, test Migration.test_taskedit_create_puts_a_complete_task_on_board_in_one_push)."},
+    {"id": "R1/CR-2", "source": "code-reviewer", "severity": "P2", "disposition": "fixed",
+     "note": "SETUP A.5 allow list now includes python/python3 dashboard/taskedit.py."},
+    {"id": "R1/CR-3", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "Scratch files in docs moved to /tmp/<id>.md; the same hint in tasks.py BOARD_EDIT is outside touches, filed as chore board-edit-hint-tmp."},
+    {"id": "R1/CR-4", "source": "code-reviewer", "severity": "P3", "disposition": "fixed",
+     "note": "AGENTS.md step 7 rewrapped."},
+    {"id": "R2/CR-1", "source": "code-reviewer", "severity": "P3", "disposition": "deferred",
+     "note": "Chores section still says new --chore; filed as chore board-docs-heredoc."},
+    {"id": "R2/CR-2", "source": "code-reviewer", "severity": "P3", "disposition": "deferred",
+     "note": "Headless agents may not write /tmp; heredoc form filed as chore board-docs-heredoc (unconfirmed)."}
+  ],
+  "validation": [
+    {"command": "python3 -I tests/test_board_docs.py", "result": "pass (14 tests)"},
+    {"command": "python3 -I tests/test_board_branch.py", "result": "pass (50 tests, incl. new taskedit --create test)"},
+    {"command": "sh .taskcheck at 1e4663e", "result": "pass"}
+  ],
+  "notes": "Round-2 review covered the docs at 64376d2; the only later code change is the test added by the test-writer in tests/test_board_branch.py (a test, run and passing)."
+}
