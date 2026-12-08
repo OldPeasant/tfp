@@ -2,7 +2,7 @@
 title: testbed: leftovers() fails cleanly when 'k3d cluster list' fails or prints non-JSON
 status: todo
 owner:
-deps: [tb-harness]
+deps: [tb-harness, tb-harness-hardening]
 touches: [testbed/bin,tests/test_testbed_harness.py]
 prio: 2
 ---
