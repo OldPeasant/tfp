@@ -58,7 +58,8 @@ which the runner sets; a human without it is treated as having every model, i.e.
       ready for more than 30 min, or it has >= 5 dependents. Both values are constants at the top of `tasks.py`.
       "Ready since" is derived from git (the commit that marked its last dependency done, or its creation).
   - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; Reservation (4), ReservationExpired, ReservationReadySince*, ReadySinceLatestOfAll, ReservationDependents, ReservationFourDependents, ReservationEdges (7), Constants pass
-- [ ] With no reservation in play, ranking among eligible tasks is unchanged (`-dependents, prio, id`).
+- [x] With no reservation in play, ranking among eligible tasks is unchanged (`-dependents, prio, id`).
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; Difficulty.test_unset_models_is_the_old_ranking, HardestFirstThenUsualRank.test_default_agent_keeps_the_old_ranking pass
 - [ ] The chore tier (`chore-tier`) still applies on top: required tasks before chores, whatever the difficulty.
 - [ ] `claim <id>` by explicit id ignores all of this (humans and agents may still pick deliberately);
       `next` explains hidden tasks in one line, e.g. `2 tasks reserved for fable agents (bob/agent-3)`.
