@@ -25,8 +25,13 @@ def tp(*a):
 show = tp("show", tid)
 if "silent" in show:
     sys.exit(0)  # a session that records nothing
-if "slow" in show:  # a session that hangs: the runner's --timeout stops it
+if "offline" in show:  # the remote goes away during the session: the runner can't read the inbox after it
+    os.rename(os.environ["FAKE_REMOTE"], os.environ["FAKE_REMOTE"] + ".gone")
+    sys.exit(0)
+if "slow" in show:  # a session that hangs: the runner's --timeout (or its shutdown) stops it
     import time
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(f"slow pid={os.getpid()}\n")
     time.sleep(60)
 if "dirty" in show:  # a session that leaves a local commit, a stray edit and an untracked file in the clone
     open("junk-committed.txt", "w").write("x\n")
@@ -158,18 +163,65 @@ class Prompt(unittest.TestCase):
         self.assertEqual(agents.triage_prompt(clone, "triage", "q"), "Own role for q.")
 
 
+class SessionArgv(unittest.TestCase):
+    """triage_argv: Claude sessions get the file-editing tools denied; other commands run as given."""
+
+    def test_claude_commands_deny_editing_tools_before_the_prompt(self):
+        for cmd in (agents.DEFAULT_CMD, agents.YOLO_CMD, "claude -p", "/opt/bin/claude --verbose"):
+            argv = agents.triage_argv(cmd, "PROMPT", "sonnet")
+            self.assertIn("--disallowedTools=Edit,Write,NotebookEdit", argv, cmd)
+            self.assertEqual(argv[-1], "PROMPT", cmd)  # `=` form: the variadic flag can't take the prompt
+            self.assertEqual(argv[-2], "--disallowedTools=Edit,Write,NotebookEdit", cmd)
+            self.assertIn("sonnet", argv, cmd)
+
+    def test_other_commands_are_not_changed(self):
+        for cmd in ("python3 fake_agent.py", "my-claude-wrapper -p", "codex exec"):
+            self.assertEqual(agents.triage_argv(cmd, "PROMPT"), agents.agent_argv(cmd, "PROMPT"), cmd)
+
+
 class Runner(Inbox):
     """`agents.py triage --once` over a seeded inbox, with the fake agent."""
 
-    def run_triage(self, timeout=60):
+    def triage_argv(self, timeout=60):
         fake = self.tmp / "fake_agent.py"
         fake.write_text(textwrap.dedent(FAKE_AGENT))
         self.flog = self.tmp / "fake.log"
-        env = self.env(FAKE_LOG=str(self.flog), AGENT_HOST="box")
+        env = self.env(FAKE_LOG=str(self.flog), FAKE_REMOTE=str(self.tmp / "remote.git"), AGENT_HOST="box")
         del env["TASKS_ROOT"]
         cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(fake))}"
-        return sh(self.w, sys.executable, str(SRC / "agents.py"), "triage", "--once", "--model", "",
-                  "--cmd", cmd, "--clone", str(self.tmp / "triage"), "--timeout", str(timeout), env=env)
+        return [sys.executable, str(SRC / "agents.py"), "triage", "--once", "--model", "",
+                "--cmd", cmd, "--clone", str(self.tmp / "triage"), "--timeout", str(timeout)], env
+
+    def run_triage(self, timeout=60):
+        argv, env = self.triage_argv(timeout)
+        return sh(self.w, *argv, env=env)
+
+    def test_unreadable_inbox_after_a_session_is_logged_and_not_counted(self):
+        self.propose("net", "offline item", "--signature", "N")
+        out = self.run_triage().stdout
+        self.assertIn("net: could not read the inbox after its session", out)
+        self.assertIn("pass done: 0 proposal(s) recorded\n", out)
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_sigterm_stops_the_runner_and_its_session(self):
+        import signal, time
+        self.propose("hang", "slow item", "--signature", "H")
+        argv, env = self.triage_argv(timeout=120)
+        runner = subprocess.Popen(argv, cwd=self.w, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True)
+        self.addCleanup(lambda: runner.poll() is None and runner.kill())
+        deadline = time.time() + 60
+        while not (self.flog.exists() and "slow pid=" in self.flog.read_text()) and time.time() < deadline:
+            time.sleep(0.1)
+        pid = int(re.search(r"slow pid=(\d+)", self.flog.read_text()).group(1))
+        runner.send_signal(signal.SIGTERM)
+        out, _ = runner.communicate(timeout=30)
+        self.assertEqual(runner.returncode, 0, out)
+        self.assertIn("stopped", out)
+        deadline = time.time() + 10
+        while agents.alive(pid) and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(agents.alive(pid), "the session outlived the runner")
 
     def test_session_timeout_is_stopped_and_other_items_continue(self):
         self.propose("hang", "slow item", "--signature", "H")

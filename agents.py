@@ -1089,6 +1089,19 @@ def triage_prompt(clone, name, tid):
         text.strip().replace("{name}", name).replace("{id}", tid)
 
 
+TRIAGE_DENIED = "Edit,Write,NotebookEdit"  # the triage role proposes; it never edits files
+
+
+def triage_argv(cmd, prompt, model=None):
+    """agent_argv for a triage session. If the command runs Claude, its file-editing tools are denied
+    (`--disallowedTools=`: the `=` form, so the variadic flag can't swallow the prompt). Other commands run as
+    given: they get no tool restriction."""
+    argv = agent_argv(cmd, prompt, model)
+    if Path(argv[0]).stem.lower() == "claude":
+        argv.insert(-1, f"--disallowedTools={TRIAGE_DENIED}")
+    return argv
+
+
 def triage_queue(clone, env):
     """Inbox items without a proposal, urgent first (tasks.py inbox --pull --queue). None: the board can't be read."""
     p = sh(sys.executable, str(HERE / "tasks.py"), "inbox", "--pull", "--queue", cwd=clone, env=env)
@@ -1100,7 +1113,9 @@ def triage_queue(clone, env):
 def cmd_triage(a):
     """Triage runner: one role, one prompt. Clones origin to <repo>-agents/triage (once), then in a loop: for
     each inbox item without a proposal, urgent first, one agent session that records a proposal with
-    `tasks.py triage`. It never accepts, merges or closes (tasks.py refuses inside agent sessions)."""
+    `tasks.py triage`. It never accepts, merges or closes (tasks.py refuses inside agent sessions). A Claude
+    command gets Edit/Write/NotebookEdit denied (triage_argv); any other --cmd runs without that restriction.
+    Ctrl-C or SIGTERM stops the current session too."""
     root = repo_root()
     base = base_dir(root)
     clone = Path(a.clone) if a.clone else base / "triage"
@@ -1126,6 +1141,22 @@ def cmd_triage(a):
         env["PATH"] = f"{shim}{os.pathsep}{env.get('PATH', '')}"
     log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
     log(f"triage runner up as {owner} in {clone}; cmd: {cmd}" + (f"; model {a.model}" if a.model else ""))
+    child = [None]
+
+    def shutdown(*_):  # Ctrl-C / SIGTERM: the session runs detached, so stop it too (no orphan session)
+        if child[0] and child[0].poll() is None:
+            kill_tree(child[0].pid)
+        log("stopped")
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, shutdown)
+    try:
+        triage_loop(a, clone, name, cmd, env, log, child)
+    except KeyboardInterrupt:
+        shutdown()
+
+
+def triage_loop(a, clone, name, cmd, env, log, child):
+    """cmd_triage's passes; child[0] is the running session (for shutdown)."""
     while True:
         queue = triage_queue(clone, env)
         if queue is None:
@@ -1139,9 +1170,10 @@ def cmd_triage(a):
                 continue
             tried.add(tid)
             log(f"triaging {tid} ({len(queue)} waiting)")
-            p = subprocess.Popen(agent_argv(cmd, triage_prompt(clone, name, tid), a.model), cwd=clone, env=env,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                 text=True, encoding="utf-8", errors="replace", **detached())
+            p = child[0] = subprocess.Popen(
+                triage_argv(cmd, triage_prompt(clone, name, tid), a.model), cwd=clone, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace", **detached())
             try:
                 out, _ = p.communicate(timeout=a.timeout)
             except subprocess.TimeoutExpired:
@@ -1155,7 +1187,11 @@ def cmd_triage(a):
             sh("git", "fetch", "-q", "origin", cwd=clone)
             sh("git", "reset", "-q", "--hard", "@{u}", cwd=clone)
             sh("git", "clean", "-qfd", cwd=clone)
-            queue = triage_queue(clone, env) or []
+            queue = triage_queue(clone, env)
+            if queue is None:  # unknown whether it recorded one: not counted, the next pass sees it
+                tried.discard(tid)
+                log(f"{tid}: could not read the inbox after its session (offline?); pass ended")
+                break
             if tid in queue:
                 log(f"{tid}: no proposal recorded; retried on the next pass")
             else:
@@ -1206,7 +1242,9 @@ def main():
                       "proposal, urgent first (a human confirms: tasks.py inbox)")
     s.add_argument("--once", action="store_true", help="one pass over the inbox, then exit")
     s.add_argument("--interval", type=int, default=600, help="seconds between passes (default 600)")
-    s.add_argument("--cmd"); s.add_argument("--yolo", action="store_true")
+    s.add_argument("--cmd", help="session command (default: as for start); a claude command gets Edit, Write "
+                   "and NotebookEdit denied, any other command runs without that restriction")
+    s.add_argument("--yolo", action="store_true")
     s.add_argument("--model", default="sonnet", help="model of the triage sessions (default sonnet; '' = the "
                    "command's default)")
     s.add_argument("--timeout", type=int, default=900, help="seconds per item before its session is stopped")
