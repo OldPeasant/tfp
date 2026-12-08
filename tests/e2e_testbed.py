@@ -141,6 +141,7 @@ services:
 volumes:
   data: {}
 networks:
+  default: {}
   obs:
     name: tfp-testbed-obs
     external: true

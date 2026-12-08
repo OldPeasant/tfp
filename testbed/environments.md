@@ -68,7 +68,9 @@ work from the host. (b)'s `CORS_ORIGINS` is its frontend address, `API_BASE_URL`
   other and can be brought up and down separately.
 - The `api` service joins the external network `tfp-testbed-obs` as well, so it reaches
   `http://otel-collector:4318`. Container stdout goes to Loki through the log agent of the shared
-  stack (it picks containers by the compose project label).
+  stack (it picks containers by the compose project label). A service that lists `default` next
+  to `tfp-testbed-obs` must also declare `default: {}` under the top-level `networks:`:
+  podman-compose otherwise fails with "missing networks: default" (Docker Compose accepts both).
 
 ### Prometheus targets
 Prometheus scrapes every API at its host address above (`127.0.0.1:<port>/metrics`; Prometheus
