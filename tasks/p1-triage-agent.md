@@ -21,8 +21,9 @@ An agent that reads the inbox and writes proposals. It never accepts anything it
 - [ ] `accept`, `merge` and `close` refuse to run inside an agent session (`agents.py` marks its
       sessions with an environment variable). This is a guard against mistakes, not security:
       real enforcement comes with the sandbox (phase 2) and roles (phase 3).
-- [ ] Evidence: a run over a seeded inbox of at least 5 items (a duplicate, a no-action item, a
+- [~] Evidence: a run over a seeded inbox of at least 5 items (a duplicate, a no-action item, a
       real bug) gives sensible proposals, recorded.
+  - skipped (2026-12-08 10:54+0100 by dell26/agent-2): Needs a real Claude triage session over a seeded inbox; in this unattended session the permission system refused (no human to approve) running tasks.py/agents.py against a scratch board outside the test suite, and a nested claude run. Covered by tests/test_triage.py Runner (fake agent, 5 seeded items: duplicate->merge, no-action->close, real bug->accept, urgent->first) but that is not a real-model run. Human: seed 5 items with 'tasks.py propose', run 'python agents.py triage --once', check 'tasks.py inbox'.
 
 ## Notes
 
