@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Tests for the agent-facing docs on a migrated board (task p1-board-docs): AGENTS.md and the sub-agent
+templates tell agents to read a task with `python tasks.py show <id>`, no instruction to read or commit a
+`tasks/<id>.md` file stands without saying what to do on a migrated board, and the installed copies in
+.claude/agents/ are the same as templates/claude-agents/. Static text checks only, no git.
+Run: python3 tests/test_board_docs.py"""
+import re, sys, unittest
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+
+TEMPLATES = SRC / "templates" / "claude-agents"
+INSTALLED = SRC / ".claude" / "agents"
+# Paths into the board that only exist on main before `tasks.py board init`.
+TASK_PATH = re.compile(r"tasks/(<[^>`\s]*>|\{[^}`\s]*\}|\*\.md)")
+# A block mentioning such a path is fine only if it also says what happens on a migrated board.
+MIGRATED = re.compile(r"migrated board|own (`board`|branch `board`)|`board` branch", re.I)
+
+
+def blocks(text):
+    """Split Markdown into paragraphs and list items (a numbered step or bullet starts a new block)."""
+    out, cur = [], []
+    for line in text.splitlines():
+        if not line.strip() or re.match(r"\s{0,3}(\d+\.|[-*])\s", line):
+            if cur:
+                out.append("\n".join(cur))
+            cur = [line] if line.strip() else []
+        else:
+            cur.append(line)
+    if cur:
+        out.append("\n".join(cur))
+    return out
+
+
+def unsafe_task_paths(text):
+    """Blocks that name a tasks/<id> style path without covering the migrated board."""
+    return [b for b in blocks(text) if TASK_PATH.search(b) and not MIGRATED.search(b)]
+
+
+def agent_facing():
+    return [SRC / "AGENTS.md", *sorted(TEMPLATES.glob("*.md")), *sorted(INSTALLED.glob("*.md"))]
+
+
+class Checker(unittest.TestCase):
+    """The checker itself flags the pre-p1-board-docs wording, so the doc tests below are not vacuous."""
+
+    def test_flags_old_test_writer_instruction(self):
+        old = "If this repository uses TFP, identify the current claimed task and read:\n\n`tasks/<task-id>.md`\n"
+        self.assertEqual(len(unsafe_task_paths(old)), 1)
+
+    def test_flags_old_agents_intro(self):
+        old = "# Task protocol\n\nWork is tracked in `tasks/*.md`, one file per task. Git is the only source.\n"
+        self.assertEqual(len(unsafe_task_paths(old)), 1)
+
+    def test_flags_brace_form_and_list_item(self):
+        old = "1. Claim it.\n2. Edit `tasks/{id}.md`, commit and push it.\n3. Run done. On a migrated board ...\n"
+        self.assertEqual(unsafe_task_paths(old), ["2. Edit `tasks/{id}.md`, commit and push it."])
+
+    def test_accepts_path_explained_for_migrated_board(self):
+        ok = ("7. Run `new`, then commit and push the new `tasks/<id>.md`. On a migrated board\n"
+              "   `new` pushes the task to `board` itself.\n")
+        self.assertEqual(unsafe_task_paths(ok), [])
+
+
+class AgentFacingDocs(unittest.TestCase):
+    def test_files_exist(self):
+        names = {p.name for p in TEMPLATES.glob("*.md")}
+        self.assertTrue({"code-reviewer.md", "test-writer.md", "fixer.md"} <= names, names)
+
+    def test_no_task_path_instruction_breaks_on_a_migrated_board(self):
+        for path in agent_facing():
+            with self.subTest(path=str(path.relative_to(SRC))):
+                self.assertEqual(unsafe_task_paths(path.read_text(encoding="utf-8")), [])
+
+    def test_agents_md_reads_tasks_with_show(self):
+        text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("python tasks.py show <id>", text)
+        self.assertIn("python tasks.py board where", text)
+
+    def test_agents_md_step7_explains_new_on_a_migrated_board(self):
+        text = (SRC / "AGENTS.md").read_text(encoding="utf-8")
+        step7 = next((b for b in blocks(text) if b.startswith("7. ")), None)
+        self.assertIsNotNone(step7, "AGENTS.md has no step 7")
+        self.assertIn("tasks.py new", step7)
+        self.assertRegex(step7, MIGRATED)
+        self.assertRegex(step7, r"`new` commits and pushes the task to `board` itself")
+
+    def test_sub_agent_templates_read_tasks_with_show(self):
+        for path in sorted(TEMPLATES.glob("*.md")):
+            with self.subTest(path=path.name):
+                self.assertIn("`python tasks.py show <task-id>`", path.read_text(encoding="utf-8"))
+
+    def test_installed_sub_agents_match_templates(self):
+        tmpl = {p.name: p.read_bytes() for p in TEMPLATES.glob("*.md")}
+        inst = {p.name: p.read_bytes() for p in INSTALLED.glob("*.md")}
+        self.assertEqual(sorted(inst), sorted(tmpl))
+        for name in tmpl:
+            with self.subTest(name=name):
+                self.assertTrue(inst[name] == tmpl[name], f".claude/agents/{name} differs from the template")
+
+    def test_documented_commands_exist(self):
+        """The docs send agents to `tasks.py show`, `tasks.py board init|where` and dashboard/taskedit.py."""
+        src = (SRC / "tasks.py").read_text(encoding="utf-8")
+        self.assertIn('add_parser("show"', src)
+        self.assertRegex(src, r'add_parser\("board".*\n.*choices=\["init", "where"\]')
+        self.assertTrue((SRC / "dashboard" / "taskedit.py").is_file())
+
+
+class HumanDocs(unittest.TestCase):
+    def test_readme_and_setup_document_board_init_and_where(self):
+        for name in ("README.md", "SETUP.md"):
+            with self.subTest(name=name):
+                text = (SRC / name).read_text(encoding="utf-8")
+                self.assertIn("tasks.py board init", text)
+        readme = (SRC / "README.md").read_text(encoding="utf-8")
+        self.assertIn("tasks.py board where", readme)
+        section = readme.split("## The board on its own branch", 1)
+        self.assertEqual(len(section), 2, "README has no 'The board on its own branch' section")
+        section = section[1].split("\n## ", 1)[0]
+        self.assertIn("When to migrate", section)
+        # freeze comes before board init in the migration steps
+        self.assertIn("tasks.py freeze", section)
+        self.assertLess(section.index("tasks.py freeze"), section.index("python tasks.py board init`; it prints"))
+        setup = (SRC / "SETUP.md").read_text(encoding="utf-8")
+        self.assertIn("tasks.py board where", setup)
+        self.assertIn("`freeze` first", setup)
+
+
+if __name__ == "__main__":
+    unittest.main()
