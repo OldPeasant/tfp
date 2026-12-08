@@ -1,11 +1,14 @@
 ---
 title: Triage agent
-status: in_progress
-owner: dell26/agent-2
+status: todo
+owner: 
 deps: [p1-inbox]
 touches: [agents.py,templates/claude-agents/triage.md,tests/test_triage.py]
 prio: 2
-lease_until: 2026-12-08T09:34:31Z
+lease_until: 
+releases: 1
+difficulty: 3
+extended: 
 ---
 ## Goal
 
@@ -25,3 +28,4 @@ An agent that reads the inbox and writes proposals. It never accepts anything it
 
 - D13.
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
+- release by dell26/agent-2: claimed by mistake (double claim), no work done (difficulty 2 -> 3)
