@@ -12,9 +12,10 @@ lease_until: 2026-12-08T07:37:20Z
 Close the two P3 findings left open by the final tb-harness review (reviews/tb-harness/review.md, 2026-12-08).
 
 ## Acceptance criteria
-- [ ] `safe_members()` fallback (Python without `tarfile.data_filter`) rejects link targets that pass
+- [x] `safe_members()` fallback (Python without `tarfile.data_filter`) rejects link targets that pass
       through a symlink appearing later in the archive (e.g. `a -> b/..` then `b -> .`), e.g. by a
       second pass over all symlinks or a `realpath` check after extraction; `SafeMembers` test covers it.
+  - verified (2026-12-08 08:21+0100 by dell26/agent-3): python3 -I tests/test_testbed_harness.py SafeMembers -v (Python 3.14, calls safe_members() directly) -> 7 OK; new cases incl. a->b/.. before b->. rejected in every entry order; same tests against old safe_members (d0a4a92) -> 16 subtests fail; full file -> 89 OK
 - [ ] `testbed/bin/README.md` says (b) is started without `--wait` under Podman (the harness checks readiness itself).
 
 ## Notes
