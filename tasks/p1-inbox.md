@@ -1,10 +1,11 @@
 ---
 title: Inbox status and human confirmation
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-3
 deps: [p1-kinds]
 touches: [tasks.py,board.py,dashboard,tests/test_inbox.py]
 prio: 2
+lease_until: 2026-12-08T08:05:48Z
 ---
 ## Goal
 
