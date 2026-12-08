@@ -7,7 +7,7 @@ touches: [templates/adr,templates/kinds/feature.md,templates/kinds/bug.md,templa
 quality: exempt
 quality_reason: templates and documentation only
 prio: 2
-lease_until: 2026-12-08T08:12:46Z
+lease_until: 2026-12-08T08:17:49Z
 ---
 ## Goal
 
