@@ -64,8 +64,9 @@ The extras branch
 - [x] A chore's work never reaches `main`: `done` for chores never pushes `main`. The task-file status change
       (the chore's `status: done`) still goes to `main` like any other board change.
   - verified (2026-12-08 08:01+0100 by dell26/agent-1): python3 -I tests/test_extras.py (done_on_chore_creates_extras_and_leaves_main_without_its_code, task_files_committed_by_a_chore_go_to_main_not_only_extras) -> OK
-- [ ] `tasks.py status` shows how far `extras` is ahead of `main` (number of chores, changed files) and how
+- [x] `tasks.py status` shows how far `extras` is ahead of `main` (number of chores, changed files) and how
       many chores have been merged into `extras`.
+  - verified (2026-12-08 08:01+0100 by dell26/agent-1): python3 -I tests/test_extras.py test_status_shows_extras_ahead_of_main -> OK
 - [ ] `repos sync` publishes `main` only (unchanged behaviour); publishing `extras` is left to humans.
 
 Agent guidance
