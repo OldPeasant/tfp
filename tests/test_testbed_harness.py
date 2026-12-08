@@ -572,10 +572,19 @@ if a[0] == "ps":
             print(c["id"])
     sys.exit(0)
 if a[0] == "rm":
-    gone = set(x for x in a[1:] if not x.startswith("-"))
-    s["containers"] = [c for c in s["containers"]
-                       if c.get("sticky") or not ({c["name"], c["id"]} & gone)]
-    save(); sys.exit(0)
+    # Like Podman: a container that another existing container depends on ("deps") is refused,
+    # unless that dependent was already removed earlier in the same call.
+    refused = 0
+    for x in [x for x in a[1:] if not x.startswith("-")]:
+        c = next((c for c in s["containers"] if x in (c["name"], c["id"])), None)
+        if c is None or c.get("sticky"):
+            refused += c is not None
+            continue
+        if any(c["name"] in d.get("deps", ()) for d in s["containers"] if d is not c):
+            refused += 1
+            continue
+        s["containers"].remove(c)
+    save(); sys.exit(2 if refused else 0)
 if a[0] in ("volume", "network"):
     kind = a[0] + "s"
     if a[1] == "ls":
@@ -597,7 +606,7 @@ sys.exit(3)
 '''
 
 
-class Down(unittest.TestCase):
+class FakeDockerCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tb-docker-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -635,6 +644,12 @@ class Down(unittest.TestCase):
     def read_state(self):
         return json.loads(self.state.read_text())
 
+    def docker_calls(self):
+        log = Path(str(self.state) + ".log")
+        return [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+
+
+class Down(FakeDockerCase):
     def test_leftovers_lists_everything_of_the_test_bed_and_nothing_else(self):
         left = tb.leftovers()
         text = "\n".join(left)
@@ -667,6 +682,430 @@ class Down(unittest.TestCase):
         self.write_state(s)
         with quiet(), self.assertRaisesRegex(tb.Fail, "(?s)left these behind:.*tfp-testbed-b-dev_api_1"):
             tb.down()
+
+    def test_down_removes_k3d_node_volumes_without_k3d_installed(self):
+        with quiet():
+            tb.down()
+        rms = [c for c in self.docker_calls() if c[:2] == ["volume", "rm"]]
+        self.assertTrue(any("k3d-tfp-testbed-a-images" in c for c in rms), rms)
+
+
+class RemoveComposeProject(FakeDockerCase):
+    """e46ff96: Podman refuses to remove a container whose dependent comes later in the same
+    `rm` call, so remove_compose_project retries (at most 5 passes)."""
+
+    def project(self, n, name="tfp-testbed-b-qa", sticky=()):
+        # a depends_on chain in `ps` order: db <- migrate <- seed <- api <- ... (dependents last)
+        names = [f"{name}_s{i}_1" for i in range(n)]
+        containers = [{"name": nm, "id": f"q{i:03d}", "project": name,
+                       "deps": [names[i - 1]] if i else [], "sticky": nm in sticky}
+                      for i, nm in enumerate(names)]
+        self.write_state({"containers": containers + [
+                              {"name": "unrelated_app_1", "id": "dd01", "project": "unrelated"}],
+                          "volumes": {f"{name}_data": name, "unrelated_data": "unrelated"},
+                          "networks": {f"{name}_default": name, "unrelated_default": "unrelated"}})
+
+    def rm_calls(self):
+        return [c for c in self.docker_calls() if c[0] == "rm"]
+
+    def test_dependency_chain_is_removed_in_several_passes(self):
+        self.project(3)  # db, migrate, api: Podman removes one per pass here
+        with quiet():
+            tb.remove_compose_project("tfp-testbed-b-qa")
+        s = self.read_state()
+        self.assertEqual([c["name"] for c in s["containers"]], ["unrelated_app_1"])
+        self.assertEqual(len(self.rm_calls()), 3)
+        for call in self.rm_calls():
+            self.assertEqual(call[:3], ["rm", "-f", "-v"])
+        self.assertEqual(list(s["volumes"]), ["unrelated_data"])
+        self.assertEqual(list(s["networks"]), ["unrelated_default"])
+
+    def test_a_project_without_dependencies_takes_one_rm(self):
+        self.project(1)
+        with quiet():
+            tb.remove_compose_project("tfp-testbed-b-qa")
+        self.assertEqual(len(self.rm_calls()), 1)
+        self.assertEqual([c["name"] for c in self.read_state()["containers"]], ["unrelated_app_1"])
+
+    def test_an_empty_project_calls_no_rm(self):
+        self.project(0)
+        with quiet():
+            tb.remove_compose_project("tfp-testbed-b-qa")
+        self.assertEqual(self.rm_calls(), [])
+
+    def test_retries_are_bounded_when_a_container_never_goes(self):
+        self.project(2, sticky=("tfp-testbed-b-qa_s1_1",))
+        with quiet():
+            tb.remove_compose_project("tfp-testbed-b-qa")  # does not raise, does not loop forever
+        self.assertEqual(len(self.rm_calls()), 5)
+        left = [c["name"] for c in self.read_state()["containers"]]
+        self.assertIn("tfp-testbed-b-qa_s1_1", left)
+        self.assertIn("tfp-testbed-b-qa_s0_1", left)  # its dependent is still there
+
+    def test_down_clears_a_dependency_chain_and_reports_nothing_left(self):
+        self.project(4, name="tfp-testbed-b-dev")
+        with quiet() as out:
+            tb.down()
+        self.assertIn("down: no test bed containers", out.getvalue())
+        self.assertEqual(tb.leftovers(), [])
+
+
+FAKE_K3D = r'''
+import json, os, sys
+STATE = os.environ["FAKE_DOCKER_STATE"]
+s = json.load(open(STATE))
+a = sys.argv[1:]
+with open(STATE + ".k3d.log", "a") as f:
+    f.write(json.dumps(a) + "\n")
+if a[:2] == ["cluster", "list"]:
+    print(json.dumps([{"name": n} for n in s.get("clusters", [])])); sys.exit(0)
+if a[:2] == ["cluster", "delete"]:
+    s["clusters"] = [n for n in s.get("clusters", []) if n != a[2]]
+    s["containers"] = [c for c in s["containers"] if not c["name"].startswith("k3d-" + a[2] + "-")]
+    json.dump(s, open(STATE, "w")); sys.exit(0)
+sys.exit(3)
+'''
+
+
+class DownWithK3d(FakeDockerCase):
+    def setUp(self):
+        super().setUp()
+        k3d = self.tmp / "k3d"
+        k3d.write_text(f"#!{sys.executable}\n" + FAKE_K3D)
+        k3d.chmod(0o755)
+        for p in (mock.patch.dict(os.environ, {"PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}"}),
+                  mock.patch.object(tb, "have", side_effect=lambda t: t == "k3d")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_down_deletes_the_cluster_with_k3d(self):
+        s = self.read_state()
+        s["clusters"] = ["tfp-testbed-a", "someone-elses"]
+        s["volumes"].pop("k3d-tfp-testbed-a-images")
+        self.write_state(s)
+        self.assertIn("k3d cluster tfp-testbed-a", tb.leftovers())
+        with quiet():
+            tb.down()
+        self.assertEqual(self.read_state()["clusters"], ["someone-elses"])
+        self.assertEqual(tb.leftovers(), [])
+
+    def test_leftovers_reports_a_cluster_that_survived(self):
+        s = self.read_state()
+        s["clusters"] = ["tfp-testbed-a"]
+        self.write_state(s)
+        with mock.patch.object(tb, "cluster_exists", return_value=False), quiet(), \
+                self.assertRaisesRegex(tb.Fail, "k3d cluster tfp-testbed-a"):
+            tb.down()
+
+
+# ---------------------------------------------------------------- Podman detection (374e9d3, e46ff96)
+
+def completed(stdout="", stderr="", code=0):
+    return lambda cmd, **kw: subprocess.CompletedProcess(cmd, code, stdout, stderr)
+
+
+class IsPodman(unittest.TestCase):
+    def setUp(self):
+        for p in (mock.patch.object(tb, "_is_podman", None),
+                  mock.patch.dict(os.environ, {"TESTBED_DOCKER": "/fake/docker"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def detect(self, answers):
+        """answers: {"--version": (stdout, stderr) or an exception, "version": ...}."""
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            a = answers[cmd[1]]
+            if isinstance(a, BaseException):
+                raise a
+            return subprocess.CompletedProcess(cmd, 0, *a)
+
+        with mock.patch.object(tb.subprocess, "run", side_effect=fake_run):
+            result = tb.is_podman()
+        return result, calls
+
+    def test_plain_podman_is_detected_from_dash_dash_version(self):
+        got, calls = self.detect({"--version": ("podman version 5.8.0\n", "")})
+        self.assertTrue(got)
+        self.assertEqual(calls, [["/fake/docker", "--version"]])
+
+    def test_podman_docker_shim_is_detected_from_docker_version(self):
+        shim_version = ("Client:       Podman Engine\nVersion:      5.8.0\nAPI Version:  5.8.0\n", "")
+        got, calls = self.detect({"--version": ("docker version 5.8.0\n", ""), "version": shim_version})
+        self.assertTrue(got)
+        self.assertEqual(calls, [["/fake/docker", "--version"], ["/fake/docker", "version"]])
+
+    def test_podman_named_only_on_stderr_counts(self):
+        got, _ = self.detect({"--version": ("docker version 5.8.0\n", ""),
+                              "version": ("", "Emulate Docker CLI using podman.\n")})
+        self.assertTrue(got)
+
+    def test_docker_engine_is_not_podman(self):
+        got, calls = self.detect({
+            "--version": ("Docker version 27.3.1, build ce12230\n", ""),
+            "version": ("Client: Docker Engine - Community\n Version: 27.3.1\n", "")})
+        self.assertFalse(got)
+        self.assertEqual(len(calls), 2)
+
+    def test_docker_engine_with_daemon_down_is_not_podman(self):
+        got, _ = self.detect({"--version": ("Docker version 27.3.1\n", ""),
+                              "version": ("", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n")})
+        self.assertFalse(got)
+
+    def test_missing_binary_or_timeout_is_not_podman_and_does_not_raise(self):
+        for exc in (FileNotFoundError("docker"), subprocess.TimeoutExpired("docker", 30)):
+            with self.subTest(exc=type(exc).__name__), mock.patch.object(tb, "_is_podman", None):
+                got, calls = self.detect({"--version": exc, "version": ("Podman Engine", "")})
+                self.assertFalse(got)
+                self.assertEqual(len(calls), 1, "stops after the binary cannot be run")
+
+    def test_hung_docker_is_bounded_by_a_timeout(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen.update(kw)
+            return subprocess.CompletedProcess(cmd, 0, "podman version 5.8.0", "")
+
+        with mock.patch.object(tb.subprocess, "run", side_effect=fake_run):
+            tb.is_podman()
+        self.assertTrue(seen.get("timeout"), "a docker call without a timeout can hang the harness")
+
+    def test_result_is_cached(self):
+        with mock.patch.object(tb.subprocess, "run", side_effect=completed("podman version 5.8.0")) as r:
+            self.assertTrue(tb.is_podman())
+            self.assertTrue(tb.is_podman())
+        self.assertEqual(r.call_count, 1)
+        with mock.patch.object(tb.subprocess, "run", side_effect=AssertionError("not cached")):
+            self.assertTrue(tb.is_podman())
+
+
+class ComposeSupportsWait(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_never_under_podman_and_compose_is_not_asked(self):
+        # podman-compose 1.6 has --wait but hangs on exited one-shot services (migrate, seed)
+        with mock.patch.object(tb, "is_podman", return_value=True), \
+                mock.patch.object(tb.subprocess, "run",
+                                  side_effect=AssertionError("compose asked under Podman")):
+            self.assertFalse(tb.compose_supports_wait())
+
+    def test_docker_compose_v2_with_wait(self):
+        with mock.patch.object(tb, "is_podman", return_value=False), \
+                mock.patch.object(tb.subprocess, "run",
+                                  side_effect=completed("      --wait   Wait for services\n")) as r:
+            self.assertTrue(tb.compose_supports_wait())
+        self.assertEqual(r.call_args[0][0], ["docker", "compose", "up", "--help"])
+
+    def test_compose_without_wait(self):
+        with mock.patch.object(tb, "is_podman", return_value=False), \
+                mock.patch.object(tb.subprocess, "run", side_effect=completed("  -d, --detach\n")):
+            self.assertFalse(tb.compose_supports_wait())
+
+    def test_compose_deploy_under_podman_has_no_wait_and_still_waits_for_the_version(self):
+        calls = []
+        with mock.patch.object(tb, "resolve_commit", return_value="3f9c2a1b7d4e" + "1" * 28), \
+                mock.patch.object(tb, "checkout", return_value=Path("/nonexistent/src")), \
+                mock.patch.object(tb, "require_deploy_files"), \
+                mock.patch.object(tb, "ensure_images"), \
+                mock.patch.object(tb, "network_gateway", return_value="10.89.0.1"), \
+                mock.patch.object(tb, "is_podman", return_value=True), \
+                mock.patch.object(tb.subprocess, "run", side_effect=AssertionError("up --help asked")), \
+                mock.patch.object(tb, "wait_serving") as waited, \
+                mock.patch.object(tb, "run", side_effect=lambda cmd, **kw: calls.append(cmd)), quiet():
+            tb.deploy("b", "dev", "3f9c2a1b7d4e")
+        (cmd,) = calls
+        self.assertEqual(cmd[-2:], ["up", "-d"])
+        self.assertNotIn("--wait", cmd)
+        waited.assert_called_once_with("b", "dev", "3f9c2a1b7d4e")
+
+
+class EnsureImages(unittest.TestCase):
+    def setUp(self):
+        self.src = Path(tempfile.mkdtemp(prefix="tb-src-"))
+        self.addCleanup(shutil.rmtree, self.src, True)
+        for d in ("api", "web"):
+            (self.src / d).mkdir()
+            (self.src / d / "Dockerfile").write_text("FROM scratch\n")
+
+    def ensure(self, podman, in_registry=False):
+        calls = []
+        with mock.patch.object(tb, "is_podman", return_value=podman), \
+                mock.patch.object(tb, "image_in_registry", return_value=in_registry), \
+                mock.patch.dict(os.environ, {"TESTBED_DOCKER": "docker"}), \
+                mock.patch.object(tb, "run", side_effect=lambda cmd, **kw: calls.append([str(c) for c in cmd])), \
+                quiet():
+            tb.ensure_images("b", "3f9c2a1b7d4e", self.src)
+        return calls
+
+    def test_podman_pushes_to_the_plain_http_registry_with_tls_verify_off(self):
+        pushes = [c for c in self.ensure(podman=True) if c[1] == "push"]
+        self.assertEqual(sorted(pushes), sorted(
+            [["docker", "push", "--tls-verify=false", f"localhost:5001/{tb.IMAGES['b'][n]}:3f9c2a1b7d4e"]
+             for n in tb.IMAGES["b"]]))
+
+    def test_docker_push_has_no_podman_flag(self):
+        calls = self.ensure(podman=False)
+        builds = [c for c in calls if c[1] == "build"]
+        pushes = [c for c in calls if c[1] == "push"]
+        self.assertEqual(len(builds), len(tb.IMAGES["b"]))
+        self.assertEqual(len(pushes), len(tb.IMAGES["b"]))
+        for c in pushes:
+            self.assertNotIn("--tls-verify=false", c)
+
+    def test_images_already_in_the_registry_are_not_rebuilt(self):
+        self.assertEqual(self.ensure(podman=True, in_registry=True), [])
+
+    def test_missing_dockerfile_is_a_clean_fail(self):
+        (self.src / "web" / "Dockerfile").unlink()
+        with self.assertRaisesRegex(tb.Fail, "web/Dockerfile missing"):
+            self.ensure(podman=False)
+
+
+class Network(unittest.TestCase):
+    def gateway(self, code, stdout):
+        with mock.patch.object(tb.subprocess, "run", side_effect=completed(stdout, code=code)):
+            return tb.network_gateway(tb.OBS_NETWORK)
+
+    def test_docker_and_podman_inspect_formats(self):
+        docker = [{"Name": "tfp-testbed-obs", "IPAM": {"Config": [{"Subnet": "172.30.0.0/16",
+                                                                   "Gateway": "172.30.0.1"}]}}]
+        podman = [{"name": "tfp-testbed-obs", "subnets": [{"subnet": "10.89.1.0/24", "gateway": "10.89.1.1"}]}]
+        self.assertEqual(self.gateway(0, json.dumps(docker)), "172.30.0.1")
+        self.assertEqual(self.gateway(0, json.dumps(podman)), "10.89.1.1")
+        self.assertEqual(self.gateway(0, json.dumps([{"name": "x"}])), "")
+        self.assertIsNone(self.gateway(125, ""))
+
+    def test_ensure_network_creates_it_once_and_fails_without_a_gateway(self):
+        with mock.patch.object(tb, "network_gateway", side_effect=[None, "10.89.1.1"]), \
+                mock.patch.object(tb, "run") as run, quiet():
+            self.assertEqual(tb.ensure_network(), "10.89.1.1")
+        self.assertEqual(run.call_args[0][0][-3:], ["network", "create", "tfp-testbed-obs"])
+        with mock.patch.object(tb, "network_gateway", return_value=""), \
+                self.assertRaisesRegex(tb.Fail, "gateway"):
+            tb.ensure_network()
+
+
+class DockerSock(unittest.TestCase):
+    def test_docker_host_wins_then_rootless_podman_socket_then_none(self):
+        with mock.patch.dict(os.environ, {"DOCKER_HOST": "unix:///tmp/fake/d.sock"}):
+            self.assertEqual(tb.default_docker_sock(), "/tmp/fake/d.sock")
+        with mock.patch.dict(os.environ, {"DOCKER_HOST": "", "XDG_RUNTIME_DIR": "/run/user/4242"}), \
+                mock.patch.object(tb, "is_podman", return_value=True), \
+                mock.patch.object(tb.os, "getuid", return_value=4242):
+            self.assertEqual(tb.default_docker_sock(), "/run/user/4242/podman/podman.sock")
+        with mock.patch.dict(os.environ, {"DOCKER_HOST": ""}), \
+                mock.patch.object(tb, "is_podman", return_value=False):
+            self.assertIsNone(tb.default_docker_sock())
+
+
+# ---------------------------------------------------------------- up / reset-dev orchestration
+
+class Up(unittest.TestCase):
+    def test_project_a_without_k3d_tools_fails_before_touching_docker(self):
+        with mock.patch.object(tb, "have", side_effect=lambda t: t != "helm"), \
+                mock.patch.object(tb, "compose_cmd", side_effect=AssertionError("docker touched")), \
+                self.assertRaisesRegex(tb.Fail, r"project a needs helm.*testbed up b"):
+            tb.up(["a"], no_deploy=False)
+
+    def test_up_deploys_latest_main_to_every_env_and_reports_failures(self):
+        deployed = []
+
+        def fake_deploy(project, env, version, faults=None):
+            deployed.append((project, env, version))
+            if env == "qa":
+                raise tb.Fail("boom")
+
+        with mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"]), \
+                mock.patch.object(tb, "cluster_exists", return_value=False), \
+                mock.patch.object(tb, "obs_up"), \
+                mock.patch.object(tb, "latest_main", return_value="3f9c2a1b7d4e"), \
+                mock.patch.object(tb, "deploy", side_effect=fake_deploy), \
+                mock.patch.object(tb, "status", return_value=0) as status, quiet(), \
+                self.assertRaisesRegex(tb.Fail, r"not deployed: b/qa$"):
+            tb.up(["b"], no_deploy=False)
+        self.assertEqual(deployed, [("b", e, "3f9c2a1b7d4e") for e in ("dev", "qa", "prod")])
+        status.assert_called_once()
+
+    def test_up_without_a_main_build_reports_the_project(self):
+        with mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"]), \
+                mock.patch.object(tb, "cluster_exists", return_value=False), \
+                mock.patch.object(tb, "obs_up"), \
+                mock.patch.object(tb, "latest_main", side_effect=tb.Fail("no main")), \
+                mock.patch.object(tb, "deploy", side_effect=AssertionError("deployed")), \
+                mock.patch.object(tb, "status", return_value=0), quiet(), \
+                self.assertRaisesRegex(tb.Fail, r"not deployed: b$"):
+            tb.up(["b"], no_deploy=False)
+
+
+class ResetDev(unittest.TestCase):
+    def test_b_redeploys_latest_main_without_faults_then_reseeds_and_checks_the_baseline(self):
+        order = mock.Mock()
+        calls = []
+        sha = "3f9c2a1b7d4e" + "2" * 28
+
+        def fake_run(cmd, **kw):
+            order.run()
+            calls.append(([str(c) for c in cmd], kw))
+
+        with mock.patch.dict(os.environ, {"FAULT_ERROR_RATE": "0.5"}), \
+                mock.patch.object(tb, "latest_main", return_value="3f9c2a1b7d4e"), \
+                mock.patch.object(tb, "deploy", side_effect=lambda *a, **k: order.deploy(*a, **k)), \
+                mock.patch.object(tb, "resolve_commit", return_value=sha), \
+                mock.patch.object(tb, "checkout", return_value=Path("/nonexistent/src")), \
+                mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"]), \
+                mock.patch.object(tb, "run", side_effect=fake_run), \
+                mock.patch.object(tb, "check_baseline", side_effect=lambda p: order.check_baseline(p)), \
+                quiet():
+            tb.reset_dev("b")
+        self.assertEqual([c[0] for c in order.mock_calls], ["deploy", "run", "check_baseline"])
+        self.assertEqual(order.mock_calls[0], mock.call.deploy("b", "dev", "3f9c2a1b7d4e", faults={}))
+        (cmd, kw), = calls
+        self.assertIn("tfp-testbed-b-dev", cmd)
+        self.assertEqual(cmd[-6:], ["run", "--rm", "--no-deps", "api", "seed", "--reset"])
+        self.assertNotIn("FAULT_ERROR_RATE", kw["env"])
+        self.assertEqual(kw["env"]["APP_COMMIT"], sha)
+
+    def test_a_runs_the_seed_reset_job(self):
+        with mock.patch.object(tb, "latest_main", return_value="3f9c2a1b7d4e"), \
+                mock.patch.object(tb, "deploy"), \
+                mock.patch.object(tb, "resolve_commit", return_value="3f9c2a1b7d4e" + "2" * 28), \
+                mock.patch.object(tb, "seed_reset_job") as job, \
+                mock.patch.object(tb, "check_baseline") as base, quiet():
+            tb.reset_dev("a")
+        job.assert_called_once_with("3f9c2a1b7d4e")
+        base.assert_called_once_with("a")
+
+    def test_seed_reset_job_uses_the_running_image_and_env(self):
+        dep = {"items": [{"spec": {"template": {"spec": {"serviceAccountName": "sa", "containers": [
+            {"name": "app", "image": "localhost:5001/tfp-testbed-a/shortlinks:3f9c2a1b7d4e",
+             "env": [{"name": "DATABASE_URL", "value": "postgres://fake"}]}]}}}}]}
+        applied = []
+
+        def fake_run(cmd, input=None, check=True, **kw):
+            if "apply" in cmd:
+                applied.append(json.loads(input))
+            return subprocess.CompletedProcess(cmd, 0 if "apply" in cmd else (1 if "wait" in cmd else 0), "", "")
+
+        with mock.patch.object(tb, "out", return_value=json.dumps(dep)), \
+                mock.patch.object(tb, "run", side_effect=fake_run), quiet(), \
+                self.assertRaisesRegex(tb.Fail, "did not complete"):
+            tb.seed_reset_job("3f9c2a1b7d4e")
+        (job,) = applied
+        c = job["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(c["args"], ["seed", "--reset"])
+        self.assertEqual(c["image"], "localhost:5001/tfp-testbed-a/shortlinks:3f9c2a1b7d4e")
+        self.assertEqual(c["env"][0]["name"], "DATABASE_URL")
+        self.assertEqual(job["metadata"]["namespace"], "dev")
+        self.assertEqual(job["spec"]["template"]["spec"]["serviceAccountName"], "sa")
+
+    def test_rejects_unknown_project(self):
+        with self.assertRaises(tb.Fail):
+            tb.reset_dev("c")
 
 
 # ---------------------------------------------------------------- CLI
