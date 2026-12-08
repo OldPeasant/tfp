@@ -26,7 +26,8 @@ New items from outside the plan wait in `inbox` until a human confirms them (D13
       proposal), `merge <id> <into>` and `close <id> --reason`. Closed items keep their reason, and
       dedup honours it.
   - verified (2026-12-08 10:05+0100 by dell26/agent-3): python3 -I tests/test_inbox.py on merge a0f81c7 -> OK: test_inbox_lists_most_seen_first_with_details_and_closed_items, test_accept_uses_proposal_and_overrides, test_merge_moves_signature_and_occurrences, test_closed_item_keeps_reason_and_dedup_honours_it
-- [ ] Dashboard and `BOARD.md` show the inbox separately, with its size.
+- [x] Dashboard and `BOARD.md` show the inbox separately, with its size.
+  - verified (2026-12-08 10:05+0100 by dell26/agent-3): python3 -I tests/test_inbox.py (test_inbox_shown_apart_with_size, InboxRendering.*, test_dashboard_snapshot_shows_inbox_items_apart) -> OK; python3 -I dashboard/test_dashboard.py -> OK; dashboard/web: npx ng build -> bundle complete, no errors. Angular UI not viewed in a browser (none here)
 
 ## Notes
 
