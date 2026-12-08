@@ -30,8 +30,9 @@ who is doing what.
 - [x] Each repo is fetched on its own; a repo that fails to fetch (offline, auth) is shown with the
       error and doesn't block the others.
   - verified (2026-12-08 11:02+0100 by dell26/agent-3): python3 -I dashboard/test_dashboard.py Combined RepoChild -> OK (test_overview_lists_every_repo_and_isolates_the_broken_one: a repo with an unreachable origin shows its error while the other repo is ok; test_a_child_that_exits_keeps_showing_why..., test_poll_..._reports_a_lost_child, test_children_get_no_terminal_and_no_ssh_prompts); each repo runs in its own child server process
-- [ ] Holds and stale tasks of all repos are visible from the overview, so a human sees in one
+- [x] Holds and stale tasks of all repos are visible from the overview, so a human sees in one
       place what waits for them.
+  - verified (2026-12-08 11:02+0100 by dell26/agent-3): python3 -I dashboard/test_dashboard.py Summary CombinedAgents -> OK (test_counts_holds_and_stale, test_a_hold_reason_wins_over_dropped_dependencies, test_2_stale_tasks_are_listed); live run's 'Waiting for you' listed the 4 holds of tfp and tfp-testbed-k8s with reasons
 - [ ] Tests in `dashboard/test_dashboard.py` cover several repos, one failing repo, and the
       unchanged single-repo mode. `npm run build` output committed in `dashboard/app`.
 - [x] Evidence: run against TFP, `tfp-testbed-compose` and `tfp-testbed-k8s` on this machine
