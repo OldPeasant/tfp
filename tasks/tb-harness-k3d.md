@@ -1,11 +1,14 @@
 ---
 title: Test bed harness: verify project (a) on k3d (up/deploy/reset-dev/load/down)
-status: in_progress
-owner: dell26/agent-2
+status: todo
+owner: 
 deps: [tb-harness]
 touches: [testbed/bin,testbed/observability]
 prio: 2
-lease_until: 2026-12-08T07:32:16Z
+lease_until: 
+hold: Cannot run here: this machine has Podman as 'docker' (no Docker Engine) and no k3d/kubectl/helm, and every criterion needs the real k3d path; criterion 2 also needs tba-deploy's chart (not done). A hu
+releases: 0
+extended: 
 ---
 ## Goal
 
@@ -28,3 +31,4 @@ Docker Engine (docker = Podman) and no k3d/kubectl/helm. This task runs and fixe
   Make it fail cleanly like the container listings (CR-3).
 - Untested assumptions from tb-harness: host.k3d.internal = gateway of tfp-testbed-obs,
   compose.k3d.yaml publishes 4317/4318/3100 there; registry mirror config (environments.md).
+- hold by dell26/agent-2: Cannot run here: this machine has Podman as 'docker' (no Docker Engine) and no k3d/kubectl/helm, and every criterion needs the real k3d path; criterion 2 also needs tba-deploy's chart (not done). A human must run this on a machine with Docker Engine + k3d + kubectl + helm (or install them here). The CR-3 leftovers() k3d-listing fix from the notes was split out as tb-leftovers-k3d (doable without k3d).
