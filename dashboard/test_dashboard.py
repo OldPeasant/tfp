@@ -449,5 +449,415 @@ class SingleRepoUnchanged(unittest.TestCase):
             shutil.rmtree(sb.dir, ignore_errors=True)
 
 
+class FakeChild:
+    """Stands in for a repo's own dashboard (the child server.py): records every request, answers /api/state."""
+
+    def __init__(self, state):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        fake = self
+        self.state, self.requests = state, []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                fake.requests.append(("GET", self.path, self.headers.get("X-TFP-Token")))
+                self.reply(200, fake.state)
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                fake.requests.append(("POST", self.path, self.headers.get("X-TFP-Token")))
+                self.reply(202, {"ok": True})
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.srv.daemon_threads = True
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def wait_for(self, method, path, timeout=10):
+        end = time.time() + timeout
+        while time.time() < end:
+            hits = [r for r in self.requests if r[:2] == (method, path)]
+            if hits:
+                return hits
+            time.sleep(0.02)
+        raise AssertionError(f"{method} {path} never arrived: {self.requests}")
+
+
+def board_state(owner="lap/agent-1", hold=None, task="b"):
+    """A minimal /api/state of one repo's dashboard (fictitious data)."""
+    tasks = [dict(id="a", title="A", status="done", state="done", kind="feature"),
+             dict(id=task, title=task.upper(), status="in_progress", state="in_progress", owner=owner, kind="feature")]
+    if hold:
+        tasks.append(dict(id="h", title="H", status="todo", state="hold", hold=hold, kind="feature"))
+    return dict(error=None, fetched_at=1, local=dict(agents=[]), board=dict(
+        ref="origin/main", head="abc", offline_after=180, tasks=tasks,
+        agents=[dict(owner=owner, state="working", task=task, doing="pytest", updated=995)]))
+
+
+class RepoChild(unittest.TestCase):
+    """Repo: the overview's handle on one child dashboard (start, poll, restart, stop), with fake children."""
+
+    def setUp(self):
+        sys.path.insert(0, str(HERE))
+        import server as S
+        self.S = S
+        self.repos = []
+
+    def tearDown(self):
+        for r in self.repos:
+            r.stop()
+
+    def repo(self, *scripts, port=None, name=None):
+        """A Repo whose child runs the given python -c scripts, one per start (the last one again after that)."""
+        r = self.S.Repo(tempfile.gettempdir(), port or free_ports(1), 20, name=name)
+        starts = []
+
+        def argv():
+            starts.append(1)
+            return [PY, "-c", scripts[min(len(starts), len(scripts)) - 1]]
+        r.argv, r.starts = argv, starts
+        self.repos.append(r)
+        return r
+
+    def test_a_child_that_exits_keeps_showing_why_until_restart_after(self):
+        r = self.repo("print('fatal: not a TFP clone'); raise SystemExit(3)", "import time; time.sleep(60)",
+                      name="odd name/x")
+        r.RESTART_AFTER = 3600
+        r.poll()  # the first poll starts the child
+        first = r.proc
+        first.wait(10)
+        self.assertEqual(Path(r.log).parent, Path(tempfile.gettempdir()))
+        self.assertTrue(Path(r.log).name.startswith("tfp-dashboard-odd_name_x-"), r.log)  # no '/' or ' ' in the name
+        r.poll()
+        self.assertIn("stopped (exit 3)", r.error)
+        self.assertIn("fatal: not a TFP clone", r.error)
+        s = r.summary(1000)
+        self.assertEqual((s["starting"], s["ok"]), (False, False))
+        r.poll()  # before RESTART_AFTER: no new child, the error stays
+        self.assertIs(r.proc, first)
+        self.assertEqual(len(r.starts), 1)
+        self.assertIn("exit 3", r.error)
+        old_log = r.log
+        r.RESTART_AFTER = 0
+        r.poll()  # due: started again
+        self.assertEqual(len(r.starts), 2)
+        self.assertIsNot(r.proc, first)
+        self.assertIsNone(r.proc.poll())
+        self.assertFalse(Path(old_log).exists())  # the old log is gone, not leaked
+        r.poll()  # the new child runs but doesn't answer yet (connection refused): still the last exit's reason
+        self.assertIn("exit 3", r.error)
+        self.assertIsNone(r.state)
+        log = r.log
+        r.stop()
+        self.assertIsNotNone(r.proc.poll())
+        self.assertFalse(Path(log).exists())
+
+    def test_a_starting_child_is_not_an_error(self):
+        r = self.repo("import time; time.sleep(60)")
+        r.poll()
+        r.poll()
+        self.assertIsNone(r.error)
+        self.assertTrue(r.summary(1000)["starting"])
+
+    def test_poll_reads_the_child_state_with_its_own_token_and_reports_a_lost_child(self):
+        fake = FakeChild(board_state(hold="needs a fictitious key"))
+        try:
+            r = self.repo("import time; time.sleep(60)", port=fake.port)
+            r.poll()
+            self.assertIsNone(r.error)
+            self.assertEqual(fake.requests[-1], ("GET", "/api/state", r.token))
+            s = r.summary(1000)
+            self.assertEqual((s["ok"], s["starting"], s["done"], s["total"]), (True, False, 1, 3))
+            self.assertEqual([h["reason"] for h in s["holds"]], ["needs a fictitious key"])
+            polled = r.polled_at
+            fake.close()
+            r.poll()  # it answered before, now it doesn't: an error, the last board stays
+            self.assertIn("does not answer", r.error)
+            r.proc.kill()
+            r.proc.wait(10)
+            r.poll()
+            self.assertIn("stopped (exit", r.error)
+            s = r.summary(1000)
+            self.assertEqual((s["ok"], s["done"], s["polled_at"], s["starting"]), (True, 1, polled, False))
+        finally:
+            fake.close() if fake.srv.socket.fileno() != -1 else None
+
+    def test_refresh_repo_forwards_to_the_child_and_wakes_its_poll(self):
+        from unittest import mock
+        fake = FakeChild(board_state())
+        try:
+            r = self.S.Repo("/x/proj", fake.port, 20)
+            with mock.patch.object(self.S, "time", mock.Mock(sleep=lambda s: None, time=time.time)):
+                self.S.refresh_repo(r)
+            self.assertEqual(fake.requests, [("POST", "/api/refresh", r.token)])
+            self.assertTrue(r.wake.is_set())
+            gone = self.S.Repo("/x/gone", free_ports(1), 20)  # a child that doesn't answer: no exception
+            self.S.refresh_repo(gone)
+            self.assertTrue(gone.wake.is_set())
+        finally:
+            fake.close()
+
+
+class OverviewHttp(unittest.TestCase):
+    """The overview server in-process, with fake children: refresh forwarding, read-only, auth, agents by repo."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(HERE))
+        import server as S
+        cls.S = S
+        # the same <host>/agent-N name works in both repos
+        cls.fakes = [FakeChild(board_state(task="b")), FakeChild(board_state(task="z", hold="pick a licence"))]
+        cls.repos = [S.Repo(f"/fict/{n}", f.port, 20) for n, f in zip(("alpha", "beta"), cls.fakes)]
+        for r, f in zip(cls.repos, cls.fakes):
+            r.state = f.state  # no child process: only the overview's HTTP side is under test
+        cls.srv = S.ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
+        cls.srv.daemon_threads = True
+        cls.port = cls.srv.server_address[1]
+        cls.srv.repos, cls.srv.board, cls.srv.jobs, cls.srv.verbose, cls.srv.token = cls.repos, None, None, False, "tok"
+        cls.srv.hosts = {f"127.0.0.1:{cls.port}"}
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        for f in cls.fakes:
+            f.close()
+
+    def call(self, path, body=None, token="tok", host=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method="POST" if body is not None else "GET",
+                                     data=json.dumps(body).encode() if body is not None else None)
+        if token:
+            req.add_header("X-TFP-Token", token)
+        if host:
+            req.add_header("Host", host)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read() or b"{}")
+
+    def test_refresh_is_forwarded_to_every_repo_with_its_own_token(self):
+        n = [len(f.requests) for f in self.fakes]
+        self.assertEqual(self.call("/api/refresh", {})[0], 202)
+        for f, r, k in zip(self.fakes, self.repos, n):
+            f.wait_for("POST", "/api/refresh")
+            self.assertEqual([x for x in f.requests[k:] if x[0] == "POST"], [("POST", "/api/refresh", r.token)])
+            self.assertNotEqual(r.token, "tok")  # the overview's token is never handed to a child, nor vice versa
+
+    def test_auth_host_and_no_actions(self):
+        self.assertEqual(self.call("/api/refresh", {}, token=None)[0], 401)
+        self.assertEqual(self.call("/api/refresh", {}, token="wrong")[0], 401)
+        self.assertEqual(self.call("/api/overview", host="evil.example:80")[0], 403)
+        self.assertEqual(self.call("/api/overview", token="wrong")[0], 401)
+        for path in ("/api/action", "/api/agents"):
+            self.assertEqual(self.call(path, {"action": "check"})[0], 404, path)
+        for path in ("/api/jobs", "/api/state", "/api/tasks/b/text", "/api/agents/agent-1/log"):
+            self.assertEqual(self.call(path)[0], 404, path)
+        self.assertEqual(self.call("/api/refresh", token="tok", body=None)[0], 404)  # GET: no such endpoint
+
+    def test_agents_are_qualified_by_repo(self):
+        code, ov = self.call("/api/overview")
+        self.assertEqual(code, 200)
+        self.assertEqual([(r["name"], r["port"]) for r in ov["repos"]], [("alpha", self.fakes[0].port), ("beta", self.fakes[1].port)])
+        self.assertEqual([(a["repo"], a["port"], a["owner"], a["task"]) for a in ov["agents"]],
+                         [("alpha", self.fakes[0].port, "lap/agent-1", "b"), ("beta", self.fakes[1].port, "lap/agent-1", "z")])
+        self.assertEqual([[h["reason"] for h in r["holds"]] for r in ov["repos"]], [[], ["pick a licence"]])
+
+
+class AgentRows(unittest.TestCase):
+    """repo_agents: what the combined agents view shows per agent (state, task, last activity, token windows)."""
+
+    def setUp(self):
+        sys.path.insert(0, str(HERE))
+        import server as S
+        self.S = S
+
+    def test_status_branch_details(self):
+        lim = {"five_hour": {"utilization": 0.4, "resets_at": 5000}}
+        st = dict(board=dict(offline_after=60, tasks=[dict(id="w", title="Work", status="in_progress", owner="srv/agent-5")], agents=[
+            "garbage", dict(state="working"),  # malformed entries are skipped
+            dict(owner="srv/agent-4", state="blocked", task="w", updated=1),  # blocked: never "offline"
+            dict(owner="srv/agent-5", state="waiting", task=None, doing="idle", updated=990, limits=lim),
+            dict(owner="srv/agent-6", state="working", task="w", doing="x", doing_at=900, updated=930),  # 70 s > 60
+            dict(owner="srv/agent-7", state="finished", task="w", updated=10),  # finished with a task: still listed
+        ]))
+        ag = {a["owner"]: a for a in self.S.repo_agents(st, 1000)}
+        self.assertEqual(set(ag), {"srv/agent-4", "srv/agent-5", "srv/agent-6", "srv/agent-7"})
+        self.assertEqual((ag["srv/agent-4"]["state"], ag["srv/agent-4"]["alive"]), ("blocked", True))
+        a5 = ag["srv/agent-5"]
+        self.assertEqual((a5["task"], a5["title"], a5["limits"], a5["at"], a5["here"]), ("w", "Work", lim, 990, False))
+        a6 = ag["srv/agent-6"]
+        self.assertEqual((a6["state"], a6["alive"], a6["doing"], a6["at"]), ("offline", False, None, 900))
+        self.assertEqual((ag["srv/agent-7"]["state"], ag["srv/agent-7"]["alive"]), ("finished", False))
+        self.assertEqual([a["owner"] for a in self.S.repo_agents(st, 1000)][:2], ["srv/agent-4", "srv/agent-5"])  # alive first
+        self.assertEqual(self.S.summarize(st, 1000)["agents_live"], 2)
+
+    def test_local_agent_overrides_its_status_branch(self):
+        lim_old, lim_new = {"five_hour": {"utilization": 0.9}}, {"five_hour": {"utilization": 0.1}}
+        st = dict(board=dict(tasks=[], agents=[dict(owner="lap/agent-1", state="working", task="t", doing="old",
+                                                   updated=999, limits=lim_old)]),
+                  local=dict(agents=[
+                      dict(name="agent-1", owner="lap/agent-1", alive=True,
+                           status=dict(state="limited", task="t", doing="waiting for the reset", updated=1000, limits=lim_new)),
+                      dict(name="agent-2", alive=True, status=None),  # just started: no status yet, owner falls back to name
+                  ]))
+        ag = {a["owner"]: a for a in self.S.repo_agents(st, 1000)}
+        a1 = ag["lap/agent-1"]
+        self.assertEqual((a1["state"], a1["doing"], a1["limits"], a1["at"], a1["here"]),
+                         ("limited", "waiting for the reset", lim_new, 1000, True))
+        a2 = ag["agent-2"]
+        self.assertEqual((a2["state"], a2["alive"], a2["here"], a2["task"]), ("starting", True, True, None))
+        self.assertEqual(self.S.summarize(st, 1000)["agents_live"], 2)  # limited and starting agents are running
+
+    def test_overview_without_repos_state(self):
+        r = self.S.Repo("/fict/empty", 1, 20)
+        ov = self.S.overview([r], now=1000)
+        self.assertEqual((ov["now"], ov["agents"], ov["repos"][0]["starting"]), (1000, [], True))
+
+
+def push_status(clone, owner, **status):
+    """Publish status.json on refs/heads/status/<owner> like agents.py does (fictitious agent)."""
+    data = json.dumps(dict(owner=owner, **status))
+    blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], input=data, cwd=clone, capture_output=True, text=True).stdout.strip()
+    tree = subprocess.run(["git", "mktree"], input=f"100644 blob {blob}\tstatus.json\n", cwd=clone, capture_output=True,
+                          text=True).stdout.strip()
+    commit = run("git", "commit-tree", tree, "-m", f"status {owner}", cwd=clone).stdout.strip()
+    run("git", "push", "-q", "-f", "origin", f"{commit}:refs/heads/status/{owner}", cwd=clone)
+
+
+class CombinedAgents(unittest.TestCase):
+    """End to end: agents from status branches and from this machine's agents state file, stale tasks, refresh
+    forwarded to the repo dashboards, and children stopped with the overview."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.a, cls.b = Sandbox(), Sandbox()
+        now = int(time.time())
+        env = {**cls.a.env, "TASK_LEASE": "1", "TASK_OWNER": "srv/agent-8"}
+        run(PY, "tasks.py", "claim", "spec", cwd=cls.a.clone, env=env)  # its lease ends in 1 s: stale
+        claimed = time.time()
+        push_status(cls.a.clone, "srv/agent-9", state="working", task="spec", doing="pytest -k api", doing_at=now,
+                    updated=now, limits={"five_hour": {"utilization": 0.25, "resets_at": now + 3600}})
+        push_status(cls.a.clone, "srv/agent-3", state="working", task="api", doing="x", updated=now - 3600)  # offline
+        cls.dead = subprocess.Popen([PY, "-c", "pass"])
+        cls.dead.wait()
+        for sb, agents in ((cls.a, {"agent-1": dict(pid=os.getpid(), owner="lap/agent-1")}),
+                           (cls.b, {"agent-1": dict(pid=os.getpid(), owner="lap/agent-1"),
+                                    "agent-2": dict(pid=cls.dead.pid, owner="lap/agent-2")})):
+            base = sb.dir / "proj-agents"
+            (base / "logs").mkdir(parents=True)
+            (base / "agents.json").write_text(json.dumps(agents))
+            (base / "logs" / "agent-1.status.json").write_text(json.dumps(dict(
+                owner="lap/agent-1", state="working", task=None, doing=f"editing in {sb.dir.name}", doing_at=now, updated=now)))
+        time.sleep(max(0, claimed + 2.1 - time.time()))  # the lease (whole seconds) has ended before the board is read
+        cls.port = free_ports(3)
+        env = {**os.environ, "TFP_DASHBOARD_TOKEN": "tok"}
+        env.pop("TASKS_ROOT", None)
+        cls.proc = subprocess.Popen([PY, str(HERE / "server.py"), "--repo", str(cls.a.clone), "--repo", str(cls.b.clone),
+                                     "--port", str(cls.port), "--no-browser", "-n", "3600"],
+                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.proc.poll() is None:
+            cls.proc.terminate()
+        out = cls.proc.communicate(timeout=20)[0]
+        if os.environ.get("TEST_VERBOSE"):
+            print(out)
+        for d in (cls.a.dir, cls.b.dir):
+            shutil.rmtree(d, ignore_errors=True)
+
+    get = Combined.get
+
+    def post(self, path):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method="POST", data=b"{}",
+                                     headers={"X-TFP-Token": "tok"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status
+
+    def overview(self, until):
+        ov = None
+        for i in range(400):
+            try:
+                ov = self.get("/api/overview")[1]
+                if until(ov):
+                    return ov
+                if i % 5 == 4 and any(r["starting"] for r in ov["repos"]):
+                    self.post("/api/refresh")  # wakes the poll of a repo whose dashboard didn't answer yet
+            except (urllib.error.URLError, ConnectionError):
+                pass
+            time.sleep(0.1)
+        self.fail(f"overview never got there: {json.dumps(ov, indent=1)[:3000]}")
+
+    def ready(self, o):
+        return all(r["ok"] for r in o["repos"])
+
+    def test_1_agents_of_all_repos_from_status_branches_and_this_machine(self):
+        ov = self.overview(self.ready)
+        a, b = ov["repos"]
+        rows = {(x["repo"], x["owner"]): x for x in ov["agents"]}
+        self.assertEqual(set(rows), {(a["name"], "lap/agent-1"), (a["name"], "srv/agent-9"), (a["name"], "srv/agent-3"),
+                                     (b["name"], "lap/agent-1"), (b["name"], "lap/agent-2")})
+        remote = rows[(a["name"], "srv/agent-9")]  # another machine: what its status branch says
+        self.assertEqual((remote["here"], remote["alive"], remote["state"], remote["task"], remote["title"], remote["doing"]),
+                         (False, True, "working", "spec", "Spec", "pytest -k api"))
+        self.assertEqual(remote["limits"]["five_hour"]["utilization"], 0.25)
+        self.assertEqual(remote["port"], a["port"])
+        off = rows[(a["name"], "srv/agent-3")]
+        self.assertEqual((off["state"], off["alive"], off["doing"]), ("offline", False, None))
+        for repo in (a, b):  # the same name in both repos, each with its own activity
+            here = rows[(repo["name"], "lap/agent-1")]
+            self.assertEqual((here["here"], here["alive"], here["state"]), (True, True, "working"))
+            self.assertEqual(here["doing"], f"editing in {Path(repo['root']).parent.name}")
+        gone = rows[(b["name"], "lap/agent-2")]
+        self.assertEqual((gone["here"], gone["alive"], gone["state"]), (True, False, "stopped"))
+        self.assertEqual((a["agents_live"], b["agents_live"]), (2, 1))
+
+    def test_2_stale_tasks_are_listed(self):
+        ov = self.overview(self.ready)
+        a = ov["repos"][0]
+        self.assertEqual([(s["id"], s["owner"]) for s in a["stale"]], [("spec", "srv/agent-8")])
+        self.assertEqual(a["counts"].get("stale"), 1)
+        self.assertEqual(ov["repos"][1]["stale"], [])
+
+    def test_3_refresh_on_the_overview_refreshes_each_repo_board(self):
+        self.overview(self.ready)
+        self.b.tasks("hold", "api", "fictitious licence question")  # pushed; the child (fetch every hour) doesn't know yet
+        time.sleep(0.5)
+        self.assertEqual(self.get("/api/overview")[1]["repos"][1]["holds"], [])
+        self.assertEqual(self.post("/api/refresh"), 202)
+        ov = self.overview(lambda o: o["repos"][1]["holds"])
+        self.assertEqual([(h["id"], h["reason"]) for h in ov["repos"][1]["holds"]], [("api", "fictitious licence question")])
+
+    def test_9_stopping_the_overview_stops_every_repo_dashboard(self):
+        import socket
+        ov = self.overview(self.ready)
+        logs = set(Path(tempfile.gettempdir()).glob(f"tfp-dashboard-{self.a.dir.name}_proj-*.log"))
+        self.assertEqual(len(logs), 1)
+        self.proc.terminate()
+        self.proc.wait(20)
+        for r in ov["repos"]:
+            with socket.socket() as s:
+                self.assertNotEqual(s.connect_ex(("127.0.0.1", r["port"])), 0, f"{r['name']} still serves")
+        self.assertFalse(any(p.exists() for p in logs))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
