@@ -27,3 +27,4 @@ D26, phase 1 part: dependency scanner results become inbox items automatically.
 
 - D26, D29 (Trivy first, behind an adapter). TFP has no `tfp` CLI yet: implement as a separate `scan.py` that calls `tasks.py propose`, so it doesn't touch tasks.py.
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
+- ASSUMPTION (2026-12-08 10:20+0100 by dell26/agent-2): Project setting for the cap = env var SCAN_MAX_NEW (default 10, --max overrides), like the other TASK_* settings in tasks.py; the CI snippets set it in the job env.
