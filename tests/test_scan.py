@@ -187,6 +187,109 @@ class Scan(unittest.TestCase):
         self.scan()
         self.assertEqual(len(self.inbox()), 5)
 
+    # --- edge and error cases (test-writer) ---
+
+    def test_similar_package_names_get_separate_items(self):
+        # npm has both @babel/traverse and babel-traverse and one advisory covers both: two signatures,
+        # so two inbox items (one per advisory and package), not one item plus a failure.
+        self.report.write_text(json.dumps({"Results": [{"Target": "package-lock.json", "Vulnerabilities": [
+            vuln("CVE-2023-45133", "@babel/traverse", "CRITICAL"),
+            vuln("CVE-2023-45133", "babel-traverse", "CRITICAL")]}]}))
+        r = self.scan(check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(set(self.inbox()), {"CVE-2023-45133:@babel/traverse", "CVE-2023-45133:babel-traverse"})
+
+    def test_finding_back_after_dedup_window_is_proposed_again(self):
+        # an item closed longer ago than TASK_DEDUP_DAYS is no dedup match any more (tasks.py: "it is
+        # new"): the finding coming back must give a new inbox item, not fail on every run.
+        self.report.write_text(json.dumps({"Results": [{"Target": "go.sum", "Vulnerabilities": [
+            vuln("CVE-2024-1111", "golang.org/x/text", "LOW")]}]}))
+        self.scan()
+        (tid, _), = self.inbox().values()
+        self.tp("close", tid, "--reason", "fixed", TASK_OWNER="human")
+        r = self.scan(check=False, TASK_DEDUP_DAYS="-1")  # negative window: every close is "long ago"
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CVE-2024-1111:golang.org/x/text", self.inbox())
+
+    def test_failed_propose_is_reported_and_exits_nonzero(self):
+        # another item already uses the id scan.py derives: propose refuses; the summary lists it as FAILED
+        self.report.write_text(json.dumps({"Results": [{"Vulnerabilities": [vuln("CVE-2024-2222", "qs", "LOW")]}]}))
+        self.tp("propose", "sec-cve-2024-2222-qs", "Unrelated item with the same id")
+        r = self.scan(check=False)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("1 failed", r.stdout)
+        failed = r.stdout.split("FAILED:")[1]
+        self.assertIn("CVE-2024-2222:qs", failed)
+        self.assertIn("exists", failed)
+
+    def test_missing_report_file(self):
+        self.report.unlink()
+        r = self.scan(check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot read", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_report_not_utf8_is_a_clean_error(self):
+        # e.g. PowerShell `trivy ... > trivy.json` writes UTF-16: an error message, not a traceback
+        self.report.write_bytes(json.dumps(REPORT).encode("utf-16"))
+        r = self.scan(check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(self.inbox(), {})
+
+    def test_malformed_vulnerability_entries_do_not_crash(self):
+        # wrong shapes inside Results: an error message or skipped entries, never a traceback
+        for bad in ({"Results": [{"Vulnerabilities": ["CVE-1"]}]},
+                    {"Results": [{"Vulnerabilities": {"VulnerabilityID": "CVE-1", "PkgName": "p"}}]},
+                    {"Results": [{"Vulnerabilities": [None]}]}):
+            self.report.write_text(json.dumps(bad))
+            r = self.scan(check=False)
+            self.assertNotIn("Traceback", r.stderr, bad)
+        self.assertEqual(self.inbox(), {})
+
+    def test_report_not_an_object_or_list(self):
+        for bad in ("42", "null", '"text"', '{"Results": {"a": 1}}'):
+            self.report.write_text(bad)
+            r = self.scan(check=False)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("not a Trivy JSON report", r.stderr, bad)
+
+    def test_bad_cap_values(self):
+        for bad in ("-1", "1.5", "ten"):
+            r = self.scan("--max", bad, check=False)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("bad cap", r.stderr, bad)
+        r = self.scan(check=False, SCAN_MAX_NEW="-3")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("bad cap", r.stderr)
+        self.assertEqual(self.inbox(), {})
+
+    def test_max_overrides_project_setting(self):
+        out = self.scan("--max", "3", SCAN_MAX_NEW="1").stdout
+        self.assertEqual(len(self.inbox()), 3)
+        self.assertIn("(cap 3)", out)
+
+    def test_blank_project_setting_means_default(self):
+        self.assertIn("(cap 10)", self.scan(SCAN_MAX_NEW="  ").stdout)
+
+    def test_cap_zero_proposes_nothing_and_lists_all(self):
+        out = self.scan("--max", "0").stdout
+        self.assertEqual(self.inbox(), {})
+        self.assertIn("proposed 0 new", out)
+        self.assertIn("5 over the cap", out)
+
+    def test_dry_run_with_known_items_records_nothing(self):
+        self.scan("--max", "1")
+        before = self.inbox()
+        out = self.scan("--dry-run").stdout
+        after = self.inbox()
+        self.assertEqual(set(after), set(before))
+        (sig, (_, meta)), = before.items()
+        self.assertEqual(after[sig][1].get("occurrences"), meta.get("occurrences"))  # no occurrence added
+        self.assertIn("would propose 4 new", out)
+        self.assertIn("1 already on the board", out)
+        self.assertIn("Would propose:", out)
+
 
 class ScanMigrated(Scan):
     migrated = True
@@ -215,6 +318,94 @@ class Unit(unittest.TestCase):
             {"VulnerabilityID": "", "PkgName": "p"}]}]})  # no advisory id: skipped
         self.assertEqual(len(fs), 1)
         self.assertEqual((fs[0].severity, fs[0].kind, fs[0].urgent), ("UNKNOWN", "chore", False))
+
+    # --- added by test-writer ---
+
+    def test_merge_keeps_most_severe_in_any_order(self):
+        F = self.s.Finding
+        for order in (("CRITICAL", "LOW"), ("LOW", "CRITICAL")):
+            fs = self.s.merge_findings([F("CVE-1", "p", order[0], ["1.0"], "", "", "", ["a.lock"]),
+                                        F("CVE-1", "p", order[1], ["1.0", "2.0"], "2.1", "T", "u", ["a.lock", "b.lock"])])
+            self.assertEqual(len(fs), 1)
+            f = fs[0]
+            self.assertEqual(f.severity, "CRITICAL", order)
+            self.assertEqual(f.installed, ["1.0", "2.0"])
+            self.assertEqual(f.targets, ["a.lock", "b.lock"])
+            self.assertEqual((f.fixed, f.title, f.url), ("2.1", "T", "u"))
+
+    def test_merge_sorts_most_severe_first_then_by_id(self):
+        F = self.s.Finding
+        fs = self.s.merge_findings([F("CVE-3", "a", "LOW"), F("CVE-2", "b", "UNKNOWN"), F("CVE-9", "a", "CRITICAL"),
+                                    F("CVE-1", "z", "MEDIUM"), F("CVE-1", "a", "MEDIUM"), F("CVE-5", "a", "HIGH")])
+        self.assertEqual([f.signature for f in fs],
+                         ["CVE-9:a", "CVE-5:a", "CVE-1:a", "CVE-1:z", "CVE-3:a", "CVE-2:b"])
+
+    def test_severity_is_case_and_space_insensitive(self):
+        self.assertEqual(self.s.norm_severity(" critical "), "CRITICAL")
+        self.assertEqual(self.s.norm_severity("High"), "HIGH")
+        self.assertEqual(self.s.norm_severity(None), "UNKNOWN")
+        F = self.s.Finding
+        self.assertEqual([(F("X", "p", s).kind, F("X", "p", s).urgent) for s in self.s.SEVERITIES],
+                         [("bug", True), ("bug", False), ("chore", False), ("chore", False), ("chore", False)])
+
+    def test_parse_trivy_skips_non_dict_results_and_missing_fields(self):
+        fs = self.s.parse_trivy([None, "x", {"Target": "a.lock"}, {"Vulnerabilities": [
+            {"VulnerabilityID": "CVE-1", "PkgName": "  p \n"},  # no versions, severity, target
+            {"VulnerabilityID": "CVE-2"}]}])  # no package: skipped
+        self.assertEqual(len(fs), 1)
+        f = fs[0]
+        self.assertEqual((f.advisory, f.package, f.severity, f.installed, f.targets, f.fixed),
+                         ("CVE-1", "p", "UNKNOWN", [], [], ""))
+
+    def test_parse_trivy_rejects_non_report(self):
+        for bad in ({}, {"Results": None}, {"Results": {}}, 5, "x", None):
+            with self.assertRaises(ValueError):
+                self.s.parse_trivy(bad)
+
+    def test_item_id_short_and_exactly_at_limit(self):
+        F = self.s.Finding
+        self.assertEqual(self.s.item_id(F("CVE-2021-23337", "lodash")), "sec-cve-2021-23337-lodash")
+        self.assertEqual(self.s.item_id(F("GHSA-x", "--@@Weird__Pkg..")), "sec-ghsa-x-weird-pkg")
+        exact = F("CVE-1", "p" * (self.s.ID_MAX - len("sec-cve-1-")))
+        self.assertEqual(self.s.item_id(exact), "sec-cve-1-" + exact.package)  # at the limit: not cut
+        over = F("CVE-1", "p" * (self.s.ID_MAX - len("sec-cve-1-") + 1))
+        self.assertEqual(len(self.s.item_id(over)), self.s.ID_MAX)
+        self.assertRegex(self.s.item_id(over), r"-[0-9a-f]{8}$")
+
+    def test_long_id_cut_at_a_dash_stays_valid(self):
+        F = self.s.Finding
+        f = F("CVE-1", "a" * 40 + "-" + "b" * 30)  # the cut lands just after the dash
+        i = self.s.item_id(f)
+        self.assertLessEqual(len(i), self.s.ID_MAX)
+        self.assertRegex(i, r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+    def test_title_urgent_and_truncated(self):
+        F = self.s.Finding
+        t = self.s.item_title(F("CVE-1", "p", "CRITICAL", ["1.0", "1.1"], "1.2", "Bad thing"))
+        self.assertEqual(t, "URGENT: Critical CVE-1 in p 1.0, 1.1 (fixed in 1.2): Bad thing")
+        self.assertEqual(self.s.item_title(F("CVE-1", "p", "LOW")), "Low CVE-1 in p")
+        long = self.s.item_title(F("CVE-1", "p", "HIGH", title="x" * 300))
+        self.assertEqual(len(long), 150)
+        self.assertTrue(long.endswith("..."))
+        self.assertTrue(self.s.item_title(F("CVE-1", "p", "CRITICAL", title="x" * 300)).startswith("URGENT: "))
+
+    def test_source_line(self):
+        F = self.s.Finding
+        self.assertEqual(self.s.item_source("trivy", F("CVE-1", "p", "HIGH", url="https://e.test/1", targets=["a", "b"])),
+                         "trivy HIGH in a, b https://e.test/1")
+        self.assertEqual(self.s.item_source("trivy", F("CVE-1", "p")), "trivy UNKNOWN")
+
+    def test_max_new(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"SCAN_MAX_NEW": "7"}):
+            self.assertEqual(self.s.max_new(None), 7)
+            self.assertEqual(self.s.max_new("2"), 2)
+            self.assertEqual(self.s.max_new("0"), 0)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(self.s.max_new(None), 10)
+        for bad in ("-1", "x", "2.0"):
+            with self.assertRaises(SystemExit):
+                self.s.max_new(bad)
 
 
 if __name__ == "__main__":
