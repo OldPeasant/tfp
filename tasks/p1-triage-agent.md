@@ -18,7 +18,8 @@ An agent that reads the inbox and writes proposals. It never accepts anything it
 - [x] `agents.py` can start a triage runner (one role, one prompt) that processes inbox items without
       a proposal, using the board, SPEC and recent history, and records a proposal per item.
   - verified (2026-12-08 11:03+0100 by dell26/agent-2): python3 -I tests/test_triage.py (Runner: agents.py triage --once --cmd <fake agent> against a local bare remote; 5 seeded items -> one session each, proposal stored per item, status stays inbox; clone reuse, leftovers discarded, timeout, SIGTERM) -> 27 tests OK. Runner: python agents.py triage [--once] [--interval] [--model], role prompt templates/claude-agents/triage.md (reads board, SPEC.md/ADRs, git log)
-- [ ] Items marked urgent (e.g. critical advisories) are triaged first.
+- [x] Items marked urgent (e.g. critical advisories) are triaged first.
+  - verified (2026-12-08 11:03+0100 by dell26/agent-2): python3 -I tests/test_triage.py: Queue.test_urgent_first_then_most_seen_and_only_untriaged (tasks.py inbox --queue -> URGENT: item first, then most seen) and Runner.test_seeded_inbox_gets_one_proposal_per_item_urgent_first (first session = the URGENT critical advisory) -> OK
 - [ ] `accept`, `merge` and `close` refuse to run inside an agent session (`agents.py` marks its
       sessions with an environment variable). This is a guard against mistakes, not security:
       real enforcement comes with the sandbox (phase 2) and roles (phase 3).
