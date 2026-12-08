@@ -1,9 +1,10 @@
 ---
 title: Model-aware picking: task difficulty, per-task model, reserve scarce models
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: [chore-tier]
 prio: 2
+lease_until: 2026-12-08T07:36:27Z
 ---
 ## Goal
 
