@@ -1,10 +1,11 @@
 ---
 title: Test bed harness: verify project (a) on k3d (up/deploy/reset-dev/load/down)
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-2
 deps: [tb-harness]
 touches: [testbed/bin,testbed/observability]
 prio: 2
+lease_until: 2026-12-08T07:32:16Z
 ---
 ## Goal
 
