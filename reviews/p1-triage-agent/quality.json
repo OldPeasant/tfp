@@ -1,0 +1,24 @@
+{
+  "task_id": "p1-triage-agent",
+  "reviewed_revision": "77205116ddd9d27c20df110ce68f292b1b570a6e",
+  "helpers": {
+    "test_writer": {"status": "completed", "report": "reviews/p1-triage-agent/tests.md", "rounds": 2},
+    "code_reviewer": {"status": "completed", "report": "reviews/p1-triage-agent/review.md", "rounds": 2},
+    "fixer": {"status": "completed", "report": "reviews/p1-triage-agent/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1 (round 1)", "severity": "P2", "summary": "triage sessions not tool-restricted", "disposition": "fixed: triage_argv adds --disallowedTools=Edit,Write,NotebookEdit for claude commands; other --cmd documented as unrestricted"},
+    {"id": "CR-2 (round 1)", "severity": "P3", "summary": "stopping the runner orphaned the session", "disposition": "fixed: SIGTERM/Ctrl-C shutdown kills the session tree; tests for both"},
+    {"id": "CR-3 (round 1)", "severity": "P3", "summary": "unreadable inbox after a session counted as proposal", "disposition": "fixed: logged, not counted, pass ends; test"},
+    {"id": "CR-4 (round 1)", "severity": "P3", "summary": "weak tests (source-text check, no timeout test)", "disposition": "partly fixed: timeout test added; rest carried as final CR-1"},
+    {"id": "CR-1 (final)", "severity": "P3", "summary": "TASK_AGENT_SESSION in cmd_run only checked by source text", "disposition": "accepted: low risk, one-line assignment; a behavioural test would need stubbing cmd_run's session start"}
+  ],
+  "validation": [
+    {"command": "python3 -I tests/test_triage.py", "result": "29 tests OK"},
+    {"command": "python3 -I tests/test_inbox.py", "result": "81 OK, 1 skipped (pre-existing)"},
+    {"command": "python3 -I tests/test_board_docs.py", "result": "14 OK"},
+    {"command": "bash .taskcheck", "result": "passed (see task evidence)"}
+  ],
+  "unverified": ["criterion 4: real-model triage run over a seeded inbox (skipped, see task)"]
+}

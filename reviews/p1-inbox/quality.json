@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "task": "p1-inbox",
+  "reviewed_revision": "95874c05b5691a5341a98ffab6e730f759194dfd",
+  "reviewed_revision_note": "Helpers reviewed 0a23b7c; later commits only rebased it, added test/report files, and merged origin/main (conflict in parse(): model-aware-picking's difficulty fields beside the inbox fields, both kept; dashboard bundle rebuilt).",
+  "helpers": {
+    "test-writer":   {"status": "completed", "report": "reviews/p1-inbox/tests.md"},
+    "code-reviewer": {"status": "completed", "report": "reviews/p1-inbox/review.md"},
+    "fixer":         {"status": "completed", "report": "reviews/p1-inbox/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1..CR-7 (first review)", "source": "code-reviewer", "severity": "P1-P3", "disposition": "fixed",
+     "note": "Fixed by the fixer (f9bf5da, f43b22c, see fixes.md); the re-review confirms each fix, 0 P0-P2 left."},
+    {"id": "TW-1, TW-2", "source": "test-writer", "severity": "Medium", "disposition": "fixed",
+     "note": "Same issues as CR-2 and CR-1; fixed and covered by tests."},
+    {"id": "CR-1 (re-review)", "source": "code-reviewer", "severity": "P3", "disposition": "accepted",
+     "note": "undrop of a merged item leaves its occurrences on the target; rare undo path, only an inflated count. Recorded as an assumption for a human to revisit."},
+    {"id": "TW-3", "source": "test-writer", "severity": "Low", "disposition": "accepted",
+     "note": "done --force on an inbox item is kept as the explicit escape hatch; recorded as an assumption."}
+  ],
+  "validation": [
+    {"command": "python3 -I tests/test_inbox.py (on the merge with origin/main)", "result": "pass, 81 tests, 1 skipped"},
+    {"command": "python3 -I dashboard/test_dashboard.py", "result": "pass"},
+    {"command": "cd dashboard/web && npx ng build", "result": "bundle complete, no errors"},
+    {"command": "every suite in .taskcheck plus tests/test_publish.sh (on the merge with origin/main)", "result": "pass"}
+  ]
+}

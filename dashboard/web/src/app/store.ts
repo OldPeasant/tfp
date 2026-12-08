@@ -21,8 +21,9 @@ export interface SavedAttempt { n: number; branch: string; url: string | null }
 export interface Task {
   id: string;
   title: string;
-  status: 'todo' | 'in_progress' | 'done' | 'dropped';
-  state: 'todo' | 'in_progress' | 'done' | 'dropped' | 'hold' | 'stale';
+  /** 'inbox' (D13): proposed from outside the plan, not claimable until a human accepts it. */
+  status: 'inbox' | 'todo' | 'in_progress' | 'done' | 'dropped';
+  state: 'inbox' | 'todo' | 'in_progress' | 'done' | 'dropped' | 'hold' | 'stale';
   owner: string;
   lease_until: string;
   lease_end: number | null;
@@ -54,7 +55,19 @@ export interface Task {
   /** Work item kind (one of KINDS; a file without one is a 'feature'). 'chore': optional extra work
    *  (`tasks.py new --chore`), not counted in the required progress. */
   kind: string;
+  /** Inbox items (`tasks.py propose`): where it came from, its dedup signatures, how often it was seen, the
+   *  triage proposal (`accept kind=.. prio=..`, `merge <id>`, `close <reason>`), and why it was closed. */
+  source: string;
+  signatures: string[];
+  occurrences: number;
+  proposal: string;
+  closed: string;
+  merged_into: string;
+  /** 1 mechanical (Haiku), 2 normal (Sonnet, the default), 3 hard (Opus), 4 the best model (Fable). */
+  difficulty: number;
 }
+
+export const isInbox = (t: Pick<Task, 'status'>) => t.status === 'inbox';
 
 /** The phase 1 kinds, as `tasks.py` KINDS. */
 export const KINDS = ['feature', 'bug', 'chore', 'infra', 'incident', 'proposal', 'investigation'] as const;
@@ -84,6 +97,8 @@ export interface LiveAgent {
   doing_at: number | null;
   updated: number;
   limits?: Limits | null;
+  /** The models this agent may use (agents.py --models); each task runs on the one for its difficulty. */
+  models?: string[] | null;
 }
 
 export interface RepoSync {
@@ -163,6 +178,54 @@ export interface Job {
   ended_at: number | null;
 }
 
+/** One agent of the combined view (`server.py --repo A --repo B`), qualified by its repo. `here`: run by
+ * this machine (alive from its pid); otherwise known from what its status branch reports. */
+export interface RepoAgent {
+  repo: string;
+  port: number;
+  owner: string;
+  state: string;
+  task: string | null;
+  title: string;
+  doing: string | null;
+  at: number | null;
+  limits: Limits | null;
+  here: boolean;
+  alive: boolean;
+}
+
+export interface RepoSummary {
+  name: string;
+  root: string;
+  port: number;
+  /** The repo's own dashboard does not run or answer (not a TFP clone, starting, crashed). */
+  error: string | null;
+  /** Its last fetch from origin failed (offline, auth): the numbers are from the last board it read. */
+  fetch_error: string | null;
+  fetched_at: number | null;
+  polled_at: number | null;
+  /** Its dashboard is still reading the board for the first time. */
+  starting: boolean;
+  ok: boolean;
+  ref: string | null;
+  head: string | null;
+  frozen: string | null;
+  done: number;
+  total: number;
+  counts: Record<string, number>;
+  ready: number;
+  chores: number;
+  chores_done: number;
+  inbox: number;
+  problems: number;
+  holds: { id: string; title: string; reason: string; kind: string }[];
+  stale: { id: string; title: string; owner: string; lease_end: number | null }[];
+  agents: RepoAgent[];
+  agents_live: number;
+}
+
+export interface Overview { now: number; repos: RepoSummary[]; agents: RepoAgent[] }
+
 /** Everything the page shows, polled from the local dashboard server (dashboard/server.py). */
 @Injectable({ providedIn: 'root' })
 export class Store {
@@ -171,6 +234,9 @@ export class Store {
   readonly offline = signal<string | null>(null);
   /** Seconds since epoch, ticking, so "3 min ago" stays true between polls. */
   readonly now = signal(Date.now() / 1000);
+  /** Served by a combined dashboard (`--repo` more than once): the page is the overview of several repos. */
+  readonly overviewMode = document.querySelector('meta[name="tfp-mode"]')?.getAttribute('content') === 'overview';
+  readonly overview = signal<Overview | null>(null);
 
   readonly board = computed(() => this.state()?.board ?? null);
   readonly local = computed(() => this.state()?.local ?? null);
@@ -179,9 +245,9 @@ export class Store {
   readonly me = computed(() => this.local()?.me ?? '');
 
   /** Board-wide numbers for the header: required work only (chores are optional extras, counted apart).
-   * Dropped tasks are no longer part of the plan. */
+   * Dropped tasks are no longer part of the plan; inbox items aren't part of it yet (counted apart). */
   readonly counts = computed(() => {
-    const ts = this.tasks().filter((t) => !isChore(t));
+    const ts = this.tasks().filter((t) => !isChore(t) && !isInbox(t));
     const n = (f: (t: Task) => boolean) => ts.filter(f).length;
     const live = ts.filter((t) => t.state !== 'dropped');
     const chores = this.tasks().filter((t) => isChore(t) && t.state !== 'dropped');
@@ -196,6 +262,7 @@ export class Store {
       ready: n((t) => t.ready && t.status === 'todo' && !t.hold),
       waiting: n((t) => t.state === 'todo' && !t.ready),
       dropped: n((t) => t.state === 'dropped'),
+      inbox: this.tasks().filter(isInbox).length,
     };
   });
 
@@ -226,8 +293,23 @@ export class Store {
     try { stored = sessionStorage.getItem('tfp-token'); } catch {}
     this.token = meta || q || stored || '';
     setInterval(() => this.now.set(Date.now() / 1000), 1000);
+    if (this.overviewMode) {
+      this.pollOverview();
+      return;
+    }
     this.poll();
     this.pollJobs();
+  }
+
+  async pollOverview() {
+    clearTimeout(this.timer);
+    try {
+      this.overview.set(await this.api<Overview>('/api/overview'));
+      this.offline.set(null);
+    } catch (e) {
+      this.offline.set(e instanceof TypeError ? 'The dashboard server is not running. Start it again with: python dashboard/server.py --repo <clone> --repo <clone>' : String((e as Error).message));
+    }
+    this.timer = setTimeout(() => this.pollOverview(), document.hidden ? 15000 : 3000);
   }
 
   private async api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -257,7 +339,7 @@ export class Store {
 
   async refresh() {
     await this.api('/api/refresh', { method: 'POST', body: '{}' }).catch(() => {});
-    setTimeout(() => this.poll(), 1500);
+    setTimeout(() => (this.overviewMode ? this.pollOverview() : this.poll()), this.overviewMode ? 3000 : 1500);
   }
 
   /** Queue an action on the server: the job right away, and a promise for when it has finished. */

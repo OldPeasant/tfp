@@ -221,8 +221,11 @@ export class TaskDrawer {
     switch (t.state) {
       case 'done':
         return 'Finished: its code is on main.';
+      case 'inbox':
+        return `In the inbox: proposed from outside the plan, not claimable until a human accepts it (python tasks.py accept ${t.id}), merges it or closes it.`
+          + (t.proposal ? ` Triage proposal: ${t.proposal}.` : ' No triage proposal yet.');
       case 'dropped':
-        return 'Not part of the plan any more.';
+        return t.closed ? `Closed from the inbox: ${t.closed}.` : 'Not part of the plan any more.';
       case 'stale':
         return `${t.owner} stopped renewing its lease, probably a crashed or sleeping laptop. Anyone may take it over and continue from its saved work.`;
       case 'hold':

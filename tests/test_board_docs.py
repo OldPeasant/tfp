@@ -12,6 +12,8 @@ sys.dont_write_bytecode = True
 
 TEMPLATES = SRC / "templates" / "claude-agents"
 INSTALLED = SRC / ".claude" / "agents"
+# Role prompts of runners (agents.py triage), not sub-agents of task sessions: not installed in .claude/agents/
+RUNNER_ROLES = {"triage.md"}
 # Paths into the board that only exist on main before `tasks.py board init`.
 TASK_PATH = re.compile(r"tasks/(<[^>`\s]*>|\{[^}`\s]*\}|\*\.md)")
 # A block mentioning such a path is fine only if it also says what happens on a migrated board.
@@ -143,7 +145,7 @@ class AgentFacingDocs(unittest.TestCase):
                 self.assertIn("`python tasks.py show <task-id>`", path.read_text(encoding="utf-8"))
 
     def test_installed_sub_agents_match_templates(self):
-        tmpl = {p.name: p.read_bytes() for p in TEMPLATES.glob("*.md")}
+        tmpl = {p.name: p.read_bytes() for p in TEMPLATES.glob("*.md") if p.name not in RUNNER_ROLES}
         inst = {p.name: p.read_bytes() for p in INSTALLED.glob("*.md")}
         self.assertEqual(sorted(inst), sorted(tmpl))
         for name in tmpl:

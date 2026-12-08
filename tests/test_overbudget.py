@@ -33,8 +33,11 @@ if "do NOT continue implementing" in prompt:  # over-budget review
     elif mode == "hold":
         tp("hold", tid, "which database? SPEC.md says nothing")
     result("reviewed")
-elif "You already own task `" in prompt:
+elif "You already own task `" in prompt:  # the runner claims a task itself, then resumes it in a session
     work(prompt.split("You already own task `")[1].split("`")[0])
+    if mode == "limit":
+        result(f"Claude AI usage limit reached|{int(time.time()) + 3600}", error=True)
+        sys.exit(1)
     result("worked")
 else:
     out = tp("claim")

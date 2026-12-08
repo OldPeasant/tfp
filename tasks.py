@@ -10,7 +10,7 @@ Leases: with TASK_LEASE=<seconds> set (agents.py does this), a claim records
 lease has expired is "stale" and can be claimed again (a takeover), so a crashed
 machine cannot block the board. Claims without TASK_LEASE (humans) never expire.
 """
-import argparse, atexit, calendar, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import argparse, atexit, calendar, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 if __name__ == "__main__" and os.name == "nt" and not sys.flags.utf8_mode:  # Windows: UTF-8 for files,
@@ -22,9 +22,13 @@ if __name__ == "__main__" and os.name == "nt" and not sys.flags.utf8_mode:  # Wi
 
 ROOT = Path(os.environ.get("TASKS_ROOT", ".")).resolve()
 DIR = ROOT / "tasks"
-STATUSES = ["todo", "in_progress", "done", "dropped"]
+# inbox (D13): proposed from outside the plan (`propose`), waits for a human to accept, merge or close it;
+# never offered or claimed. Accepted -> todo; merged or closed -> dropped, with the reason in `closed:`.
+INBOX = "inbox"
+STATUSES = [INBOX, "todo", "in_progress", "done", "dropped"]
 CLOSED = ("done", "dropped")  # finished for the board: nothing left to do
-COLORS = {"todo": "#e5e7eb", "in_progress": "#fde68a", "done": "#86efac", "dropped": "#f3f4f6"}
+COLORS = {INBOX: "#dbeafe", "todo": "#e5e7eb", "in_progress": "#fde68a", "done": "#86efac", "dropped": "#f3f4f6"}
+DEDUP_DAYS = 30  # a signature seen again within this many days of its item closing counts as that item (TASK_DEDUP_DAYS)
 FREEZE = "FROZEN"  # tasks/FROZEN holds the reason while the board is frozen (no new claims)
 # "- ASSUMPTION (<when> by <who>): <text>", reviewed: "- ASSUMPTION (<when> by <who>) [confirmed <when> by <who>]: ..."
 # or "... [rejected <when> by <who>: <note>]: ..." (`confirm` / `reject` rewrite the line, so the history stays)
@@ -36,6 +40,17 @@ LEASE_FMT = "%Y-%m-%dT%H:%M:%SZ"
 KINDS = ("feature", "bug", "chore", "infra", "incident", "proposal", "investigation")
 DEFAULT_KIND = "feature"
 DEFAULT_LEASE = 1200
+# Model-aware picking. A task's `difficulty:` (1-4, default 2) says which model it needs: 1 = mechanical (Haiku),
+# 2 = normal (Sonnet), 3 = hard (Opus), 4 = the best available model (Fable). An agent's models come from
+# AGENT_MODELS (set by agents.py; unset = every model, as for a human). A difficulty-4 task is reserved for
+# agents with a level-4 model while one is alive, unless it has been ready for RESERVE_GRACE seconds or has
+# RESERVE_DEPENDENTS or more open dependents: the critical path never waits for the scarce model for long.
+DIFFICULTIES = (1, 2, 3, 4)
+DEFAULT_DIFFICULTY = 2
+MODEL_LEVELS = {"haiku": 1, "sonnet": 2, "opus": 3, "fable": 4}  # a model name containing the key has that level
+RESERVE_GRACE = 30 * 60
+RESERVE_DEPENDENTS = 5
+RESERVE_ALIVE = 5 * 60  # a level-4 agent counts as alive while its status is at most this old (seconds)
 
 
 # ---------- model ----------
@@ -59,8 +74,25 @@ def parse_text(text, tid, path=None):
                 hold=meta.get("hold", ""), extended=meta.get("extended", ""), parent=meta.get("parent", ""),
                 releases=int(meta.get("releases") or 0), subtasks=meta.get("subtasks", ""),
                 quality=meta.get("quality", ""), quality_reason=meta.get("quality_reason", ""),
-                kind=meta.get("kind") or DEFAULT_KIND,
+                kind=meta.get("kind") or DEFAULT_KIND, difficulty=difficulty_of(meta.get("difficulty", "")),
+                difficulty_raw=meta.get("difficulty", ""),
+                # inbox items (D13): where they came from, dedup signatures, how often (and last) seen, the triage proposal,
+                # and for a closed one why (closed, closed_at, merged_into)
+                source=meta.get("source", ""), proposal=meta.get("proposal", ""),
+                signatures=[s.strip() for s in meta.get("signature", "").split(",") if s.strip()],
+                occurrences=int(meta.get("occurrences") or 0), closed=meta.get("closed", ""),
+                closed_at=meta.get("closed_at", ""), merged_into=meta.get("merged_into", ""),
+                last_seen=meta.get("last_seen", ""),
                 deps=deps, touches=touches, prio=int(meta.get("prio", "2") or 2), body=body)
+
+
+def difficulty_of(raw):
+    """The difficulty a `difficulty:` value means: 1-4, DEFAULT_DIFFICULTY when missing or invalid."""
+    try:
+        d = int(str(raw).strip())
+    except ValueError:
+        return DEFAULT_DIFFICULTY
+    return d if d in DIFFICULTIES else DEFAULT_DIFFICULTY
 
 
 def lease_end(t):
@@ -236,6 +268,8 @@ def problems(ts):
             out.append(f"{t['id']}: bad quality '{t['quality']}' (want required or exempt)")
         if t["quality"] == "exempt" and not t["quality_reason"]:
             out.append(f"{t['id']}: quality: exempt needs a quality_reason (why there is no code to review)")
+        if t["difficulty_raw"] and t["difficulty_raw"] not in map(str, DIFFICULTIES):
+            out.append(f"{t['id']}: bad difficulty '{t['difficulty_raw']}' (want 1, 2, 3 or 4)")
         if t["lease_until"] and lease_end(t) is None:
             out.append(f"{t['id']}: bad lease_until '{t['lease_until']}' (want {LEASE_FMT})")
         for d in t["deps"]:
@@ -278,6 +312,27 @@ def is_chore(t):
     return t.get("kind") == "chore"
 
 
+# D29: what is offered first, by kind. Lower class first; inside a class today's ranking (unblocks, prio, id).
+# A proposal is never offered or claimable for implementation: an agent may draft it, a human decides.
+KIND_CLASS = {"incident": 0, "bug": 1, "feature": 1, "investigation": 2, "infra": 2, "chore": 3}
+NOT_OFFERED = ("proposal",)
+
+
+def kind_class(t):
+    """The ranking class of t's kind (D29): incident 0, bug/feature 1, investigation/infra 2, chore 3."""
+    return KIND_CLASS.get(t.get("kind") or DEFAULT_KIND, KIND_CLASS[DEFAULT_KIND])
+
+
+def is_incident(t):
+    """Incidents are offered before anything else (D29), whatever else is ready."""
+    return t.get("kind") == "incident"
+
+
+def offerable(t):
+    """False for kinds that are never offered for implementation (a proposal: a human accepts or rejects it)."""
+    return t.get("kind") not in NOT_OFFERED
+
+
 def no_chores():
     """Why this agent may take no chore now (TASK_NO_CHORES, set by the runner, e.g. token budget), or ""."""
     return os.environ.get("TASK_NO_CHORES", "").strip()
@@ -285,27 +340,40 @@ def no_chores():
 
 def required_ready(ts):
     """Required (non-chore) tasks this machine could claim now."""
-    return [t for t in ts.values() if t["ready"] and not skipped(t) and not is_chore(t)]
+    return [t for t in ts.values() if t["ready"] and not skipped(t) and not is_chore(t) and offerable(t)]
 
 
 ACTIVE_WITHIN = 600  # an agent whose status branch was updated this recently (seconds) counts as active
 
 
-def active_agents():
-    """Agents running now, from the live status/<owner> branches (see agents.py): updated within ~10 min
-    and not stopped or finished."""
+def agent_statuses():
+    """The status.json of every agent with a status/<owner> branch on the remote (see agents.py), as fetched."""
     r = remote() or "origin"
     refs = git("for-each-ref", "--format=%(refname)", f"refs/remotes/{r}/status/", check=False).stdout.split()
-    n = 0
+    out = []
     for ref in refs:
         try:
             s = json.loads(git("show", f"{ref}:status.json", check=False).stdout)
-            fresh = time.time() - float(s.get("updated") or 0) <= ACTIVE_WITHIN
-        except (ValueError, TypeError, AttributeError):
+        except ValueError:
             continue
-        if fresh and s.get("state") not in ("stopped", "finished"):
-            n += 1
-    return n
+        if isinstance(s, dict):
+            out.append(s)
+    return out
+
+
+def is_live(s, within):
+    """True if an agent's status was updated within `within` seconds and it is not stopped or finished."""
+    try:
+        fresh = time.time() - float(s.get("updated") or 0) <= within
+    except (ValueError, TypeError):
+        return False
+    return fresh and s.get("state") not in ("stopped", "finished")
+
+
+def active_agents():
+    """Agents running now, from the live status/<owner> branches (see agents.py): updated within ~10 min
+    and not stopped or finished."""
+    return sum(1 for s in agent_statuses() if is_live(s, ACTIVE_WITHIN))
 
 
 def chore_cap(ts):
@@ -330,13 +398,110 @@ def chore_refusal(ts):
     return None
 
 
-def ranked(ts):
-    """Ready tasks, best first. A chore is offered only when no required task is ready (and never with
-    TASK_NO_CHORES), so a required task always ranks above every chore."""
-    r = [t for t in ts.values() if t["ready"] and not skipped(t)]
+def model_level(name):
+    """The level (1-4) of a model name ("sonnet", "claude-opus-5-5", "claude-fable-5-1"; a bare digit is a
+    level), else None."""
+    n = str(name).strip().lower()
+    if n in map(str, DIFFICULTIES):
+        return int(n)
+    return next((lv for key, lv in MODEL_LEVELS.items() if key in n), None)
+
+
+def agent_models():
+    """This agent's model names (AGENT_MODELS, comma-separated, set by agents.py), or None when unset: a
+    human (or an older runner) counts as having every model."""
+    raw = os.environ.get("AGENT_MODELS", "")
+    return [m.strip() for m in raw.split(",") if m.strip()] or None
+
+
+def model_levels(models):
+    """The sorted levels of `models`; None (every model) for None, an empty list or only unknown names."""
+    return sorted({lv for lv in map(model_level, models or []) if lv}) or None
+
+
+def ready_since(t):
+    """When t became ready (epoch), from git: the later of the commit that created t and the commit that marked
+    its last dependency done (or, if none says so, that last changed the dependency's file); a task can't be
+    ready before it exists. None if git doesn't know."""
+    ref = (board_loc() or [None])[0] or upstream() or "HEAD"
+
+    def at(*a):
+        out = git("log", ref, "-1", "--format=%ct", *a, check=False).stdout.split()
+        return int(out[0]) if out else None
+    times = [at("--diff-filter=A", "--", f"tasks/{t['id']}.md")]
+    times += [at("--fixed-strings", f"--grep=done: {d} by") or at("--", f"tasks/{d}.md") for d in t["deps"]]
+    return None if None in times else max(times)
+
+
+def strong_agents():
+    """Owners of live agents (status updated within RESERVE_ALIVE, not stopped or finished) with a level-4 model."""
+    return sorted(str(s.get("owner") or "?") for s in agent_statuses() if is_live(s, RESERVE_ALIVE)
+                  and isinstance(s.get("models"), list) and 4 in (model_levels(s["models"]) or []))
+
+
+def reserved(t, strong):
+    """True if difficulty-4 task t is kept for the level-4 agents `strong` (alive): it has neither waited
+    RESERVE_GRACE since it became ready nor RESERVE_DEPENDENTS open dependents."""
+    if t["difficulty"] < 4 or not strong or t["dependents"] >= RESERVE_DEPENDENTS:
+        return False
+    since = ready_since(t)
+    return since is not None and time.time() - since <= RESERVE_GRACE
+
+
+def fit_models(r, models, why=None):
+    """The tasks of `r` (ranked, best first) that an agent with `models` should take: difficulty at most its
+    strongest level + 1; at least its weakest level k (else k - 1, never lower), hardest first; a difficulty-4
+    task only while no level-4 agent is alive to take it (see reserved()). `why` (a list) gets one line per
+    kind of hidden task. With every model (levels None) r is returned unchanged."""
+    levels = model_levels(models)
+    if not levels:
+        return r
+    top, low, names = levels[-1], levels[0], ",".join(models)
+    hidden = {}
+
+    def hide(kind, t):
+        hidden.setdefault(kind, []).append(t["id"])
+    out = []
+    for t in r:
+        if t["difficulty"] > top + 1:
+            hide("hard", t)
+        else:
+            out.append(t)
+    strong = strong_agents() if top < 4 and any(t["difficulty"] == 4 and not is_incident(t) for t in out) else []
+    for t in [t for t in out if not is_incident(t) and reserved(t, strong)]:  # an incident waits for nobody
+        out.remove(t)
+        hide("reserved", t)
+    if low > 1:
+        # an incident is never left to weaker models, and does not decide which other tasks are
+        plain = [t for t in out if not is_incident(t)]
+        fit = [t for t in plain if t["difficulty"] >= low] or [t for t in plain if t["difficulty"] >= low - 1]
+        for t in plain:
+            if t not in fit:
+                hide("easy", t)
+        fit = [t for t in out if t in fit or is_incident(t)]
+        # stable: the kind class (D29) first, hardest first inside it, else the usual rank
+        out = sorted(fit, key=lambda t: (kind_class(t), -t["difficulty"]))
+    if why is not None:
+        for kind, ids in hidden.items():
+            n = f"{len(ids)} task{'s' * (len(ids) != 1)}"
+            why.append({"reserved": f"{n} reserved for fable agents ({', '.join(strong)})",
+                        "hard": f"{n} too hard for this agent's models ({names}): difficulty above {top + 1}",
+                        "easy": f"{n} left to weaker models (this agent's weakest model is level {low})"}[kind]
+                       + f": {', '.join(ids)}")
+    return out
+
+
+def ranked(ts, models=None, why=None):
+    """Ready tasks, best first. By kind class first (D29): incident > bug = feature > investigation = infra >
+    chore, then by unblocks, prio, id inside a class. A proposal is never offered. A chore is offered only when
+    no required task is ready (and never with TASK_NO_CHORES), so a required task always ranks above every
+    chore, whatever the difficulty. Then only the tasks that fit the agent's models (fit_models(); `models`
+    None: AGENT_MODELS, [] or unset: every model; an incident is never reserved or left to weaker models)."""
+    r = [t for t in ts.values() if t["ready"] and not skipped(t) and offerable(t)]
     if no_chores() or any(not is_chore(t) for t in r):
         r = [t for t in r if not is_chore(t)]
-    return sorted(r, key=lambda t: (is_chore(t), -t["dependents"], t["prio"], t["id"]))
+    r = sorted(r, key=lambda t: (kind_class(t), -t["dependents"], t["prio"], t["id"]))
+    return fit_models(r, agent_models() if models is None else models, why)
 
 
 def avoided():
@@ -345,14 +510,15 @@ def avoided():
     return {i.strip() for i in os.environ.get("TASK_AVOID", "").split(",") if i.strip()}
 
 
-def offered(ts):
+def offered(ts, why=None):
     """ranked(), with the tasks this agent should leave to others moved to the end: first those that
     touch the same files as a task someone is working on (conflicts), last the ones it gave up."""
     skip, who = avoided(), me()
-    r = ranked(ts)
+    r = ranked(ts, why=why)
     if any(is_chore(t) for t in r) and chore_refusal(ts):  # capacity reached: no chore to offer
         r = []  # ranked() offers chores only when nothing required is ready
-    return sorted(r, key=lambda t: (t["id"] in skip, bool(crowded(t, ts, who))))  # stable: keeps the rank otherwise
+    # stable: keeps the rank otherwise; an incident stays first (D29) even if crowded or given up
+    return sorted(r, key=lambda t: (not is_incident(t), t["id"] in skip, bool(crowded(t, ts, who))))
 
 
 # ---------- git ----------
@@ -988,7 +1154,8 @@ def write_new(a, p):
     exempt = f"quality: exempt\nquality_reason: {a.quality_exempt.strip()}\n" if a.quality_exempt else ""
     kind = new_kind(a)
     line = "" if kind == DEFAULT_KIND else f"kind: {kind}\n"  # no kind: is a feature (and reads as before)
-    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{line}{exempt}"
+    diff = f"difficulty: {a.difficulty}\n" if a.difficulty else ""
+    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{line}{exempt}{diff}"
              f"prio: {a.prio}\n---\n" + kind_template(kind))
 
 
@@ -1029,28 +1196,32 @@ def kind_filter(a, ts):
 
 def progress(ts):
     """Required progress, chores excluded: 'done/total' over the required tasks that weren't dropped."""
-    req = [t for t in ts.values() if not is_chore(t) and t["status"] != "dropped"]
+    req = [t for t in ts.values() if not is_chore(t) and t["status"] not in ("dropped", INBOX)]
     return f"{sum(t['status'] == 'done' for t in req)}/{len(req)}"
 
 
 def cmd_list(a):
     ts = analyze(load())
     shown = kind_filter(a, ts)
-    header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  {'KIND':13} TITLE"
+    header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} DIFF READY  {'KIND':13} TITLE"
     print(header)
+    inbox = [t for t in shown.values() if t["status"] == INBOX]  # not part of the plan yet: `inbox` lists them
     for chores in (False, True):
         items = [t for t in sorted(shown.values(), key=lambda t: (t["level"], -t["dependents"], t["id"]))
-                 if is_chore(t) == chores and not (a.status and t["status"] != a.status)]
+                 if is_chore(t) == chores and t["status"] != INBOX and not (a.status and t["status"] != a.status)]
         if chores:
             if not items:
                 break
             print(f"\nChores (optional, only taken when no required task is ready):\n{header}")
         for t in items:
             st = "HOLD" if t["hold"] else "stale" if t["stale"] else t["status"]
-            print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} "
+            print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} {t['difficulty']:<4} "
                   f"{'yes' if t['ready'] else '-':6} {t['kind']:13} {t['title']}")
         if not chores:
             print(f"\nrequired done: {progress(ts)}")
+    if inbox and a.status in (None, INBOX):
+        print(f"\ninbox ({len(inbox)}, waiting for a human: python tasks.py inbox): "
+              + ", ".join(t["id"] for t in sorted(inbox, key=lambda t: t["id"])))
 
 
 def cmd_next(a):
@@ -1058,15 +1229,18 @@ def cmd_next(a):
     if frozen():
         return print(f"FROZEN: {frozen()}\nThe board is frozen while humans change the plan: claim nothing new. "
                      "Finish a task you already own; otherwise stop.")
-    ts = analyze(load())
-    r, who = offered(ts), me()
+    ts, why = analyze(load()), []
+    r, who = offered(ts, why), me()
     if not r:
-        print("no ready tasks (all claimed, done, or blocked)")
+        print("no ready tasks (all claimed, done, or blocked)" if not why else "no ready task for this agent's models")
     for t in r[:a.n]:
         stale = f"  (stale: takeover from {t['owner']})" if t["stale"] else ""
         gave_up = "  (you gave it up: leave it to another agent if you can)" if t["id"] in avoided() else ""
         busy = "".join(f"  (same files as {o['id']}, in progress: {', '.join(p)})" for o, p in crowded(t, ts, who))
-        print(f"{t['id']:24} unblocks {t['dependents']:<3} prio {t['prio']}  {t['title']}{stale}{gave_up}{busy}")
+        print(f"{t['id']:24} unblocks {t['dependents']:<3} prio {t['prio']}  diff {t['difficulty']}  "
+              f"{t['title']}{stale}{gave_up}{busy}")
+    for w in why:
+        print(f"hidden: {w}")
 
 
 def cmd_claim(a):
@@ -1074,16 +1248,23 @@ def cmd_claim(a):
     if frozen() and not a.force:
         sys.exit(f"FROZEN: {frozen()}\nThe board is frozen while humans change the plan: claim nothing new, "
                  "stop. (Humans: --force claims anyway.)")
-    ts = analyze(load())
-    tid = a.id or (offered(ts)[0]["id"] if offered(ts) else None)
+    ts, why = analyze(load()), []
+    r = [] if a.id else offered(ts, why)  # by explicit id: no model filter, no reservation
+    tid = a.id or (r[0]["id"] if r else None)
     if not tid or tid not in ts:
-        sys.exit("no such / no ready task")
+        sys.exit("no such / no ready task" + "".join(f"\nhidden: {w}" for w in why))
     who = a.who or me()
     prev = {}
 
     def guard(t):
         if t["status"] == "dropped":
             return f"{tid} was dropped (the plan changed): pick another task: python tasks.py next"
+        if t["status"] == INBOX:  # also with --force: only a human's `accept` puts it on the plan
+            return (f"{tid} is in the inbox: not part of the plan until a human accepts it "
+                    f"(python tasks.py accept {tid}). Pick another task: python tasks.py next")
+        if not offerable(t) and not a.force:  # a human accepts or rejects a proposal, nobody implements it
+            return (f"{tid} is a {t['kind']}: never claimed for implementation; a human accepts or rejects it. "
+                    "Pick another task: python tasks.py next (Humans: --force claims it to draft its ADR.)")
         if t["status"] != "todo" and not t["stale"]:
             return (f"LOST RACE: {tid} is already {t['status']} (owner: {t['owner']}). "
                     "Pick another task: python tasks.py next")
@@ -1635,7 +1816,18 @@ def cmd_redo(a):
     if remote():
         delete_wip(a.id, b)  # the conflicting backup: its work is in the attempt now
     git("reset", "-q", "--hard", base)
-    _, err = update(a.id, f"redo: {a.id} attempt {n + 1} by {me()}", owned_by_me, attempts=n + 1)  # for the board
+    up = {}
+
+    def guard(t):  # the attempt failed on this model: the next one runs on a stronger one
+        err = owned_by_me(t)
+        if not err:
+            up.clear()
+            up.update(escalated(t))
+            if up:
+                set_fields(t, difficulty=up["difficulty"])
+        return err
+    _, err = update(a.id, f"redo: {a.id} attempt {n + 1} by {me()}", guard, attempts=n + 1,  # for the board
+                    append=lambda t: f"- redo by {me()}: attempt {n + 1}" + (f" {up['line']}" if up else ""))
     ref = f"{remote()}/{b}" if remote() else b
     if err:
         sys.exit(f"REFUSED: {err}. Your attempt is saved as {ref}; the task is no longer yours: stop working on it.")
@@ -1712,9 +1904,20 @@ def save_work(tid):
     return ts
 
 
+def escalated(t):
+    """Fields that raise t's difficulty by one (max 4) after a failed attempt (a counted release, a redo), so
+    the next attempt runs on a stronger model; `line` says so for the task's log. {} if it is 4 already."""
+    d = t["difficulty"]
+    return {} if d >= max(DIFFICULTIES) else dict(difficulty=d + 1, line=f"(difficulty {d} -> {d + 1})")
+
+
 def give_back(tid, verb, note, force=False, count=True, extra=None, **fields):
     """Release a task (status todo, no owner) with a note. Counts releases: the MAX_RELEASES-th puts
     the task on hold, so a task nobody can finish stops bouncing between agents."""
+    inbox = (f"REFUSED: {tid} is in the inbox, not claimed work: only a human's accept puts it on the plan "
+             f"(python tasks.py inbox: accept, merge or close it)")
+    if load().get(tid, {}).get("status") == INBOX:  # before save_work: an inbox item has no work to save
+        sys.exit(inbox)
     save_work(tid)
     held = {}
 
@@ -1722,17 +1925,25 @@ def give_back(tid, verb, note, force=False, count=True, extra=None, **fields):
         n = t["releases"] + (1 if count else 0)
         auto = count and not fields.get("hold") and n >= MAX_RELEASES
         held["auto"] = auto
-        return dict(fields, releases=n, **({"hold": f"given back {n} times; last: {note}"[:200]} if auto else {}))
+        up = escalated(t) if verb == "release" and count else {}  # it failed on this model: a stronger one next
+        held["line"] = up.pop("line", "")
+        return dict(fields, releases=n, **up, **({"hold": f"given back {n} times; last: {note}"[:200]} if auto else {}))
 
     def guard(t):
+        if t["status"] == INBOX:  # not even with --force: it would land on the plan (todo) without accept
+            return inbox
         err = None if force else owned_by_me(t)
         if not err:
             set_fields(t, **fields_for(t))
         return err
-    t, err = update(tid, f"{verb}: {tid} by {me()}", guard, append=f"- {verb} by {me()}: {note}" if note else None,
+
+    def line(t):
+        text = " ".join(filter(None, (note, held.get("line"))))
+        return f"- {verb} by {me()}: {text}" if text else None
+    t, err = update(tid, f"{verb}: {tid} by {me()}", guard, append=line,
                     extra=extra, status="todo", owner="", lease_until="", extended="")
     if err:
-        sys.exit(f"REFUSED: {err}. Use --force for someone else's task.")
+        sys.exit(err if err == inbox else f"REFUSED: {err}. Use --force for someone else's task.")
     if held.get("auto"):
         print(f"ON HOLD {tid}: given back {MAX_RELEASES} times, a human has to look at it (tasks.py unhold)")
     return t
@@ -1782,8 +1993,12 @@ def parse_split(text):
         if not m:
             sys.exit(f"bad section header '## {head}': want '## <id>: <title>' (id: a-z, 0-9, -)")
         deps = re.search(r"^deps:\s*(.*)$", body, re.M)
-        body = re.sub(r"^deps:.*\n?", "", body, flags=re.M).strip()
+        diff = re.search(r"^difficulty:\s*(.*?)\s*$", body, re.M)
+        if diff and diff.group(1) not in map(str, DIFFICULTIES):
+            sys.exit(f"bad 'difficulty: {diff.group(1)}' in section '{m.group(1)}': want 1, 2, 3 or 4")
+        body = re.sub(r"^(deps|difficulty):.*\n?", "", body, flags=re.M).strip()
         subs.append(dict(id=m.group(1), title=m.group(2).strip(), body=body,
+                         difficulty=int(diff.group(1)) if diff else None,
                          deps=[d.strip() for d in deps.group(1).split(",") if d.strip()] if deps else []))
     return subs
 
@@ -1819,7 +2034,9 @@ def cmd_split(a):
             crit = f"\n## Acceptance criteria\n- [{crit.rstrip()}\n" if crit else ""
             # subtasks keep the kind (a split chore stays optional work); a feature needs no kind: line
             kind = "" if t["kind"] == DEFAULT_KIND else f"kind: {t['kind']}\n"
-            write(p, f"---\ntitle: {s['title']}\nstatus: todo\nowner:\ndeps: [{deps}]\n{kind}prio: {t['prio']}\n"
+            diff = s["difficulty"] or t["difficulty"]  # the parent's, unless the split file says otherwise
+            write(p, f"---\ntitle: {s['title']}\nstatus: todo\nowner:\ndeps: [{deps}]\n{kind}difficulty: {diff}\n"
+                     f"prio: {t['prio']}\n"
                      f"parent: {a.id}\n---\n## Goal\nPart of `{a.id}` ({t['title']}), which was split.\n"
                      f"{goal.strip()}\n{crit}\n## Notes\n- Work done on `{a.id}` before the split is on "
                      f"`origin/{wip_branch(a.id)}` (if it exists): merge it first if your part builds on it.\n")
@@ -1841,6 +2058,7 @@ def cmd_drop(a):
         sys.exit(f"no such task: {a.id}")
     if ts[a.id]["status"] == "in_progress" and ts[a.id]["owner"] == me():
         save_work(a.id)  # my unpushed commits go to wip/<id>, not main
+    stamp = time.strftime(LEASE_FMT, time.gmtime())  # when it closed: the dedup window counts from here
 
     def guard(t):
         if t["status"] == "done":
@@ -1851,9 +2069,11 @@ def cmd_drop(a):
         if t["status"] == "in_progress" and t["owner"] != me() and not t["stale"] and not a.force:
             return (f"REFUSED: {a.id} is in progress (owner: {t['owner']}). --force drops it anyway: that "
                     f"agent stops within ~5 min, its work stays on {wip_branch(a.id)}")
+        if t["status"] == INBOX:  # closed from the inbox, like `close`: undrop puts it back there, not on the plan
+            set_fields(t, closed=one_line(f"dropped: {a.note}"), proposal="")
         return None
     _, err = update(a.id, f"drop: {a.id} by {me()}", guard, append=f"- dropped by {me()}: {a.note}",
-                    status="dropped", owner="", lease_until="", hold="", extended="")
+                    status="dropped", owner="", lease_until="", hold="", extended="", closed_at=stamp)
     if err:
         sys.exit(err)
     print(f"DROPPED {a.id}")
@@ -1866,12 +2086,22 @@ def cmd_drop(a):
 
 
 def cmd_undrop(a):
+    back = []
+
+    def extra(t):  # a closed, merged or dropped inbox item goes back to the inbox: only `accept` puts it on the plan
+        if t["closed"]:
+            set_fields(t, status=INBOX, closed="", closed_at="", merged_into="")
+            back.append(1)
+        elif t["closed_at"]:
+            set_fields(t, closed_at="")
+        return []
     _, err = update(a.id, f"undrop: {a.id} by {me()}",
                     lambda t: None if t["status"] == "dropped" else f"{a.id} is {t['status']}, not dropped",
-                    append=f"- undropped by {me()}: {a.note}" if a.note else None, status="todo", releases=0)
+                    append=f"- undropped by {me()}: {a.note}" if a.note else None, extra=extra, status="todo", releases=0)
     if err:
         sys.exit(err)
-    print(f"UNDROPPED {a.id}: back on the board; earlier work (if any) is on {wip_branch(a.id)}")
+    print(f"UNDROPPED {a.id}: back in the inbox (python tasks.py inbox)" if back else
+          f"UNDROPPED {a.id}: back on the board; earlier work (if any) is on {wip_branch(a.id)}")
 
 
 def cmd_freeze(a):
@@ -1885,6 +2115,341 @@ def cmd_freeze(a):
 
 def cmd_unfreeze(a):
     print("UNFROZEN: agents claim tasks again" if set_frozen(None) else "not frozen")
+
+
+# ---------- inbox (D13): proposed from outside the plan, confirmed by a human ----------
+ID_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def one_line(s):
+    return " ".join((s or "").split())
+
+
+def when_now():
+    return time.strftime("%Y-%m-%d %H:%M%z")
+
+
+def dedup_days():
+    try:
+        return float(os.environ.get("TASK_DEDUP_DAYS", "") or DEDUP_DAYS)
+    except ValueError:
+        sys.exit(f"TASK_DEDUP_DAYS must be a number of days, not '{os.environ['TASK_DEDUP_DAYS']}'")
+
+
+def closed_time(t):
+    """When a done/dropped item closed (epoch s): its closed_at (close, merge, drop), else the time of the
+    commit that closed it (`done: <id> ...`, `drop: <id> ...`), else of the last commit of its file that
+    was no occurrence (`seen:`): occurrences must not move the dedup window. None if unknown."""
+    try:
+        return calendar.timegm(time.strptime(t["closed_at"], LEASE_FMT))
+    except ValueError:
+        pass
+    ref = (board_loc() or ["HEAD"])[0]
+    out = git("log", "-1", "--format=%ct", "-E", f"--grep=^(done|drop): {t['id']} ", ref, check=False).stdout.strip()
+    if out.isdigit():
+        return int(out)
+    log = git("log", "--format=%ct %s", ref, "--", f"tasks/{t['id']}.md", check=False).stdout.splitlines()
+    out = next((line.split(" ", 1)[0] for line in log if not line.partition(" ")[2].startswith("seen: ")), "")
+    return int(out) if out.isdigit() else None
+
+
+def dedup_match(ts, sig):
+    """The item a signature belongs to: an open one (inbox, todo, in progress) first, else the one closed
+    most recently within TASK_DEDUP_DAYS (default 30). None: it is new (or its item closed long ago)."""
+    hits = [t for t in ts.values() if sig in t["signatures"]]
+    live = sorted((t for t in hits if t["status"] not in CLOSED), key=lambda t: (t["status"] != INBOX, t["id"]))
+    if live:
+        return live[0]
+    since = time.time() - dedup_days() * 86400
+    recent = [(ct, t["id"]) for t in hits if t["status"] in CLOSED for ct in [closed_time(t)] if ct and ct >= since]
+    return ts[max(recent)[1]] if recent else None
+
+
+def parse_proposal(text):
+    """A stored triage proposal -> dict(action=accept|merge|close, ...); {} if none. Stored as one line:
+    `accept kind=bug prio=1 deps=a,b`, `merge <id>` or `close <reason>`."""
+    verb, _, rest = (text or "").strip().partition(" ")
+    if verb == "accept":
+        out = dict(action="accept")
+        for tok in rest.split():
+            k, _, v = tok.partition("=")
+            if k in ("kind", "prio", "deps"):
+                out[k] = v
+        return out
+    if verb == "merge":
+        return dict(action="merge", into=rest.strip())
+    if verb == "close":
+        return dict(action="close", reason=rest.strip())
+    return {}
+
+
+def accept_fields(kind, prio, deps, ts, tid):
+    """Validated (kind, prio, deps) for accepting tid, or exits with what is wrong."""
+    if kind not in KINDS:
+        sys.exit(f"unknown kind '{kind}': want one of {', '.join(KINDS)}")
+    try:
+        prio = int(prio)
+    except (TypeError, ValueError):
+        sys.exit(f"prio must be a number, not '{prio}'")
+    deps = [d.strip() for d in (deps or "").split(",") if d.strip()]
+    bad = [d for d in deps if d not in ts or d == tid]
+    if bad:
+        sys.exit(f"unknown dependency: {', '.join(bad)}")
+    off = [f"{d} ({ts[d]['status']})" for d in deps if ts[d]["status"] in (INBOX, "dropped")]
+    if off:  # it could never become ready: an inbox item isn't on the plan, a dropped one never gets done
+        sys.exit(f"REFUSED: dependency not on the plan: {', '.join(off)}")
+    return kind, prio, deps
+
+
+def publish_file(p, msg):
+    """Commit one new or changed task file (this process's board copy, or tasks/) and push it like update()
+    does. True: recorded; False: the push lost a race (the caller re-reads and retries)."""
+    if board_loc():
+        return publish_board([str(p)], msg)
+    if upstream():
+        return publish([str(p)], msg)
+    git("add", str(p))  # a clone without a remote: a local commit, as update() does
+    git("commit", "-qm", msg, "--", str(p))
+    return True
+
+
+def cmd_propose(a):
+    """A new item from outside the plan (a scanner, an ops agent, a person): it waits in the inbox until a
+    human accepts it. A signature already on an open or recently closed item adds an occurrence there."""
+    if not ID_RE.fullmatch(a.id):
+        sys.exit(f"bad id '{a.id}': use a-z, 0-9 and -")
+    kind = (a.kind or DEFAULT_KIND).strip()
+    if kind not in KINDS:
+        sys.exit(f"unknown kind '{kind}': want one of {', '.join(KINDS)}")
+    sig, source, title, who = one_line(a.signature), one_line(a.source), one_line(a.title), me()
+    if "," in sig:
+        sys.exit("a signature can't contain ',' (e.g. GHSA-xxxx:lodash)")
+    if not title:
+        sys.exit("the title is empty")
+    for _ in range(5):
+        sync()
+        ts = analyze(load())
+        m = dedup_match(ts, sig) if sig else None
+        if m:
+            return seen_again(m, sig, source, a.id)
+        if a.id in ts:
+            sys.exit(f"exists: {a.id} is {ts[a.id]['status']} (a new item needs another id)")
+        p = DIR / f"{a.id}.md"
+        DIR.mkdir(exist_ok=True)
+        line = "" if kind == DEFAULT_KIND else f"kind: {kind}\n"
+        write(p, f"---\ntitle: {title}\nstatus: {INBOX}\nowner:\ndeps: []\n{line}prio: 2\n"
+                 + (f"source: {source}\n" if source else "") + (f"signature: {sig}\n" if sig else "")
+                 + f"occurrences: 1\n---\n" + kind_template(kind) + f"- PROPOSED ({when_now()} by {who})"
+                 + (f": {source}" if source else "") + "\n")
+        if publish_file(p, f"propose: {a.id} by {who}"):
+            return print(f"PROPOSED {a.id}: in the inbox until a human accepts it (python tasks.py inbox)")
+        if refused():
+            push_failed(a.id, "Could not add the item to the inbox: the remote refuses the push.")
+        if not lost_race():
+            time.sleep(RETRY_PAUSE)
+    if not lost_race():  # failed 5 times, not because others pushed in between (as cmd_new)
+        push_failed(a.id, f"Could not add {a.id} to the inbox: the push keeps failing (network, the remote?). "
+                    "Nothing changed on the board.")
+    sys.exit(f"BUSY: could not add {a.id} to the inbox: {RACE_HINT} 5 times; try again.")
+
+
+def seen_again(m, sig, source, proposed_as):
+    """Dedup: the signature belongs to m. Count one more occurrence on m; a closed m stays closed."""
+    stamp = time.strftime(LEASE_FMT, time.gmtime())
+    count = []
+
+    def extra(t):
+        count.append(max(t["occurrences"], 1) + 1)  # an item without occurrences: it was seen once
+        set_fields(t, occurrences=count[-1], last_seen=stamp)
+        return []
+    note = f"{source} " if source else ""
+    t, err = update(m["id"], f"seen: {m['id']} by {me()}", lambda t: None, extra=extra,
+                    append=f"- OCCURRENCE ({when_now()} by {me()}): {note}(signature {sig}, proposed as {proposed_as})")
+    if err:
+        sys.exit(err)
+    state = (f"closed: {t['closed']}; it stays closed" if t["closed"] else
+             f"{t['status']}, merged into {t['merged_into']}" if t["merged_into"] else t["status"])
+    print(f"DUPLICATE: signature {sig} is {m['id']} ({state}). Recorded occurrence {count[-1]}; no new item.")
+
+
+# Agent sessions (agents.py: the task runners and the triage runner) carry this variable. accept, merge and close
+# refuse to run with it: a human confirms the triage agent's proposals (D13). A guard against mistakes, not
+# security: an agent could unset it (real enforcement: the sandbox, phase 2, and roles, phase 3).
+AGENT_SESSION = "TASK_AGENT_SESSION"
+URGENT_RE = re.compile(r"\s*URGENT\b", re.I)  # scan.py marks critical findings `URGENT: ...` (D26)
+
+
+def human_only(cmd):
+    who = os.environ.get(AGENT_SESSION, "").strip()
+    if who:
+        sys.exit(f"REFUSED: `{cmd}` is for a human, and this runs inside an agent session ({AGENT_SESSION}={who}). "
+                 f"Agents only propose: python tasks.py triage <id> accept|merge|close ...")
+
+
+def is_urgent(t):
+    """An inbox item to triage before the others: its title starts with URGENT (critical advisories)."""
+    return bool(URGENT_RE.match(t["title"]))
+
+
+def triage_queue(ts):
+    """Inbox items without a triage proposal, in the order to triage them: urgent first, then the most often
+    seen, then by id."""
+    return sorted((t for t in ts.values() if t["status"] == INBOX and not t["proposal"].strip()),
+                  key=lambda t: (not is_urgent(t), -t["occurrences"], t["id"]))
+
+
+def inbox_guard(tid):
+    def guard(t):
+        if t["status"] != INBOX:
+            return f"REFUSED: {tid} is {t['status']}, not in the inbox" + (f" (closed: {t['closed']})" if t["closed"] else "")
+        return None
+    return guard
+
+
+def cmd_triage(a):
+    """Store a triage proposal on an inbox item (the triage agent's output). It changes nothing else: a
+    human confirms it with accept / merge / close."""
+    ts = analyze(load())
+    if a.id not in ts:
+        sys.exit(f"no such task: {a.id}")
+    if a.action == "accept":
+        t = ts[a.id]
+        kind, prio, deps = accept_fields(a.kind or t["kind"], a.prio if a.prio is not None else t["prio"], a.deps, ts, a.id)
+        text = f"accept kind={kind} prio={prio}" + (f" deps={','.join(deps)}" if deps else "")
+    elif a.action == "merge":
+        into = (a.target or "").strip()
+        if not into or into not in ts or into == a.id:
+            sys.exit(f"merge needs an existing other item to merge into: triage {a.id} merge <id>")
+        if ts[into]["status"] == "dropped":  # the same rule as `merge`, which would refuse to confirm it
+            sys.exit(f"REFUSED: {into} is dropped" + (f" ({ts[into]['closed']})" if ts[into]["closed"] else "")
+                     + ": propose a merge into an open or done item, or close this one")
+        text = f"merge {into}"
+    else:
+        reason = one_line(a.reason or a.target)
+        if not reason:
+            sys.exit(f"close needs a reason: triage {a.id} close --reason \"<why no action>\"")
+        text = f"close {reason}"
+    note = one_line(a.note)
+    _, err = update(a.id, f"triage: {a.id} by {me()}", inbox_guard(a.id), proposal=text,
+                    append=f"- TRIAGE ({when_now()} by {me()}): {text}" + (f" -- {note}" if note else ""))
+    if err:
+        sys.exit(err)
+    print(f"PROPOSED for {a.id}: {text} (a human confirms: python tasks.py inbox)")
+
+
+def cmd_inbox(a):
+    """Inbox items waiting for a human, each with its triage proposal (--all: also the closed ones)."""
+    if a.pull:
+        sync()
+    ts = analyze(load())
+    if a.queue:  # for the triage runner (agents.py triage): the ids waiting for a proposal, urgent first
+        for t in triage_queue(ts):
+            print(t["id"])
+        return
+    items = sorted((t for t in ts.values() if t["status"] == INBOX), key=lambda t: (-t["occurrences"], t["id"]))
+    print(f"inbox ({len(items)})" + (": nothing waits for a human" if not items else ""))
+    for t in items:
+        p = parse_proposal(t["proposal"])
+        triage = re.findall(r"^- TRIAGE \((.+?) by ([^)]+)\): (.*)$", t["body"], re.M)
+        last = f" (last {t['last_seen']})" if t["last_seen"] else ""  # the latest duplicate (seen_again)
+        print(f"\n{t['id']}  [{t['kind']}]{'  URGENT' if is_urgent(t) else ''}  seen {max(t['occurrences'], 1)}x{last}  {t['title']}")
+        if t["source"]:
+            print(f"  source:    {t['source']}")
+        if t["signatures"]:
+            print(f"  signature: {', '.join(t['signatures'])}")
+        if p:
+            by = ""
+            if triage:  # the last TRIAGE line is `<proposal>[ -- <note>]`; the proposal itself may contain ' -- '
+                rest = triage[-1][2]
+                head = t["proposal"] + " -- "
+                note = rest[len(head):] if rest.startswith(head) else ""
+                by = f" (by {triage[-1][1]}{': ' + note if note else ''})"
+            print(f"  proposal:  {t['proposal']}{by}")
+            q = shlex.quote  # the reason comes from outside (finding text, via the triage agent): never shell syntax
+            cmd = {"accept": f"accept {q(t['id'])}", "merge": f"merge {q(t['id'])} {q(p.get('into', ''))}",
+                   "close": f"close {q(t['id'])} --reason {q(p.get('reason', ''))}"}[p["action"]]
+            print(f"  confirm:   python tasks.py {cmd}")
+        else:
+            print(f"  proposal:  none yet (accept {t['id']} / merge {t['id']} <into> / close {t['id']} --reason ...)")
+    if a.all:
+        closed = sorted((t for t in ts.values() if t["closed"]), key=lambda t: (t["closed_at"], t["id"]), reverse=True)
+        print(f"\nclosed ({len(closed)}):" if closed else "\nclosed: none")
+        for t in closed:
+            print(f"  {t['id']}  {t['closed_at'] or '?'}  seen {max(t['occurrences'], 1)}x  {t['closed']}  -- {t['title']}")
+
+
+def cmd_accept(a):
+    """A human puts an inbox item on the plan (todo), with the triage proposal's kind/prio/deps unless
+    overridden here."""
+    human_only("accept")
+    ts = analyze(load())
+    if a.id not in ts:
+        sys.exit(f"no such task: {a.id}")
+    t = ts[a.id]
+    p = parse_proposal(t["proposal"])
+    pa = p if p.get("action") == "accept" else {}
+    kind, prio, deps = accept_fields(a.kind or pa.get("kind") or t["kind"],
+                                     a.prio if a.prio is not None else pa.get("prio") or t["prio"],
+                                     a.deps if a.deps is not None else pa.get("deps", ""), ts, a.id)
+    over = [] if not p or p["action"] == "accept" else [f"proposal was: {t['proposal']}"]
+    over += [f"{k} {v}" for k, v in (("kind", a.kind), ("prio", a.prio), ("deps", a.deps)) if v is not None]
+    _, err = update(a.id, f"accept: {a.id} by {me()}", inbox_guard(a.id),
+                    append=f"- ACCEPTED ({when_now()} by {me()}): kind {kind}, prio {prio}, deps "
+                           f"{','.join(deps) or '-'}" + (f" (overrides: {'; '.join(over)})" if over else ""),
+                    status="todo", kind=kind, prio=prio, deps=f"[{', '.join(deps)}]", proposal="")
+    if err:
+        sys.exit(err)
+    print(f"ACCEPTED {a.id}: todo, kind {kind}, prio {prio}" + (f", deps {', '.join(deps)}" if deps else ""))
+
+
+def cmd_merge(a):
+    """A human merges an inbox item into another item: it closes (dropped, `merged_into`), and the other
+    one takes over its signatures and occurrences, so dedup finds the other one from now on."""
+    human_only("merge")
+    if a.id == a.into:
+        sys.exit("can't merge an item into itself")
+    stamp = time.strftime(LEASE_FMT, time.gmtime())
+
+    def guard(t):
+        target = load().get(a.into)  # the same fresh board update() just loaded
+        if not target:
+            return f"no such task: {a.into}"
+        if target["status"] == "dropped":
+            return (f"REFUSED: {a.into} is dropped" + (f" ({target['closed']})" if target["closed"] else "")
+                    + ": merge into an open or done item, or close this one")
+        return inbox_guard(a.id)(t)
+
+    def extra(t):
+        target = parse(DIR / f"{a.into}.md")
+        sigs = target["signatures"] + [s for s in t["signatures"] if s not in target["signatures"]]
+        fields = dict(occurrences=max(target["occurrences"], 1) + max(t["occurrences"], 1))
+        if sigs:
+            fields["signature"] = ", ".join(sigs)
+        set_fields(target, **fields)
+        write(target["path"], target["path"].read_text().rstrip("\n") +
+              f"\n- MERGED ({when_now()} by {me()}): {a.id} ({t['title']}), seen {max(t['occurrences'], 1)}x\n")
+        return [target["path"]]
+    _, err = update(a.id, f"merge: {a.id} by {me()} into {a.into}", guard, extra=extra,
+                    append=f"- MERGED ({when_now()} by {me()}) into {a.into}", status="dropped",
+                    closed=f"merged into {a.into}", closed_at=stamp, merged_into=a.into, proposal="")
+    if err:
+        sys.exit(err)
+    print(f"MERGED {a.id} into {a.into}")
+
+
+def cmd_close(a):
+    """A human closes an inbox item with a reason (no action needed). The reason stays on the item, and a
+    signature seen again within TASK_DEDUP_DAYS counts there instead of opening a new item."""
+    human_only("close")
+    reason = one_line(a.reason)
+    if not reason:
+        sys.exit("--reason is empty: say why no action is needed")
+    _, err = update(a.id, f"close: {a.id} by {me()}", inbox_guard(a.id),
+                    append=f"- CLOSED ({when_now()} by {me()}): {reason}", status="dropped", closed=reason,
+                    closed_at=time.strftime(LEASE_FMT, time.gmtime()), proposal="")
+    if err:
+        sys.exit(err)
+    print(f"CLOSED {a.id}: {reason}")
 
 
 def cmd_assume(a):
@@ -2032,6 +2597,8 @@ def cmd_graph(a):
         sync()
     ts = analyze(load())
     shown = kind_filter(a, ts)  # BOARD.md only: board.html always shows the whole board
+    inbox = sorted((t for t in shown.values() if t["status"] == INBOX), key=lambda t: (-t["occurrences"], t["id"]))
+    shown = {i: t for i, t in shown.items() if t["status"] != INBOX}  # not on the plan yet: a section of its own
     # Mermaid (renders on GitHub / GitLab)
     md = ["# Task board" + (f" ({a.kind} only)" if a.kind else ""), "", "```mermaid", "graph LR"]
     for t in shown.values():
@@ -2051,10 +2618,18 @@ def cmd_graph(a):
             if not items:
                 break
             md += ["", "## Chores", "", "Optional extras, only taken when no required task is ready.", ""]
-        md += ["| Task | Status | Owner | Unblocks | Ready | Kind |", "|---|---|---|---|---|---|"]
+        md += ["| Task | Status | Owner | Unblocks | Difficulty | Ready | Kind |", "|---|---|---|---|---|---|---|"]
         for t in items:
-            md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | "
+            md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | {t['difficulty']} | "
                       f"{'yes' if t['ready'] else ''} | {t['kind']} |")
+    md += ["", f"## Inbox ({len(inbox)})", "", "Proposed from outside the plan: not claimable until a human accepts "
+           "them (`python tasks.py inbox`).", ""]
+    if inbox:
+        md += ["| Item | Kind | Seen | Proposal | Title |", "|---|---|---|---|---|"]
+        md += [f"| {t['id']} | {t['kind']} | {max(t['occurrences'], 1)} | {t['proposal'].replace('|', '/') or '-'} | "
+               f"{t['title'].replace('|', '/')} |" for t in inbox]
+    else:
+        md.append("Empty.")
     (ROOT / "BOARD.md").write_text("\n".join(md) + "\n")
     board().write(sys.modules[__name__], ROOT / "board.html", board_name() or "HEAD", ts=ts)
     print("wrote BOARD.md and board.html")
@@ -2153,6 +2728,8 @@ def main():
                    "starts with the kind's template (templates/kinds/<kind>.md)")
     s.add_argument("--chore", action="store_true", help="same as --kind chore: optional extra work (more tests, "
                    "a small behaviour-preserving refactor), only offered when no required task is ready")
+    s.add_argument("--difficulty", type=int, choices=DIFFICULTIES, help="1 mechanical (Haiku), 2 normal (Sonnet, "
+                   "the default), 3 hard (Opus), 4 needs the best available model (Fable)")
     s.set_defaults(f=cmd_new)
     s = sp.add_parser("list"); s.add_argument("--status"); s.add_argument("--kind", help="only this kind")
     s.set_defaults(f=cmd_list)
@@ -2185,6 +2762,29 @@ def main():
     s = sp.add_parser("freeze", help="no new claims until unfreeze (while humans change the plan)")
     s.add_argument("reason"); s.set_defaults(f=cmd_freeze)
     sp.add_parser("unfreeze").set_defaults(f=cmd_unfreeze)
+    s = sp.add_parser("propose", help="add an item from outside the plan to the inbox (a human accepts it); a "
+                      "signature already on an open or recently closed item adds an occurrence there instead")
+    s.add_argument("id"); s.add_argument("title")
+    s.add_argument("--kind", help=f"suggested kind: {', '.join(KINDS)} (default {DEFAULT_KIND})")
+    s.add_argument("--source", help="where it comes from (scanner, report, link)")
+    s.add_argument("--signature", help="dedup key, e.g. <advisory>:<package>"); s.set_defaults(f=cmd_propose)
+    s = sp.add_parser("triage", help="store a triage proposal on an inbox item (a human confirms it)")
+    s.add_argument("id"); s.add_argument("action", choices=["accept", "merge", "close"])
+    s.add_argument("target", nargs="?", help="merge: the item to merge into")
+    s.add_argument("--kind"); s.add_argument("--prio", type=int); s.add_argument("--deps", help="comma-separated")
+    s.add_argument("--reason", help="close: why no action is needed"); s.add_argument("--note", help="why (shown in inbox)")
+    s.set_defaults(f=cmd_triage)
+    s = sp.add_parser("inbox", help="items waiting for a human, with their triage proposals")
+    s.add_argument("--all", action="store_true", help="also closed items and their reasons")
+    s.add_argument("--queue", action="store_true", help="only the ids still waiting for a triage proposal, urgent first")
+    s.add_argument("--pull", action="store_true"); s.set_defaults(f=cmd_inbox)
+    s = sp.add_parser("accept", help="(human) put an inbox item on the plan as todo, as proposed unless overridden")
+    s.add_argument("id"); s.add_argument("--kind"); s.add_argument("--prio", type=int)
+    s.add_argument("--deps", help="comma-separated ('' for none)"); s.set_defaults(f=cmd_accept)
+    s = sp.add_parser("merge", help="(human) merge an inbox item into another item (duplicate)")
+    s.add_argument("id"); s.add_argument("into"); s.set_defaults(f=cmd_merge)
+    s = sp.add_parser("close", help="(human) close an inbox item: no action, with the reason (dedup keeps it)")
+    s.add_argument("id"); s.add_argument("--reason", required=True); s.set_defaults(f=cmd_close)
     s = sp.add_parser("assume", help="record an assumption taken without a human, for later review")
     s.add_argument("id"); s.add_argument("text"); s.set_defaults(f=cmd_assume)
     s = sp.add_parser("verify", help="tick an acceptance criterion with its evidence (no n: list them)")

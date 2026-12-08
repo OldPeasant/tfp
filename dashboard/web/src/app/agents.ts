@@ -17,7 +17,7 @@ const STATE_HELP: Record<string, string> = {
   nostatus: 'a human, or an old runner',
 };
 
-interface Card { owner: string; host: string; name: string; state: string; task: string | null; doing: string | null; at: number | null; done: number; limits: Limits | null }
+interface Card { owner: string; host: string; name: string; state: string; task: string | null; doing: string | null; at: number | null; done: number; limits: Limits | null; models: string[] }
 
 const WINDOWS: [keyof Limits, string, string][] = [
   ['five_hour', '5h', 'five-hour'],
@@ -108,6 +108,7 @@ export class LimitsView {
               } @else if (a.last_log) {
                 <p class="doing mono muted">{{ a.last_log }}</p>
               }
+              @if (a.status?.models?.length) { <p class="muted small">models {{ a.status!.models!.join(', ') }}</p> }
               <tf-limits [limits]="a.status?.limits" />
               <div class="btns small">
                 <button class="btn ghost" (click)="toggleLog(a.name)">{{ open() === a.name ? 'Hide log' : 'Show log' }}</button>
@@ -155,6 +156,7 @@ export class LimitsView {
               <p class="task-line"><button class="link" (click)="ui.open(c.task)">{{ c.task }}</button> {{ store.byId().get(c.task)?.title }}</p>
             }
             @if (c.doing) { <p class="doing mono">{{ c.doing }}</p> }
+            @if (c.models.length) { <p class="muted small">models {{ c.models.join(', ') }}</p> }
             <tf-limits [limits]="c.limits" />
             <p class="muted small">{{ c.done }} done@if (c.at) { · updated {{ c.at | ago: store.now() }} }</p>
           </article>
@@ -195,7 +197,7 @@ export class AgentsView {
         if (a.live && !['stopped', 'finished', 'blocked'].includes(state) && now - a.updated > b.offline_after) state = 'offline';
         const task = active.get(a.owner) ?? null;
         const quiet = ['stopped', 'finished', 'offline'].includes(state);
-        return { owner: a.owner, ...splitOwner(a.owner), state, task, doing: a.live && !quiet ? a.doing : null, at: a.doing_at || a.updated || null, done: done.get(a.owner) ?? 0, limits: a.live ? a.limits ?? null : null };
+        return { owner: a.owner, ...splitOwner(a.owner), state, task, doing: a.live && !quiet ? a.doing : null, at: a.doing_at || a.updated || null, done: done.get(a.owner) ?? 0, limits: a.live ? a.limits ?? null : null, models: a.live && Array.isArray(a.models) ? a.models : [] };
       })
       .filter((c) => !(['stopped', 'finished'].includes(c.state) && !c.task && !c.done))
       .sort((x, y) => +['stopped', 'finished'].includes(x.state) - +['stopped', 'finished'].includes(y.state) || x.owner.localeCompare(y.owner));

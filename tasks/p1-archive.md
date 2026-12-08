@@ -1,10 +1,11 @@
 ---
 title: Archive of finished items
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: [p1-priorities]
 touches: [tasks.py,board.py,tests/test_archive.py]
 prio: 2
+lease_until: 2026-12-08T10:55:26Z
 ---
 ## Goal
 
@@ -22,3 +23,7 @@ Done and dropped items leave the active board, so `tasks/` stays small and `task
 
 - 02-domain-model 'The board over a long lifetime'. Ordered after `p1-priorities` only to serialize changes to tasks.py.
 - Design: `docs/next-level/boards/phase-1-continuous-board.md` and `docs/next-level/decisions.md` on branch `next-level`.
+- ASSUMPTION (2026-12-08 11:29+0100 by dell26/agent-1): Project setting for N days: first line of .taskarchive in the project root (like .taskcheck), TASK_ARCHIVE_DAYS env overrides; default 30. No settings file existed, .taskcheck is the closest convention.
+- ASSUMPTION (2026-12-08 11:29+0100 by dell26/agent-1): Age is counted from closed_at (drop/close/merge), else the newest 'done:/drop: <id>' commit (one git log pass), else the file's last commit; done does not write closed_at (writing it changed inbox dedup windows, test_inbox). Year folder = UTC year it closed.
+- ASSUMPTION (2026-12-08 11:29+0100 by dell26/agent-1): An item with assumptions no human reviewed yet is not archived, so it stays in 'tasks.py assumptions'; archived items are read-only (update() refuses them, e.g. undrop) and their ids can't be reused (new/split/taskedit refuse).
+- ASSUMPTION (2026-12-08 11:29+0100 by dell26/agent-1): load() never lists the archive: it looks up only archived ids that active deps name (one path per year folder), so next stays O(active). Archived items loaded for deps carry archived=True and are hidden from list/status/graph/board.html/dashboard; touched dashboard/server.py and dashboard/taskedit.py (outside touches) for that.

@@ -1,5 +1,5 @@
 import { Component, computed, inject } from '@angular/core';
-import { Store, Task } from './store';
+import { Store, Task, isInbox } from './store';
 import { Ui } from './ui';
 
 const W = 200, H = 58, GX = 56, GY = 16;
@@ -53,7 +53,7 @@ export class GraphView {
   ];
 
   readonly layout = computed(() => {
-    const ts = this.store.tasks();
+    const ts = this.store.tasks().filter((t) => !isInbox(t)); // not on the plan: shown in the board's inbox section
     const cols = new Map<number, Task[]>();
     for (const t of ts) cols.set(t.level, [...(cols.get(t.level) ?? []), t]);
     const pos = new Map<string, { x: number; y: number }>();

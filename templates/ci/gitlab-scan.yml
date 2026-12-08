@@ -1,0 +1,38 @@
+# Dependency scan -> TFP inbox (D26): Trivy scans the repo, `scan.py import` proposes one inbox item
+# per advisory and package (deduplicated, at most SCAN_MAX_NEW new items per run). A human accepts them.
+# Add to the project's .gitlab-ci.yml (or `include:` it). Needs scan.py and tasks.py at the repo root.
+#
+# One-time setup in GitLab:
+#  1. A project access token with scope write_repository (role Developer+), as CI/CD variable
+#     SCAN_TOKEN (masked, protected): the job pushes the new inbox items to the board (main, or branch
+#     `board` after `tasks.py board init`; if main only accepts merge requests, migrate the board first
+#     and leave `board` unprotected).
+#  2. Optional: Build > Pipeline schedules, e.g. daily on main, for new advisories between builds.
+
+dependency-scan:
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  resource_group: dependency-scan     # never two imports at once
+  rules:
+    # Pushes made with SCAN_TOKEN start pipelines (unlike CI_JOB_TOKEN). With the board on main, the
+    # job's own `propose:`/`seen:` commits would start the scan again, without end: skip push
+    # pipelines for those commits. Schedules and manual runs still scan, even when main's newest
+    # commit is the scan's own.
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_AUTHOR =~ /^dependency-scan </
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    GIT_DEPTH: 0
+    SCAN_MAX_NEW: "10"                # project setting: at most this many new items per run
+  before_script:
+    - apk add --no-cache -q python3 git
+    - git config --global user.name "dependency-scan"   # the rule above matches this name
+    - git config --global user.email "dependency-scan@${CI_SERVER_HOST}"
+    - git remote set-url origin "https://oauth2:${SCAN_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
+    - git fetch -q origin
+    - git checkout -q -B "$CI_DEFAULT_BRANCH" "origin/$CI_DEFAULT_BRANCH"
+    - git branch -q -u "origin/$CI_DEFAULT_BRANCH"
+  script:
+    - trivy fs --quiet --format json --output trivy.json --exit-code 0 .
+    - python3 scan.py import trivy.json

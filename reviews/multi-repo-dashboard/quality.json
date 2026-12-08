@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "task": "multi-repo-dashboard",
+  "reviewed_revision": "fc44569f1e171ca0327b5cf564d58eb5428ffcea",
+  "helpers": {
+    "test-writer":   {"status": "completed", "report": "reviews/multi-repo-dashboard/tests.md", "rounds": 4},
+    "code-reviewer": {"status": "completed", "report": "reviews/multi-repo-dashboard/review.md", "rounds": 4},
+    "fixer":         {"status": "completed", "report": "reviews/multi-repo-dashboard/fixes.md", "rounds": 3}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "R1-CR-1", "source": "code-reviewer", "round": 1, "disposition": "fixed", "note": "resolved by the test-writer (commit dcd4405), see fixes.md round 1"},
+    {"id": "R1-CR-2", "source": "code-reviewer", "round": 1, "disposition": "fixed", "note": "dead child's last state no longer shown as live (fixes.md round 1)"},
+    {"id": "R1-CR-3", "source": "code-reviewer", "round": 1, "disposition": "fixed", "note": "orphaned tasks in 'Waiting for you' get a reason"},
+    {"id": "R1-CR-4", "source": "code-reviewer", "round": 1, "disposition": "fixed", "note": "unique repo names, UI tracks rows by port"},
+    {"id": "R1-CR-5", "source": "code-reviewer", "round": 1, "disposition": "fixed", "note": "no ssh prompts in child fetches (own session)"},
+    {"id": "R1-TW-minor", "source": "test-writer", "round": 1, "disposition": "fixed", "note": "local agent alive without status no longer keeps stale stopped/offline"},
+    {"id": "R2-CR-1", "source": "code-reviewer", "round": 2, "severity": "P2", "disposition": "fixed", "note": "SIGHUP stops every child dashboard (commit bf89e4f/44e5891)"},
+    {"id": "R2-CR-2", "source": "code-reviewer", "round": 2, "severity": "P3", "disposition": "accepted_risk", "note": "hung-but-running child keeps showing its last board with the error; recorded as assumption, matches single dashboard's offline behaviour"},
+    {"id": "R3-CR-3", "source": "code-reviewer", "round": 3, "severity": "P3", "disposition": "fixed", "note": "SIGHUP handler not installed when SIGHUP is ignored (nohup), test added and shown to fail without the fix (fixes.md round 3)"},
+    {"id": "R3-CR-4", "source": "code-reviewer", "round": 3, "severity": "P3", "disposition": "fixed", "note": "tests' own overviews SIGTERM'd in cleanup before kill"}
+  ],
+  "final_review": "round 4 at fc44569: no findings; test-writer round 4: no bugs, no tests needed",
+  "coverage": "not measured: coverage module not installed (Python 3.14), see tests.md",
+  "validation": [
+    {"command": "python3 -I dashboard/test_dashboard.py", "result": "pass (44 tests)"},
+    {"command": "npm --prefix dashboard/web run build; git status dashboard/", "result": "pass (committed bundle identical)"},
+    {"command": "sh .taskcheck", "result": "pass"}
+  ]
+}

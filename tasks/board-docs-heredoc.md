@@ -1,12 +1,12 @@
 ---
 title: Board docs: taskedit --create via heredoc; Chores section points to step 7
-status: in_progress
+status: done
 owner: dell26/agent-1
 deps: []
 touches: [AGENTS.md,README.md]
 kind: chore
 prio: 2
-lease_until: 2026-12-08T08:53:04Z
+lease_until: 
 ---
 ## Goal
 
@@ -26,3 +26,4 @@ empty claimable chore.
 
 ## Notes
 - ASSUMPTION (2026-12-08 09:27+0100 by dell26/agent-1): Criterion 3 vs 2: test_agents_md_step7_explains_new_on_a_migrated_board asserted the old '--create < /tmp/<id>.md' text; criterion 2 requires updating it, so that one assertion now checks the heredoc form (all other assertions unchanged). README's edit flow (show > /tmp/<id>.md, edit, taskedit < file) is left as is: it is for humans editing an existing task, which needs a file to edit.
+- done by dell26/agent-1 (chore, merged into extras as fffb4c500): `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py tests/test_kinds.py tests/test_board_docs.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed 3x in 968s; criteria verified 4/4

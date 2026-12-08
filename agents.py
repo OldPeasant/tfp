@@ -6,6 +6,7 @@
   python agents.py logs 2             # tail agent-2's log
   python agents.py stop              # now: ends the sessions (their tasks stay claimed)
   python agents.py stop --finish     # gently: no new tasks, finish the current ones, then exit
+  python agents.py triage [--once]   # triage runner: a proposal for each new inbox item (a human confirms)
 
 Each agent loops: pull -> (resume own in_progress task | claim best ready task) -> work -> done,
 one fresh agent session per task, until every task is done. Needs an 'origin' remote.
@@ -118,10 +119,56 @@ a task should take, so do NOT continue implementing in this session. Instead:
      needed, the check fails for reasons outside this task): `python tasks.py hold {id} "<what a human
      must decide or do>"`. Taking longer than planned is not a reason to hold.
 If you choose nothing, the task is released for another agent with a generic note."""
+AGENT_SESSION = "TASK_AGENT_SESSION"  # set in every agent session: tasks.py accept/merge/close refuse (tasks.AGENT_SESSION)
+TRIAGE_ROLE = "templates/claude-agents/triage.md"  # the triage agent's prompt; a project's .claude/agents/triage.md wins
 REVIEW_EXTEND = ('   - Nearly done (one more session will finish it): '
                  '`python tasks.py extend {id} --note "<what is left>"`\n')
 PUSH_FAIL_SESSIONS = 3  # sessions in a row whose `done` fails with the same push error: then blocked
-JOB_NEW = "Run `python tasks.py claim` (no id = best ready task). If it reports LOST RACE, run it again."
+JOB_CLAIMED = "\nThe runner claimed it for you just now (difficulty {d}); `tasks.py claim` said:\n{said}"
+# Models: the runner claims a task itself, then runs the session on the model for the task's difficulty (one
+# place: MODEL_MAP, overridable with --model-map). --models lists the models this agent may use; tasks.py reads
+# them from AGENT_MODELS to pick fitting tasks (and to keep difficulty-4 tasks for agents with a level-4 model).
+DEFAULT_MODELS = "haiku,sonnet,opus"
+MODEL_MAP = {1: "haiku", 2: "sonnet", 3: "opus", 4: "claude-fable-5-1"}  # difficulty -> `claude --model` value
+MODEL_ALIASES = ("haiku", "sonnet", "opus", "fable")  # bare names in --models: they only select a level
+
+
+def model_map(spec, base=MODEL_MAP):
+    """`base` (MODEL_MAP) with the overrides of --model-map ("1=haiku,4=claude-fable-5-1"); exits on a malformed
+    one. With base={} only the overrides."""
+    out = dict(base)
+    for part in filter(None, (p.strip() for p in (spec or "").split(","))):
+        k, _, v = part.partition("=")
+        if k.strip() not in ("1", "2", "3", "4") or not v.strip():
+            sys.exit(f"bad --model-map entry '{part}': want <difficulty 1-4>=<model>, e.g. 4=claude-fable-5-1")
+        out[int(k)] = v.strip()
+    return out
+
+
+def model_list(spec, level):
+    """The model names of --models ("haiku,sonnet,opus"); exits if one has no known level (`level`: tasks.model_level)."""
+    models = [m.strip() for m in (spec or "").split(",") if m.strip()]
+    bad = [m for m in models if not level(m)]
+    if not models or bad:
+        sys.exit(f"bad --models '{spec}': want a comma-separated list of haiku, sonnet, opus, fable (or full model "
+                 f"names containing one of them)" + (f"; unknown: {', '.join(bad)}" if bad else ""))
+    return models
+
+
+def session_model(difficulty, models, mapping, level, overridden=()):
+    """The `--model` for a task of `difficulty`: the level the difficulty asks for if the agent has a model of it,
+    else the nearest stronger level it has, else its strongest. That level's full model name from --models (not a
+    bare alias such as "opus") if the agent has one, unless --model-map sets the level (`overridden`); else
+    mapped through `mapping` (MODEL_MAP)."""
+    have = sorted({level(m) for m in models} - {None})
+    lv = difficulty if difficulty in have else next((l for l in have if l > difficulty), have[-1])
+    named = [m for m in models if level(m) == lv and m.strip().lower() not in (*MODEL_ALIASES, str(lv))]
+    return named[0] if named and lv not in overridden else mapping[lv]
+
+
+def has_model_flag(cmd):
+    """True if an agent command line already chooses a model (--model x / --model=x): the runner adds none."""
+    return any(x == "--model" or x.startswith("--model=") for x in shlex.split(cmd, posix=not WINDOWS))
 
 
 def sh(*a, cwd=None, env=None):
@@ -349,12 +396,13 @@ def finish_flag(base, name):
     return base / "logs" / f"{name}.finish"
 
 
-def agent_argv(cmd, prompt):
+def agent_argv(cmd, prompt, model=None):
+    """The session's argv: cmd, `--model <model>` (unless cmd chooses one itself), then the prompt."""
     argv = shlex.split(cmd, posix=not WINDOWS)
     if WINDOWS:
         argv = [x[1:-1] if len(x) > 1 and x[0] == x[-1] == '"' else x for x in argv]
     argv[0] = shutil.which(argv[0]) or argv[0]  # Windows: finds claude.exe (PATHEXT)
-    return [*argv, prompt]
+    return [*argv, *(["--model", model] if model and not has_model_flag(cmd) else []), prompt]
 
 
 def default_cmd(root):
@@ -386,6 +434,8 @@ def cmd_start(a):
     if not (root / "tasks.py").exists() or not (list((root / "tasks").glob("*.md")) or on_board_branch(root)):
         sys.exit("need tasks.py and tasks/*.md committed in the repo (or on branch board: tasks.py board init)")
     branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=root).stdout.strip()
+    models = ",".join(model_list(a.models, import_tasks(HERE).model_level))
+    model_map(a.model_map)  # validate before anything starts
     cmd = a.cmd or os.environ.get("AGENT_CMD") or (YOLO_CMD if a.yolo else default_cmd(root))
     base = base_dir(root)
     (base / "logs").mkdir(parents=True, exist_ok=True)
@@ -408,7 +458,8 @@ def cmd_start(a):
         log = open(base / "logs" / f"{name}.log", "a", encoding="utf-8")
         argv = [sys.executable, str(Path(__file__).resolve()), "run", name, str(clone), "--owner", owner,
                 "--cmd", cmd, "--timeout", str(a.timeout), "--lease", str(a.lease), "--limit-wait", str(a.limit_wait),
-                "--task-budget", str(a.task_budget), "--avoid", str(a.avoid), "--blocked-retry", str(a.blocked_retry)]
+                "--task-budget", str(a.task_budget), "--avoid", str(a.avoid), "--blocked-retry", str(a.blocked_retry),
+                "--models", models, "--model-map", a.model_map or ""]
         io = dict(stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         try:  # Windows: leave the terminal's job object too, if allowed, so closing the terminal is safe
             proc = subprocess.Popen(argv, **io, **detached(breakaway=True))
@@ -452,6 +503,8 @@ def cmd_status(a):
         finishing = alive(s["pid"]) and finish_flag(base_dir(root), name).exists()
         print(f"{name}: {'ALIVE' if alive(s['pid']) else 'stopped':7}{' (finishing, then stops)' if finishing else ''} working on {mine or '-'}  finished {done}  | "
               f"{doing or last}")
+        if isinstance(sj.get("models"), list) and sj["models"]:
+            print(f"{'':9}models: {','.join(map(str, sj['models']))}")
         if limits_line(sj.get("limits")):  # the account's usage windows, from the last rate_limit_event
             print(f"{'':9}tokens: {limits_line(sj.get('limits'))}")
     n = {k: sum(1 for t in ts.values() if t["status"] == k) for k in tasks.STATUSES}
@@ -546,6 +599,7 @@ def cmd_run(a):
     clone = Path(a.clone)
     hb = clone.parent / f"{a.name}.hb"  # heartbeats commit here, never in the agent's working tree
     os.environ.update(TASKS_ROOT=str(clone), TASK_OWNER=a.owner, TASK_LEASE=str(a.lease))
+    os.environ[AGENT_SESSION] = a.name  # tasks.py accept/merge/close refuse in agent sessions: a human confirms
     # git has no network timeout: a stalled HTTPS fetch would block heartbeats and sessions forever
     os.environ.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
     os.environ.setdefault("GIT_HTTP_LOW_SPEED_TIME", "60")
@@ -556,8 +610,12 @@ def cmd_run(a):
             (shim / "python").symlink_to(sys.executable)
         os.environ["PATH"] = f"{shim}{os.pathsep}{os.environ['PATH']}"
     tasks = import_tasks(clone)
+    models, mapping = model_list(a.models, tasks.model_level), model_map(a.model_map)
+    overridden = set(model_map(a.model_map, {}))  # levels --model-map sets: they win over full names in --models
+    os.environ["AGENT_MODELS"] = ",".join(models)  # tasks.py (claim, next) picks tasks that fit them
     log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
-    log(f"{a.name} up as {a.owner}; lease {a.lease}s; cmd: {a.cmd}")
+    log(f"{a.name} up as {a.owner}; lease {a.lease}s; models {','.join(models)}; cmd: {a.cmd}"
+        + (" (chooses its own --model)" if has_model_flag(a.cmd) else ""))
     if not hb.exists():
         origin = sh("git", "remote", "get-url", "origin", cwd=clone).stdout.strip()
         branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=clone).stdout.strip()
@@ -593,7 +651,8 @@ def cmd_run(a):
                     log(f"backup of {tid} skipped: wip/{tid} has commits this clone doesn't have (merge them)")
         return lost
 
-    status = dict(owner=a.owner, state="starting", task=None, doing=None, doing_at=None, updated=0, limits=None)
+    status = dict(owner=a.owner, state="starting", task=None, doing=None, doing_at=None, updated=0, limits=None,
+                  models=models)  # other agents' tasks.py reads `models`: difficulty-4 tasks wait for a fable agent
     pushed = [0.0, None]
     status_file = clone.parent / "logs" / f"{a.name}.status.json"
     try:  # the account's usage windows from our last run: still valid until they reset (chore_budget)
@@ -749,6 +808,24 @@ def cmd_run(a):
     # pushes; the retry is `hold <reason>` if there is one (see block()), else a release
     blocked = {}
     push_fails = {}  # task id -> [error, sessions in a row whose `done` failed to push with it]
+    claimed = {}  # task id -> what `claim` said (wip/<id> to merge, heads-ups): told to the task's first session
+
+    def claim_next():
+        """`tasks.py claim` (no id: the best ready task for our models; TASK_AVOID'ed ones last), retried when it
+        loses a race. Returns (task id, what claim said before the task file) or (None, why not)."""
+        env = {**os.environ, "TASK_AVOID": ",".join(sorted(avoid))}
+        out = ""
+        for _ in range(3):
+            p = sh(sys.executable, "tasks.py", "claim", cwd=clone, env=env)
+            out = (p.stdout + p.stderr).strip()
+            m = CLAIMED.search(out)
+            if m and not p.returncode:
+                log(f"claimed {m.group(1)}")
+                return m.group(1), out.split("\n---\n", 1)[0].strip()
+            if "LOST RACE" not in out and tasks.RACE_HINT not in out:
+                break
+        log(f"claim: {one_line(out, 300)}")
+        return None, out or "claim printed nothing"
 
     def shutdown(*_):  # `agents.py stop` (flag file, or SIGTERM on POSIX): end the session too
         if child[0] and child[0].poll() is None:
@@ -774,7 +851,8 @@ def cmd_run(a):
             shutdown()
         sh("git", "pull", "--rebase", "--autostash", cwd=clone)
         ts = tasks.analyze(tasks.load())
-        required = [t for t in ts.values() if not tasks.is_chore(t)]
+        # a proposal is never offered (a human decides it): it neither keeps us alive nor makes us "blocked"
+        required = [t for t in ts.values() if not tasks.is_chore(t) and tasks.offerable(t)]
         required_open = any(t["status"] not in tasks.CLOSED for t in required)
         chores_left = any(tasks.is_chore(t) and ((t["ready"] and not tasks.skipped(t)) or t["status"] == "in_progress")
                           for t in ts.values())  # a chore this machine skips (TASK_SKIP_TOUCHES) is never ours
@@ -782,14 +860,14 @@ def cmd_run(a):
             publish(force=True, state="finished", task=None, doing=None)
             return log("all tasks done, exiting")
         mine = [t for t in ts.values() if t["status"] == "in_progress" and t["owner"] == a.owner]
-        # our verdict on taking a new chore, for this loop and the session (TASK_NO_CHORES); a chore we
-        # already hold is not interrupted, the token check only applies to taking the next one
+        # our verdict on taking a new chore, for this loop, the runner's claim and that task's first session
+        # (TASK_NO_CHORES); a chore we already hold is not interrupted, the token check only applies to taking the next one
         no_chore = None if mine else chore_budget(status["limits"], required_open)
         if no_chore:
             os.environ["TASK_NO_CHORES"] = f"token budget: {no_chore}"
         else:
             os.environ.pop("TASK_NO_CHORES", None)
-        ready = tasks.ranked(ts)  # without chores under TASK_NO_CHORES
+        ready = tasks.ranked(ts, models)  # without chores under TASK_NO_CHORES; only tasks that fit our models
         if any(tasks.is_chore(t) for t in ready) and tasks.chore_refusal(ts):
             no_chore = no_chore or tasks.chore_refusal(ts)  # capacity: chores are offered only if nothing required is
             ready = []
@@ -837,6 +915,12 @@ def cmd_run(a):
             # pace improves as a window runs out; another agent's chore may finish or free a capacity slot
             idle(300 if no_chore else 60, state="waiting", doing=f"all required tasks done; no chore now: {one_line(why, 90)}")
             continue
+        if not mine and not ready and [t for t in tasks.ranked(ts, []) if not tasks.is_chore(t)]:
+            why = []  # required tasks are ready, just none for our models: wait for them, never "blocked"
+            tasks.ranked(ts, models, why)
+            log(f"ready tasks, none for this agent's models ({','.join(models)}): {'; '.join(why) or '-'}")
+            idle(30, state="waiting", doing=f"no ready task for models {','.join(models)}: {one_line('; '.join(why), 90)}")
+            continue
         if not mine and not ready:  # required work left, none of it (or a chore we may take) ready
             # chores are not what we wait for: neither held nor running ones count here
             on_hold = [t["id"] for t in required if t["status"] not in tasks.CLOSED and (t["hold"] or t["orphaned"])]
@@ -859,26 +943,39 @@ def cmd_run(a):
                 "leaving it to another agent for now")
             idle(30, state="waiting", doing="leaving tasks we gave up to other agents: " + ", ".join(sorted(avoid)))
             continue
-        job = JOB_RESUME.format(id=mine[0]["id"]) if mine else JOB_NEW
-        if mine and tasks.merge_state():
+        if not mine:  # claim here, not in the session: the session's model depends on the task's difficulty
+            tid, said = claim_next()
+            if tid:
+                spent[tid] = [0, 0]  # a fresh budget
+                claimed[tid] = (said, os.environ.get("TASK_NO_CHORES", ""))  # for its first session
+                held.add(tid)
+                publish(force=True, state="working", task=tid, doing=f"claimed {tid}", doing_at=int(time.time()))
+            else:
+                idle(30, state="waiting", doing=f"nothing claimed: {one_line(said, 100)}")
+            continue  # the next round resumes it (on the model for its difficulty)
+        diff = mine[0]["difficulty"]
+        model = None if has_model_flag(a.cmd) else session_model(diff, models, mapping, tasks.model_level, overridden)
+        job = JOB_RESUME.format(id=mine[0]["id"])
+        said, verdict = claimed.pop(mine[0]["id"], (None, ""))
+        if said is not None:
+            job += JOB_CLAIMED.format(d=diff, said=said)
+        if tasks.merge_state():
             job += JOB_CONFLICT.format(op=tasks.merge_state(), files=" ".join(tasks.conflicted()) or "-")
         prompt = PROMPT.format(name=a.name, job=job)
         review = None  # over budget: this session must decide extend / split / release / hold instead of coding
-        if mine:
-            tid = mine[0]["id"]
-            n, secs = spent.get(tid, [0, 0])
-            extended = mine[0]["extended"] == a.owner
-            if n >= a.task_budget + extended:
-                review = (tid, extended)
-                prompt = REVIEW.format(name=a.name, id=tid, n=n, mins=int(secs // 60),
-                                       extend="" if extended else REVIEW_EXTEND.format(id=tid))
-        log("session start: " + (f"REVIEW {review[0]} (over budget)" if review else
-                                 f"resume {mine[0]['id']}" if mine else "claim next"))
+        tid = mine[0]["id"]
+        n, secs = spent.get(tid, [0, 0])
+        extended = mine[0]["extended"] == a.owner
+        if n >= a.task_budget + extended:
+            review = (tid, extended)
+            prompt = REVIEW.format(name=a.name, id=tid, n=n, mins=int(secs // 60),
+                                   extend="" if extended else REVIEW_EXTEND.format(id=tid))
+        log("session start: " + (f"REVIEW {review[0]} (over budget)" if review else f"resume {mine[0]['id']}")
+            + f" (difficulty {diff}, model {model or 'chosen by --cmd'})")
         t0 = time.time()
         out = clone.parent / "logs" / f"{a.name}.session.txt"
-        publish(force=True, state="working", task=mine[0]["id"] if mine else None, error=None,
-                doing="reviewing: over budget" if review else "resuming" if mine else "claiming a task",
-                doing_at=int(t0))
+        publish(force=True, state="working", task=mine[0]["id"], error=None,
+                doing="reviewing: over budget" if review else "resuming", doing_at=int(t0))
         final, buf, errored = [None], [""], [False]
 
         def drain(reader):
@@ -903,7 +1000,9 @@ def cmd_run(a):
 
         with open(out, "w", encoding="utf-8") as f, open(out, encoding="utf-8", errors="replace") as reader:
             env = {**os.environ, "TASK_AVOID": ",".join(sorted(avoid))}  # claim without id skips these
-            child[0] = p = subprocess.Popen(agent_argv(a.cmd, prompt), cwd=clone, stdout=f, env=env,
+            if verdict:  # the first session of a task the runner just claimed: told what the claim was told
+                env["TASK_NO_CHORES"] = verdict
+            child[0] = p = subprocess.Popen(agent_argv(a.cmd, prompt, model), cwd=clone, stdout=f, env=env,
                                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **detached())
             why = None
             while p.poll() is None:
@@ -979,6 +1078,131 @@ def cmd_run(a):
                  f"(rate limit or error?): {one_line(tail, 80)}; retrying")
 
 
+# ---------- triage runner (D13): proposals for inbox items, a human confirms them ----------
+def triage_prompt(clone, name, tid):
+    """The triage role's prompt for one item: the project's .claude/agents/triage.md if it has one, else the
+    template next to this agents.py; without its front matter, {name} and {id} filled in."""
+    own = clone / ".claude" / "agents" / "triage.md"
+    text = (own if own.is_file() else HERE / TRIAGE_ROLE).read_text(encoding="utf-8")
+    m = re.match(r"---\n.*?\n---\n", text, re.S)
+    return text[m.end():].strip().replace("{name}", name).replace("{id}", tid) if m else \
+        text.strip().replace("{name}", name).replace("{id}", tid)
+
+
+TRIAGE_DENIED = "Edit,Write,NotebookEdit"  # the triage role proposes; it never edits files
+
+
+def triage_argv(cmd, prompt, model=None):
+    """agent_argv for a triage session. If the command runs Claude, its file-editing tools are denied
+    (`--disallowedTools=`: the `=` form, so the variadic flag can't swallow the prompt). Other commands run as
+    given: they get no tool restriction."""
+    argv = agent_argv(cmd, prompt, model)
+    if Path(argv[0]).stem.lower() == "claude":
+        argv.insert(-1, f"--disallowedTools={TRIAGE_DENIED}")
+    return argv
+
+
+def triage_queue(clone, env):
+    """Inbox items without a proposal, urgent first (tasks.py inbox --pull --queue). None: the board can't be read."""
+    p = sh(sys.executable, str(HERE / "tasks.py"), "inbox", "--pull", "--queue", cwd=clone, env=env)
+    if p.returncode:
+        return None
+    return [x.strip() for x in p.stdout.splitlines() if x.strip()]
+
+
+def cmd_triage(a):
+    """Triage runner: one role, one prompt. Clones origin to <repo>-agents/triage (once), then in a loop: for
+    each inbox item without a proposal, urgent first, one agent session that records a proposal with
+    `tasks.py triage`. It never accepts, merges or closes (tasks.py refuses inside agent sessions). A Claude
+    command gets Edit/Write/NotebookEdit denied (triage_argv); any other --cmd runs without that restriction.
+    Ctrl-C or SIGTERM stops the current session too."""
+    root = repo_root()
+    base = base_dir(root)
+    clone = Path(a.clone) if a.clone else base / "triage"
+    name, owner = "triage", f"{host(a)}/triage"
+    if not clone.exists():
+        origin = sh("git", "remote", "get-url", "origin", cwd=root).stdout.strip()
+        if not origin:
+            sys.exit("no 'origin' remote: the triage runner shares the board through it. Push the repo first.")
+        branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=root).stdout.strip()
+        p = sh("git", "clone", "-q", "-b", branch, origin, str(clone))
+        if p.returncode:
+            sys.exit(p.stderr)
+    sh("git", "config", "user.name", owner, cwd=clone)
+    sh("git", "config", "user.email", f"{name}@agents.local", cwd=clone)
+    cmd = a.cmd or os.environ.get("AGENT_CMD") or (YOLO_CMD if a.yolo else default_cmd(clone))
+    env = {k: v for k, v in os.environ.items() if k not in ("TASK_LEASE", "TASK_AVOID")}
+    env.update(TASKS_ROOT=str(clone), TASK_OWNER=owner, **{AGENT_SESSION: name})
+    if not WINDOWS and not shutil.which("python"):  # the prompt says `python tasks.py`
+        shim = clone.parent / "bin"
+        shim.mkdir(exist_ok=True)
+        if not (shim / "python").exists():
+            (shim / "python").symlink_to(sys.executable)
+        env["PATH"] = f"{shim}{os.pathsep}{env.get('PATH', '')}"
+    log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+    log(f"triage runner up as {owner} in {clone}; cmd: {cmd}" + (f"; model {a.model}" if a.model else ""))
+    child = [None]
+
+    def shutdown(*_):  # Ctrl-C / SIGTERM: the session runs detached, so stop it too (no orphan session)
+        if child[0] and child[0].poll() is None:
+            kill_tree(child[0].pid)
+        log("stopped")
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, shutdown)
+    try:
+        triage_loop(a, clone, name, cmd, env, log, child)
+    except KeyboardInterrupt:
+        shutdown()
+
+
+def triage_loop(a, clone, name, cmd, env, log, child):
+    """cmd_triage's passes; child[0] is the running session (for shutdown)."""
+    while True:
+        queue = triage_queue(clone, env)
+        if queue is None:
+            log("could not read the inbox (offline?)")
+            queue = []
+        tried, done = set(), 0
+        while queue:
+            tid = queue[0]
+            if tid in tried:  # its session left no proposal: next pass
+                queue = [q for q in queue if q not in tried]
+                continue
+            tried.add(tid)
+            log(f"triaging {tid} ({len(queue)} waiting)")
+            p = child[0] = subprocess.Popen(
+                triage_argv(cmd, triage_prompt(clone, name, tid), a.model), cwd=clone, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace", **detached())
+            try:
+                out, _ = p.communicate(timeout=a.timeout)
+            except subprocess.TimeoutExpired:
+                kill_tree(p.pid)
+                out, _ = p.communicate()
+                log(f"{tid}: session timed out after {a.timeout}s")
+            said = [l for l in (out or "").splitlines() if "PROPOSED for " in l or "REFUSED" in l]
+            for line in said[-3:]:
+                log(f"{tid}: {one_line(line, 300)}")
+            # the session may have left edits or commits in the clone: the runner's clone only follows origin
+            sh("git", "fetch", "-q", "origin", cwd=clone)
+            sh("git", "reset", "-q", "--hard", "@{u}", cwd=clone)
+            sh("git", "clean", "-qfd", cwd=clone)
+            queue = triage_queue(clone, env)
+            if queue is None:  # unknown whether it recorded one: not counted, the next pass sees it
+                tried.discard(tid)
+                log(f"{tid}: could not read the inbox after its session (offline?); pass ended")
+                break
+            if tid in queue:
+                log(f"{tid}: no proposal recorded; retried on the next pass")
+            else:
+                done += 1
+            queue = [q for q in queue if q not in tried]
+        log(f"pass done: {done} proposal(s) recorded" + (f", {len(tried) - done} without" if len(tried) > done else ""))
+        if a.once:
+            return
+        time.sleep(a.interval)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="c", required=True)
@@ -996,6 +1220,11 @@ def main():
                    "budget to other agents before it may claim it again")
     s.add_argument("--blocked-retry", type=int, default=1800, help="seconds between retries of a task whose "
                    "pushes the remote refuses (blocked: no sessions on it meanwhile)")
+    s.add_argument("--models", default=DEFAULT_MODELS, help="models these agents may use (comma-separated: haiku, "
+                   "sonnet, opus, fable, or full model names containing one of them); each task runs on the one for its "
+                   "difficulty: a full name as given, a bare one through the difficulty -> model mapping")
+    s.add_argument("--model-map", default="", help="override the difficulty -> model mapping, e.g. "
+                   "1=haiku,2=sonnet,3=opus,4=claude-fable-5-1 (wins over full names in --models)")
     s.set_defaults(f=cmd_start)
     sp.add_parser("status").set_defaults(f=cmd_status)
     s = sp.add_parser("stop"); s.set_defaults(f=cmd_stop)
@@ -1007,7 +1236,21 @@ def main():
     s.add_argument("--cmd", required=True); s.add_argument("--timeout", type=int, default=1800)
     s.add_argument("--limit-wait", type=int, default=900); s.add_argument("--task-budget", type=int, default=2)
     s.add_argument("--avoid", type=int, default=300); s.add_argument("--blocked-retry", type=int, default=1800)
+    s.add_argument("--models", default=DEFAULT_MODELS); s.add_argument("--model-map", default="")
     s.set_defaults(f=cmd_run)
+    s = sp.add_parser("triage", help="triage runner: proposes accept/merge/close for each inbox item without a "
+                      "proposal, urgent first (a human confirms: tasks.py inbox)")
+    s.add_argument("--once", action="store_true", help="one pass over the inbox, then exit")
+    s.add_argument("--interval", type=int, default=600, help="seconds between passes (default 600)")
+    s.add_argument("--cmd", help="session command (default: as for start); a claude command gets Edit, Write "
+                   "and NotebookEdit denied, any other command runs without that restriction")
+    s.add_argument("--yolo", action="store_true")
+    s.add_argument("--model", default="sonnet", help="model of the triage sessions (default sonnet; '' = the "
+                   "command's default)")
+    s.add_argument("--timeout", type=int, default=900, help="seconds per item before its session is stopped")
+    s.add_argument("--host", help="name for this machine in the owner name (default: $AGENT_HOST or hostname)")
+    s.add_argument("--clone", help="the runner's own clone (default <repo>-agents/triage)")
+    s.set_defaults(f=cmd_triage)
     a = p.parse_args(); a.f(a)
 
 

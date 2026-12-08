@@ -5,7 +5,7 @@ import { AgoPipe, stamp } from './util';
 
 const VERBS: Record<string, string> = {
   claim: 'claimed', takeover: 'took over', done: 'finished', release: 'released', redo: 'restarted',
-  hold: 'put on hold', unhold: 'took off hold', split: 'split', extend: 'extended', drop: 'dropped',
+  hold: 'put on hold', unhold: 'took off hold', split: 'split', extend: 'extended', drop: 'dropped', propose: 'proposed', seen: 'saw again', triage: 'triaged', accept: 'accepted', merge: 'merged', close: 'closed',
   undrop: 'brought back', assume: 'recorded an assumption on', confirm: 'confirmed an assumption on',
   reject: 'rejected an assumption on', freeze: 'froze the board', unfreeze: 'unfroze the board',
 };
