@@ -454,6 +454,83 @@ class Inbox(unittest.TestCase):
         self.assertNotIn("lost the push race", r.stderr)
         self.assertFalse(self.remote_has("a1"))
 
+    # --- test-writer, final revision: around the fixes ---
+    def test_propose_reports_a_refused_push_as_push_failure(self):  # CR-5: the refused() branch
+        hook = self.tmp / "remote.git" / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'policy: no pushes' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        r = self.tp("propose", "a1", "Finding", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("PUSH FAILED", r.stderr)
+        self.assertIn("the remote refuses the push", r.stderr)
+        self.assertNotIn("lost the push race", r.stderr)
+        hook.unlink()
+        self.assertFalse(self.remote_has("a1"))
+
+    def test_dropped_inbox_item_keeps_dedup_and_its_close_time(self):  # CR-1 + CR-2: drop records closed/closed_at
+        self.tp("propose", "a1", "Finding", "--signature", "S:1")
+        self.tp("drop", "a1", "--note", "plan changed")
+        closed_at = self.field("a1", "closed_at")
+        out = self.tp("propose", "a2", "Again", "--signature", "S:1").stdout
+        self.assertIn("DUPLICATE: signature S:1 is a1 (closed: dropped: plan changed; it stays closed)", out)
+        self.assertEqual(self.field("a1", "status"), "dropped")
+        self.assertEqual(self.field("a1", "closed_at"), closed_at)  # an occurrence doesn't move the window
+        self.assertFalse(self.remote_has("a2"))
+        self.assertIn("dropped: plan changed", self.tp("inbox", "--all").stdout)  # listed with the closed items
+        self.assertIn("PROPOSED a3", self.tp("propose", "a3", "Again", "--signature", "S:1", TASK_DEDUP_DAYS="0").stdout)
+
+    def test_dropped_plan_task_dedups_from_its_drop_time(self):  # CR-2: drop of a task on the plan sets closed_at
+        self.tp("propose", "a1", "Finding", "--signature", "S:1")
+        self.tp("accept", "a1")
+        self.tp("drop", "a1", "--note", "not wanted")
+        self.assertFalse(self.field("a1", "closed"))  # not an inbox close: undrop puts it back on the board
+        closed_at = self.field("a1", "closed_at")
+        self.assertTrue(closed_at)
+        self.assertIn("DUPLICATE: signature S:1 is a1 (dropped)", self.tp("propose", "a2", "X", "--signature", "S:1").stdout)
+        self.assertEqual(self.field("a1", "closed_at"), closed_at)
+        self.assertIn("PROPOSED a3", self.tp("propose", "a3", "X", "--signature", "S:1", TASK_DEDUP_DAYS="0").stdout)
+
+    def test_done_window_uses_this_items_done_commit_not_a_longer_id(self):  # CR-2: `done: a1 ` vs `done: a10 `
+        old = f"@{int(time.time()) - 20 * 86400} +0000"
+        dates = dict(GIT_COMMITTER_DATE=old, GIT_AUTHOR_DATE=old)
+        self.tp("propose", "a1", "Finding", "--signature", "S:1", **dates)
+        self.tp("accept", "a1", **dates)
+        self.tp("claim", "a1", **dates)
+        self.tp("done", "a1", "--force", "--skip-check", **dates)
+        self.tp("propose", "a10", "Other finding", "--signature", "S:10")  # done today, its id starts with a1
+        self.tp("accept", "a10")
+        self.tp("claim", "a10")
+        self.tp("done", "a10", "--force", "--skip-check")
+        out = self.tp("propose", "b1", "Again", "--signature", "S:1", TASK_DEDUP_DAYS="10").stdout
+        self.assertIn("PROPOSED b1", out)  # a1 closed 20 days ago; a10's done commit must not count for a1
+        self.assertIn("DUPLICATE: signature S:10 is a10 (done)",
+                      self.tp("propose", "b2", "Again", "--signature", "S:10", TASK_DEDUP_DAYS="10").stdout)
+
+    def test_done_item_without_done_commit_ignores_occurrence_commits(self):  # CR-2: the last-resort git log path
+        if self.migrated:
+            self.skipTest("writes a done task straight to main; the board branch only takes tasks.py commits")
+        old = f"@{int(time.time()) - 20 * 86400} +0000"
+        (self.w / "tasks" / "h1.md").write_text("---\ntitle: Hand-made\nstatus: done\nowner:\ndeps: []\nprio: 2\n"
+                                                "signature: S:7\n---\n")
+        sh(self.w, "git", "add", "tasks/h1.md")
+        sh(self.w, "git", "commit", "-qm", "import old work", env={**os.environ, "GIT_COMMITTER_DATE": old,
+                                                                    "GIT_AUTHOR_DATE": old})
+        sh(self.w, "git", "push", "-q")
+        self.assertIn("DUPLICATE: signature S:7 is h1 (done)", self.tp("propose", "x1", "X", "--signature", "S:7").stdout)
+        out = self.tp("propose", "x2", "X", "--signature", "S:7", TASK_DEDUP_DAYS="10").stdout
+        self.assertIn("PROPOSED x2", out)  # today's `seen:` commit on h1.md doesn't count as its close time
+
+    def test_inbox_item_cannot_be_split_or_extended(self):  # CR-1: other give_back / ownership paths
+        self.tp("propose", "a1", "Finding")
+        plan = self.tmp / "split.md"
+        plan.write_text("## s1: One\n- [ ] x\n## s2: Two\n- [ ] y\n")
+        r = self.tp("split", "a1", "--from", str(plan), check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("REFUSED: a1 is in the inbox", r.stderr)
+        self.assertFalse(self.remote_has("s1"))
+        self.assertNotEqual(self.tp("extend", "a1", "--note", "x", check=False).returncode, 0)
+        self.assertEqual(self.field("a1", "status"), "inbox")
+
     def test_status_and_check_with_inbox_items(self):
         self.tp("propose", "a1", "Finding", "--kind", "bug")
         self.tp("propose", "c1", "Extra test", "--kind", "chore")
