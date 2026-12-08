@@ -62,8 +62,9 @@ which the runner sets; a human without it is treated as having every model, i.e.
   - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; Difficulty.test_unset_models_is_the_old_ranking, HardestFirstThenUsualRank.test_default_agent_keeps_the_old_ranking pass
 - [x] The chore tier (`chore-tier`) still applies on top: required tasks before chores, whatever the difficulty.
   - verified (2026-12-08 09:46+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; ChoresStillLast, ChoreTierOnTop pass; tests/test_chores.py via sh .taskcheck OK
-- [ ] `claim <id>` by explicit id ignores all of this (humans and agents may still pick deliberately);
+- [x] `claim <id>` by explicit id ignores all of this (humans and agents may still pick deliberately);
       `next` explains hidden tasks in one line, e.g. `2 tasks reserved for fable agents (bob/agent-3)`.
+  - verified (2026-12-08 09:46+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; test_claim_without_id_follows_the_filter_explicit_id_bypasses_it, test_explicit_claim_bypasses_the_reservation, ReservationEdges.test_next_explains_in_one_line_with_count_and_owners pass
 - [ ] If every ready task is filtered out for an agent, the runner waits (as for "waiting for dependencies")
       instead of exiting; it never counts as "blocked".
 
