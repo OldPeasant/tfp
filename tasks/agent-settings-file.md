@@ -1,0 +1,38 @@
+---
+title: Separate settings for agents, so a human's Claude session in the same checkout isn't bound by them
+status: todo
+owner:
+deps: []
+touches: [agents.py,SETUP.md,README.md,.claude,tests/test_agent_settings.py]
+prio: 2
+---
+## Goal
+
+The agents' permission rules (`.claude/settings.json`, passed by `agents.py` with `--settings`) are
+also loaded automatically by Claude Code in every human's checkout of the repo, so a human's own
+Claude session is bound by rules meant for headless agents (e.g. "agents never push"). Give the
+agents their own settings file that Claude Code doesn't load by itself.
+
+## Acceptance criteria
+- [ ] The agents' rules live in `.claude/agent-settings.json`; `agents.py` passes that file with
+      `--settings` (default command), and refuses to start with a clear message if it is missing.
+- [ ] Agents' `git push` is a hard `deny` again in that file (today it is `ask`, see Notes).
+      `.claude/settings.json` no longer carries agent rules (or is removed if nothing else is in it).
+- [ ] Projects set up before this change keep working: if only `.claude/settings.json` exists,
+      `agents.py` uses it and prints a one-line hint to rename it.
+- [ ] SETUP.md step 5 and README describe the new file; the sentence "It also applies to Claude in
+      your own clone: from now on you push, Claude commits" is replaced by what is true now.
+- [ ] Test: the command `agents.py` builds uses `agent-settings.json` when present, falls back to
+      `settings.json` with the hint, and fails clearly when neither exists.
+- [ ] Evidence: an agent started with `agents.py start 1` against a scratch board is refused a
+      `git push` (session log shows the denial), while an interactive session in the same checkout
+      is not blocked by the agents' rules.
+
+## Notes
+
+- Interim (2026-12-08, commit "Agent settings: git push from deny to ask"): TFP's own
+  `.claude/settings.json` has `git push` under `ask`, so the human's interactive session gets a
+  prompt instead of a block. Headless agents are still refused (anything needing approval is
+  refused in `-p` mode), but not under `--yolo`. This task restores a hard `deny` for agents.
+- In Claude Code a `deny` rule wins over any `allow` at any settings level, which is why a human's
+  local or user settings can't lift the agents' `deny` today.
