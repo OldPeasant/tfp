@@ -1,13 +1,13 @@
 ---
 title: BOARD_EDIT hint: use /tmp file and taskedit --create wording
-status: in_progress
-owner: dell26/agent-2
+status: todo
+owner: 
 deps: []
 touches: [tasks.py]
 kind: chore
 prio: 2
-lease_until: 2026-12-08T12:48:01Z
-hold: 
+lease_until: 
+hold: done blocked: tests/test_chores.py fails on extras+main merge (tasks.py fit_models KeyError 'difficulty', a task without difficulty reaching ranked()); unrelated to this chore (only BOARD_EDIT text ch
 releases: 0
 extended: 
 ---
@@ -28,3 +28,4 @@ match AGENTS.md/README (p1-board-docs): a scratch file outside the repo, e.g. `/
 ## Notes
 - hold by dell26/agent-2: main no longer merges cleanly into extras (conflict in AGENTS.md). Chore itself is complete: all 3 criteria verified, review evidence committed; just rerun done after extras is fixed
 - unhold by Peter Gürtler: extras fixed: main merged into extras (7a68d45, AGENTS.md conflict resolved: heredoc kept, difficulty: from main added). Rerun done.
+- hold by dell26/agent-2: done blocked: tests/test_chores.py fails on extras+main merge (tasks.py fit_models KeyError 'difficulty', a task without difficulty reaching ranked()); unrelated to this chore (only BOARD_EDIT text changed). Fix extras, then rerun done.
