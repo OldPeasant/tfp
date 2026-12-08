@@ -1,10 +1,11 @@
 ---
 title: Docs and agent templates for the board on its own branch
-status: todo
-owner:
+status: in_progress
+owner: dell26/agent-1
 deps: [p1-board-branch, p1-living-spec]
 touches: [AGENTS.md,templates/claude-agents/code-reviewer.md,templates/claude-agents/test-writer.md,templates/claude-agents/fixer.md,README.md,SETUP.md]
 prio: 2
+lease_until: 2026-12-08T08:18:44Z
 ---
 ## Goal
 
