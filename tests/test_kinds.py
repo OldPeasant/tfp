@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Tests for work item kinds (`kind:` front matter, D29): `new --kind` (and its alias `--chore`), refusing
+unknown kinds, a missing kind meaning `feature`, the per-kind templates, and the kind shown and filtered in
+`list`, `status`, `graph` (BOARD.md, board.html) and the dashboard snapshot.
+Runs tasks.py against a local bare remote in a temp dir.
+Run: python3 tests/test_kinds.py"""
+import os, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+
+
+def sh(cwd, *a, env=None, check=True):
+    p = subprocess.run(a, cwd=cwd, capture_output=True, text=True, env=env)
+    if check and p.returncode:
+        raise AssertionError(f"{' '.join(map(str, a))} failed:\n{p.stdout}{p.stderr}")
+    return p
+
+
+class Kinds(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", "remote.git")
+        sh(self.tmp, "git", "clone", "-q", "remote.git", "w")
+        self.w = self.tmp / "w"
+        sh(self.w, "git", "config", "user.email", "human@t")
+        sh(self.w, "git", "config", "user.name", "human")
+        for f in ("tasks.py", "board.py"):
+            shutil.copy(SRC / f, self.w / f)
+        shutil.copytree(SRC / "templates" / "kinds", self.w / "templates" / "kinds")
+
+    def env(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TASK_")}
+        env.update(TASKS_ROOT=str(self.w), TASK_OWNER="x/agent-1")
+        return env
+
+    def tp(self, *a, check=True):
+        return sh(self.w, sys.executable, "tasks.py", *a, env=self.env(), check=check)
+
+    def task(self, tid):
+        return (self.w / "tasks" / f"{tid}.md").read_text()
+
+    def publish(self):
+        sh(self.w, "git", "add", "-A")
+        sh(self.w, "git", "commit", "-qm", "init")
+        sh(self.w, "git", "push", "-q", "-u", "origin", "main")
+
+    # --- new ---
+    def test_new_writes_kind_and_its_template(self):
+        self.tp("new", "inv", "Why slow", "--kind", "investigation")
+        text = self.task("inv")
+        self.assertIn("\nkind: investigation\n", text)
+        self.assertIn("Written finding", text)
+        self.assertIn("evidence", text)
+        self.tp("new", "inc", "Outage", "--kind", "incident")
+        self.assertIn("Follow-up items filed", self.task("inc"))
+
+    def test_every_kind_has_a_template_with_criteria(self):
+        for kind in ("feature", "bug", "chore", "infra", "incident", "proposal", "investigation"):
+            body = (SRC / "templates" / "kinds" / f"{kind}.md").read_text()
+            self.assertIn("## Acceptance criteria\n- [ ] ", body, kind)
+            self.tp("new", f"t-{kind}", kind.title(), "--kind", kind)
+            if kind != "feature":
+                self.assertIn(f"\nkind: {kind}\n", self.task(f"t-{kind}"))
+            self.assertTrue(self.task(f"t-{kind}").endswith(body), kind)
+
+    def test_default_kind_is_feature(self):
+        self.tp("new", "f", "Feature")
+        self.assertNotIn("kind:", self.task("f"))  # no kind: is a feature, as in files written before kinds
+        self.assertIn("Tests cover the new behaviour", self.task("f"))  # the feature template
+        self.tp("new", "f2", "Feature", "--kind", "feature")
+        self.assertNotIn("kind:", self.task("f2"))
+        self.assertIn("feature", self.tp("list", "--kind", "feature").stdout)
+
+    def test_chore_flag_is_an_alias(self):
+        self.tp("new", "c", "Chore", "--chore")
+        self.assertIn("\nkind: chore\n", self.task("c"))
+        self.tp("new", "c2", "Chore", "--chore", "--kind", "chore")
+        self.assertIn("\nkind: chore\n", self.task("c2"))
+        p = self.tp("new", "c3", "Chore", "--chore", "--kind", "bug", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse((self.w / "tasks" / "c3.md").exists())
+
+    def test_unknown_kind_refused(self):
+        p = self.tp("new", "x", "X", "--kind", "release", check=False)  # release comes in phase 3 (D29)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("unknown kind 'release'", p.stderr)
+        self.assertFalse((self.w / "tasks" / "x.md").exists())
+        for cmd in ("list", "status", "graph"):
+            p = self.tp(cmd, "--kind", "nope", check=False)
+            self.assertNotEqual(p.returncode, 0, cmd)
+            self.assertIn("unknown kind", p.stderr, cmd)
+
+    def test_unknown_kind_in_a_file_is_a_problem(self):
+        self.tp("new", "a", "A", "--kind", "bug")
+        p = self.w / "tasks" / "a.md"
+        p.write_text(p.read_text().replace("kind: bug", "kind: epic"))
+        r = self.tp("check", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unknown kind 'epic'", r.stdout)
+
+    def test_missing_kind_means_feature(self):
+        (self.w / "tasks").mkdir()
+        (self.w / "tasks" / "old.md").write_text("---\ntitle: Old\nstatus: todo\nowner:\ndeps: []\nprio: 2\n---\n")
+        self.assertEqual(self.tp("check").stdout.strip(), "ok")
+        self.assertIn("feature", self.tp("list", "--kind", "feature").stdout)
+        out = sh(self.w, sys.executable, "-c", "import tasks; print(tasks.load()['old']['kind'])", env=self.env()).stdout
+        self.assertEqual(out.strip(), "feature")
+
+    def test_template_fallback_without_templates(self):
+        shutil.rmtree(self.w / "templates")
+        self.tp("new", "b", "Bug", "--kind", "bug")
+        self.assertIn("## Acceptance criteria\n- [ ] \n", self.task("b"))
+        self.assertIn("\nkind: bug\n", self.task("b"))
+
+    def test_project_template_overrides(self):
+        (self.w / "templates" / "kinds" / "bug.md").write_text("## Goal\n\n## Acceptance criteria\n- [ ] project rule\n")
+        self.tp("new", "b", "Bug", "--kind", "bug")
+        self.assertIn("- [ ] project rule", self.task("b"))
+
+    # --- display and filters ---
+    def board(self):
+        self.tp("new", "f1", "Feature one")
+        self.tp("new", "b1", "Bug one", "--kind", "bug")
+        self.tp("new", "i1", "Incident one", "--kind", "incident", "--deps", "f1")
+        self.tp("new", "c1", "Chore one", "--chore")
+        self.publish()
+
+    def test_list_shows_and_filters_kind(self):
+        self.board()
+        out = self.tp("list").stdout
+        self.assertIn("KIND", out.splitlines()[0])
+        self.assertRegex(out, r"(?m)^b1\s+todo\s+.*\sbug\s+Bug one$")
+        self.assertRegex(out, r"(?m)^f1\s+todo\s+.*\sfeature\s+Feature one$")
+        out = self.tp("list", "--kind", "bug").stdout
+        ids = [ln.split()[0] for ln in out.splitlines()[1:] if ln.strip() and not ln.startswith(("required", "ID", "Chores"))]
+        self.assertEqual(ids, ["b1"])
+        out = self.tp("list", "--kind", "chore").stdout
+        self.assertIn("c1", out)
+        self.assertNotIn("f1", out)
+
+    def test_status_shows_and_filters_kind(self):
+        self.board()
+        out = self.tp("status").stdout
+        self.assertIn("b1 (bug)", out)
+        self.assertIn("i1 (incident)", out)
+        out = self.tp("status", "--kind", "incident").stdout
+        self.assertIn("i1 (incident)", out)
+        self.assertNotIn("b1", out)
+        self.assertNotIn("c1", out)
+
+    def test_graph_shows_and_filters_kind(self):
+        self.board()
+        self.tp("graph")
+        md = (self.w / "BOARD.md").read_text()
+        self.assertIn("| Task | Status | Owner | Unblocks | Ready | Kind |", md)
+        self.assertIn("| b1 | todo |  | 0 | yes | bug |", md)
+        self.assertIn("| f1 | todo |  | 1 | yes | feature |", md)
+        self.assertIn('["[incident] Incident one"]', md)  # the graph labels non-feature kinds
+        html = (self.w / "board.html").read_text()
+        self.assertIn('class="kind k-incident"', html)
+        self.tp("graph", "--kind", "bug")
+        md = (self.w / "BOARD.md").read_text()
+        self.assertIn("# Task board (bug only)", md)
+        self.assertIn("| b1 | todo |  | 0 | yes | bug |", md)
+        self.assertNotIn("| f1 |", md)
+        self.assertNotIn("i1", md)
+
+    def test_split_keeps_kind(self):
+        self.board()
+        self.tp("claim", "b1")
+        (self.w / "split.md").write_text("## b1-a: Part A\n- [ ] a\n## b1-b: Part B\n- [ ] b\n")
+        self.tp("split", "b1", "--from", "split.md")
+        sh(self.w, "git", "pull", "-q", "--rebase")
+        self.assertIn("\nkind: bug\n", self.task("b1-a"))
+
+    def test_board_reader_has_kind(self):
+        """board.tasks_at is what the dashboard server's snapshot sends to the app (its `kind` field)."""
+        self.board()
+        out = sh(self.w, sys.executable, "-c",
+                 "import tasks, board; ts = board.tasks_at(tasks, 'HEAD'); print(ts['b1']['kind'], ts['f1']['kind'])",
+                 env=self.env()).stdout.split()
+        self.assertEqual(out, ["bug", "feature"])
+
+
+if __name__ == "__main__":
+    unittest.main()

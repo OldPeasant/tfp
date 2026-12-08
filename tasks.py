@@ -987,7 +987,8 @@ def write_new(a, p):
         sys.exit("--quality-exempt needs a reason (why this task produces no code to test and review)")
     exempt = f"quality: exempt\nquality_reason: {a.quality_exempt.strip()}\n" if a.quality_exempt else ""
     kind = new_kind(a)
-    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}kind: {kind}\n{exempt}"
+    line = "" if kind == DEFAULT_KIND else f"kind: {kind}\n"  # no kind: is a feature (and reads as before)
+    write(p, f"---\ntitle: {a.title}\nstatus: todo\nowner:\ndeps: [{a.deps}]\n{touches}{line}{exempt}"
              f"prio: {a.prio}\n---\n" + kind_template(kind))
 
 
@@ -1035,7 +1036,7 @@ def progress(ts):
 def cmd_list(a):
     ts = analyze(load())
     shown = kind_filter(a, ts)
-    header = f"{'ID':24} {'KIND':13} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  TITLE"
+    header = f"{'ID':24} {'STATUS':12} {'OWNER':20} {'UNBLOCKS':8} READY  {'KIND':13} TITLE"
     print(header)
     for chores in (False, True):
         items = [t for t in sorted(shown.values(), key=lambda t: (t["level"], -t["dependents"], t["id"]))
@@ -1046,8 +1047,8 @@ def cmd_list(a):
             print(f"\nChores (optional, only taken when no required task is ready):\n{header}")
         for t in items:
             st = "HOLD" if t["hold"] else "stale" if t["stale"] else t["status"]
-            print(f"{t['id']:24} {t['kind']:13} {st:12}{t['owner'][:20]:20} {t['dependents']:<8} "
-                  f"{'yes' if t['ready'] else '-':6} {t['title']}")
+            print(f"{t['id']:24} {st:12} {t['owner'][:20]:20} {t['dependents']:<8} "
+                  f"{'yes' if t['ready'] else '-':6} {t['kind']:13} {t['title']}")
         if not chores:
             print(f"\nrequired done: {progress(ts)}")
 
@@ -1816,7 +1817,8 @@ def cmd_split(a):
             deps = ", ".join(t["deps"] + s["deps"])
             goal, _, crit = s["body"].partition("- [")  # checklist lines become the acceptance criteria
             crit = f"\n## Acceptance criteria\n- [{crit.rstrip()}\n" if crit else ""
-            kind = f"kind: {t['kind']}\n"  # subtasks keep the kind (a split chore stays optional work)
+            # subtasks keep the kind (a split chore stays optional work); a feature needs no kind: line
+            kind = "" if t["kind"] == DEFAULT_KIND else f"kind: {t['kind']}\n"
             write(p, f"---\ntitle: {s['title']}\nstatus: todo\nowner:\ndeps: [{deps}]\n{kind}prio: {t['prio']}\n"
                      f"parent: {a.id}\n---\n## Goal\nPart of `{a.id}` ({t['title']}), which was split.\n"
                      f"{goal.strip()}\n{crit}\n## Notes\n- Work done on `{a.id}` before the split is on "
@@ -2049,9 +2051,10 @@ def cmd_graph(a):
             if not items:
                 break
             md += ["", "## Chores", "", "Optional extras, only taken when no required task is ready.", ""]
-        md += ["| Task | Kind | Status | Owner | Unblocks | Ready |", "|---|---|---|---|---|---|"]
+        md += ["| Task | Status | Owner | Unblocks | Ready | Kind |", "|---|---|---|---|---|---|"]
         for t in items:
-            md.append(f"| {t['id']} | {t['kind']} | {t['status']} | {t['owner']} | {t['dependents']} | {'yes' if t['ready'] else ''} |")
+            md.append(f"| {t['id']} | {t['status']} | {t['owner']} | {t['dependents']} | "
+                      f"{'yes' if t['ready'] else ''} | {t['kind']} |")
     (ROOT / "BOARD.md").write_text("\n".join(md) + "\n")
     board().write(sys.modules[__name__], ROOT / "board.html", board_name() or "HEAD", ts=ts)
     print("wrote BOARD.md and board.html")
