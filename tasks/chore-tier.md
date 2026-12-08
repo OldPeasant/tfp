@@ -76,10 +76,11 @@ Agent guidance
       if a new test reveals a bug, don't fix it in the chore: file a task (or record it with `assume`);
       while on a real task, write noticed improvements down as chores (`new --chore`) instead of doing them.
   - verified (2026-12-08 08:01+0100 by dell26/agent-1): read AGENTS.md '## Chores' (line 33): never before required work, behaviour-preserving, no API/signature changes, small concrete diffs, bug -> new task/assume, new --chore while on a task -> present
-- [ ] Tests for the tier ranking, the exit logic ignoring chores, `done` targeting `extras`
+- [x] Tests for the tier ranking, the exit logic ignoring chores, `done` targeting `extras`
       (including the one-merge-commit-per-chore shape), the capacity cap, and the pace/reserve rule
       (fed with recorded `rate_limit_event` lines, e.g. utilization 0.02 at 10% elapsed -> allowed,
       0.60 at 40% elapsed -> not allowed, 0.80 with required tasks open -> not allowed).
+  - verified (2026-12-08 08:01+0100 by dell26/agent-1): python3 -I tests/test_chores.py (18) + tests/test_extras.py (33) + tests/test_chore_runner.py (44) + tests/test_board_limits.py -> all OK on main 03b5de9
 
 ## Notes
 
