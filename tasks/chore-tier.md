@@ -24,9 +24,10 @@ Tier and priority
 - [x] `ranked()` / `next` / `claim` without id offer a chore only when no required (non-chore) task is ready.
       A required task always ranks above every chore, whatever their `dependents`/`prio`.
   - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chores.py (ready_required_task_hides_every_chore, required_task_ranks_above_chores_whatever_prio_and_dependents, claim_without_id_takes_a_chore_when_nothing_required_is_ready) -> OK
-- [ ] Chores are ignored by the runner's "all tasks done, exiting" check and by the "blocked" detection
+- [x] Chores are ignored by the runner's "all tasks done, exiting" check and by the "blocked" detection
       (`agents.py` main loop). Required progress in `status`, `list` and `BOARD.md` excludes them; chores are
       listed in their own section.
+  - verified (2026-12-08 08:00+0100 by dell26/agent-1): python3 -I tests/test_chore_runner.py (exits_as_all_done, reports_blocked, takes_chore_instead_of_waiting) + tests/test_chores.py test_status_list_and_board_keep_chores_apart + tests/test_board_limits.py -> all OK; python tasks.py status prints 'required done: 9/23'
 - [ ] Capacity: at most half of the active agents (rounded down, at least 1) hold a chore at the same time,
       so there is always spare capacity when required tasks become ready. Chores may be taken while an agent
       would otherwise sit in "waiting for dependencies to finish". No human setting is needed for any of this.
