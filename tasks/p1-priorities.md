@@ -19,7 +19,8 @@ What is offered next follows the kind first (D29), then today's ranking within a
   - verified (2026-12-08 10:59+0100 by dell26/agent-1): python3 -I tests/test_priorities.py (test_incident_ranks_first_*, test_incident_offered_to_a_runner_waiting_on_deps, test_incident_not_left_to_weaker_models, test_incident_never_reserved_for_fable_agents, test_incident_stays_first_when_crowded_or_given_up, test_incident_does_not_stop_the_easier_fallback) -> 28 tests OK
 - [x] `proposal` items are never offered for implementation.
   - verified (2026-12-08 10:59+0100 by dell26/agent-1): python3 -I tests/test_priorities.py (test_proposal_never_ranked, test_proposal_never_offered_or_claimed, test_proposal_is_not_required_ready_work) + tests/test_chore_runner.py (OnlyProposalLeft, OnlyForceClaimedProposalLeft) -> 28 OK, 46 OK
-- [ ] Tests cover each rule.
+- [x] Tests cover each rule.
+  - verified (2026-12-08 10:59+0100 by dell26/agent-1): tests/test_priorities.py covers every rule (28 tests), added to .taskcheck; sh .taskcheck after rebase on latest main -> pass
 
 ## Notes
 
