@@ -1,78 +1,89 @@
 # Test Report
 
-Date: 2026-12-07
+Date: 2026-12-08
 
 Task: chore-dashboard - token windows in the dashboard
 
-Scope: `git diff 94fcb8ee2cc03063c40f1afa8e8c383067e01272..HEAD`, measured at final revision HEAD
-`0e206fa0742e22a5def49947b8315f88516ba721`. Task commits: `fb26692` (board.py, tests, .taskcheck),
-`ed0cc54` (Angular source in dashboard/web/src), `89ced0d` (tests and reports), `0e206fa` (review fixes
-CR-2/CR-3: board.py, dashboard/server.py, dashboard/web/src/app/app.ts, a new test). The base and commit
-list came from the parent worker. Production files in scope: `board.py`, `dashboard/server.py`,
-`dashboard/web/src/app/{agents,app,board,store}.ts`, `dashboard/web/src/styles.css`. This report replaces
-the earlier one, which was written for pre-fix revision `c9ef9db` (rebased since).
+Scope: task changes relative to `origin/main` (`83b9f3b7e75b1579116a1fb8249d7a83cef88703`), measured at
+HEAD `dd6c2c3e5600dbfad15ad50f42db15ef1cd5e3c1` (merge base `eff83699eff33c0eb0ce6865d050c7704a864a70`).
+I took the scope from `git diff origin/main..HEAD -- . ':!tasks' ':!reviews'`, as the parent worker said.
+Task commits: `1597e00` (board.py, tests, .taskcheck), `b710245` (Angular source), `1fe5666`, `c2c2770`
+(review fixes CR-2/CR-3), `7220f81` (tests and reports), `2b104ea` (merge of `origin/wip/chore-dashboard`,
+where `.taskcheck` was resolved as main's test list plus `tests/test_board_limits.py`) and `f7e2770`
+(`dashboard/app` rebuilt with `npm ci && npm run build`).
+
+Since the previous report, which covered `0e206fa` before the rebase, two things changed in code: the
+`.taskcheck` merge resolution and the committed build output in `dashboard/app`. Between `f7e2770` and
+HEAD, only `tasks/` files changed.
+
+Production files in scope: `board.py`, `dashboard/server.py`,
+`dashboard/web/src/app/{agents,app,board,store}.ts`, `dashboard/web/src/styles.css`, and the build output
+`dashboard/app/{index.html,main-AGAXBZRZ.js,styles-O6A4EDET.css}`.
 
 Requirements:
-- `tasks/chore-dashboard.md` acceptance criteria (1: board.html cards show both windows' utilization and
-  time to reset; 2: Angular agents view shows the same, `npm run build` output committed in dashboard/app;
-  3: required progress in the dashboards excludes chores), plus the task's recorded assumptions
-- `reviews/chore-dashboard/fixes.md` (CR-2: longest chain over required tasks only; CR-3: headline wording)
-- AGENTS.md (chores = `kind: chore`), parent worker instructions
+- `tasks/chore-dashboard.md` acceptance criteria:
+  1. board.html agent cards show both windows' utilization and time to reset.
+  2. The Angular agents view shows the same, and the `npm run build` output is committed in `dashboard/app`.
+  3. Required progress in the dashboards excludes chores.
+- The task's recorded assumptions (75%/90% bar thresholds, a separate chores section, a "chores: x/y done" stat).
+- `reviews/chore-dashboard/fixes.md` (CR-2, CR-3).
+- AGENTS.md and the parent worker's instructions.
 
 ## Test files changed
 
-- `tests/test_board_limits.py` (extended in this run; already listed in `.taskcheck`)
+- None in this run. `tests/test_board_limits.py` is unchanged since the previous report (blob
+  `ac38deff5e7d199e24300b9ba5a88dc730edeeef`, committed in `7220f81`).
 
 ## Tests added or updated
 
-Count: 2 added in this run (on top of the 19 tests already in the file at HEAD, all unchanged).
+Count: 0 in this run (the file holds 21 tests, all from earlier runs).
 
-- `BoardHtml.test_longest_chain_ignores_a_longer_chore_chain`: chores c1 -> c3 -> c4 form an open chain
-  of 3, longer than the required chain base -> req (2). board.html must show
-  "longest remaining chain: <b>2</b>" and "chores: 0/4 done". This covers the case where required work
-  is still open, which the fixer's test (all required done -> 0) did not cover. The pre-fix code would
-  have shown 3.
-- `BoardHtml.test_dashboard_snapshot_chain_counts_required_only`: covers the CR-2 fix in
-  `dashboard/server.py` `snapshot()`, which feeds the Angular "longest chain to go". With the same
-  chore chain, the test runs `server.load_modules` + `server.snapshot('origin/main')` in a
-  `python3 -I -c` subprocess against the temp clone and checks `critical_path == 2`. After both required
-  tasks are done it checks `critical_path == 0` while the chores are still open. Before this run,
-  server.py was covered only by dashboard/test_dashboard.py, which is not in `.taskcheck` and could not
-  be run here. A subprocess keeps `load_modules`' global side effects (`TASKS_ROOT`, `sys.path`) out of
-  the test process.
+I added no further tests, for these reasons:
+- The Python production code (`board.py`, `dashboard/server.py`) has the same task changes as when the
+  previous report was written. The 21 tests in `tests/test_board_limits.py` already cover every new branch.
+- The only new code is the compiled Angular bundle and a one-line `.taskcheck` change. The Angular project
+  has no test runner, and the parent said not to add a JS test framework. For the Angular side, the
+  evidence is the TypeScript compile (`npm run build`) plus the parent's headless-browser screenshots,
+  which I inspected (see below).
+- The `.taskcheck` change is checked by running it. It runs `tests/test_board_limits.py` and every
+  test file from main's list.
 
 ## Requirement coverage
 
 | Requirement | Tests | Command | Result |
 |---|---|---|---|
-| AC1: board.html agent cards show both windows' utilization and time to reset when `limits` published | `LimitRows.*` (9 tests), `BoardHtml.test_agent_card_shows_both_windows`, `test_owner_without_status_has_no_limits` | `sh .taskcheck` (repo root) | Pass |
-| AC2: Angular agents view shows the same; `npm run build` output committed in dashboard/app | none | - | Not run: no Angular test setup exists and npm/npx are not permitted here. At HEAD 0e206fa, dashboard/app is unchanged by the task (`git diff --stat 94fcb8e..HEAD` lists no dashboard/app files), so the build output is not committed (review finding CR-1, open) |
-| AC3: required progress excludes chores (board.html) | `test_progress_counts_required_only_and_chores_listed_apart`, `test_todo_and_ready_counts_exclude_chores`, `test_chore_in_progress_not_counted_as_in_progress`, `test_dropped_tasks_left_out_of_both_counts`, `test_only_dropped_chores_hide_chore_count`, `test_without_chores_no_chore_section`, `test_longest_chain_counts_required_only`, `test_longest_chain_ignores_a_longer_chore_chain`, `LimitRows.test_is_chore` | `sh .taskcheck` | Pass |
-| AC3 / CR-2: dashboard server snapshot `critical_path` (Angular "longest chain to go") excludes chores | `test_dashboard_snapshot_chain_counts_required_only` | `sh .taskcheck` | Pass |
-| AC3: Angular `store.ts` counts/ranked, app.ts hero stat and the CR-3 headline/hero wording | none | - | Not run: no Angular test setup, cannot compile or run without npm |
-| Chores listed apart, HTML escaping | `test_progress_counts_required_only_and_chores_listed_apart`, `test_chore_title_is_escaped` | `sh .taskcheck` | Pass |
+| AC1: board.html agent cards show both windows' utilization and time to reset | `LimitRows.*` (9 tests), `BoardHtml.test_agent_card_shows_both_windows`, `BoardHtml.test_owner_without_status_has_no_limits` | `python3 -I tests/test_board_limits.py -v`; `sh .taskcheck` | Pass |
+| AC2: Angular agents view shows the same | No automated test (no JS test runner). TypeScript compile check: `npm run build`. Visual check: parent screenshot `.e2e/agents.png` | `cd dashboard/web && npm run build` | Pass (compiles). Screenshot inspected: the card for agent-9 shows a "5h" bar at 82% (amber) "resets in 2 h 09 min" and a "7d" bar at 31% (green) "resets in 71 h 59 min". Agents without `limits` show no bars. |
+| AC2: `npm run build` output committed in `dashboard/app` | Rebuild and compare with HEAD | `cd dashboard/web && npm run build`, then `git status --short dashboard/app` | Pass: the build writes `main-AGAXBZRZ.js` and `styles-O6A4EDET.css`, the same file names as committed, and `git status` shows `dashboard/app` unchanged. The committed output matches the current source. |
+| AC3: required progress excludes chores (board.html) | `test_progress_counts_required_only_and_chores_listed_apart`, `test_todo_and_ready_counts_exclude_chores`, `test_chore_in_progress_not_counted_as_in_progress`, `test_dropped_tasks_left_out_of_both_counts`, `test_only_dropped_chores_hide_chore_count`, `test_without_chores_no_chore_section`, `test_longest_chain_counts_required_only`, `test_longest_chain_ignores_a_longer_chore_chain`, `LimitRows.test_is_chore` | `python3 -I tests/test_board_limits.py -v`; `sh .taskcheck` | Pass |
+| AC3 / CR-2: server snapshot `critical_path` excludes chores | `test_dashboard_snapshot_chain_counts_required_only` | same | Pass |
+| AC3 / CR-3: Angular counts, chores section, headline wording | No automated test. Compile check plus parent screenshot `.e2e/board2.png` | `npm run build` | Pass (compiles). Screenshot inspected: "7/21 done", "0 ready" (the ready chore e2e-chore-a is not counted), "chores: 1/2 done", a separate "Chores 2" section below the columns, and the headline "Nothing required ready (a chore is), 1 in progress. 1 needs a human." |
 
 ## Focused test execution
 
 Command:
 
-`cd /home/eric/work/tfp-agents/agent-1 && sh .taskcheck`. This is the only permitted runner. It runs
-tests/test_board_limits.py with `python3 -I` and prints `FAIL <file>` plus a traceback on failure.
-Running the file on its own was not permitted.
+`cd /home/eric/work/tfp-agents/agent-1 && python3 -I tests/test_board_limits.py -v`
 
 Result:
 
-Pass (no output). The two new tests ran inside this run.
+Pass: `Ran 21 tests in 7.483s, OK`.
 
 ## Full test execution
 
 Command:
 
-`cd /home/eric/work/tfp-agents/agent-1 && sh .taskcheck` (all 11 Python test files + tests/test_publish.sh)
+`cd /home/eric/work/tfp-agents/agent-1 && sh .taskcheck` (12 Python test files from main's list plus
+`tests/test_board_limits.py`, and `tests/test_publish.sh`)
 
 Result:
 
-Pass (no output, after the last test edit)
+Pass (no output; it prints `FAIL <file>` on any failure).
+
+Angular compile: `cd dashboard/web && npm run build` -> "Application bundle generation complete"
+(Angular 22, `main-AGAXBZRZ.js` 304.34 kB, `styles-O6A4EDET.css` 26.94 kB). No TypeScript errors.
+The working tree afterwards matched HEAD for `dashboard/app` (nothing modified, no untracked files), so
+no `git checkout` or cleanup was needed.
 
 ## .taskcheck
 
@@ -82,31 +93,42 @@ Pass
 
 ## Bugs found
 
-None. The CR-2 fix behaves as intended in both board.html and the server snapshot, including when an
-open chore chain is longer than the open required chain.
+None.
 
-Not a defect, open for the parent: the earlier observation still applies. Agent cards in board.py and
-agents.ts also show an agent's last `limits` when the agent is offline, stopped or finished. The spec
-does not decide this either way, and no test encodes it.
+One observation for the parent, not a defect: agent cards in both dashboards also show an agent's last
+published `limits` when the agent is offline, stopped or finished. The spec does not decide this either
+way, and no test encodes it.
 
 ## Coverage
 
-Status: unavailable. No coverage tool may be run in this sandbox: only `sh .taskcheck` is permitted
-(`python -m coverage`, direct `python3 tests/...` runs and npm/npx are not), and the project has no
-configured coverage command for Python or the Angular app.
+Status: unavailable. The project has no configured coverage command. `python3 -m coverage` is not
+installed ("No module named coverage"), and installing it is outside my authority. The Angular app has
+no test runner, so it has no coverage tool either.
 
 Metric: whole-file coverage of task-changed production files (not measured).
 Changed-line coverage: not measured.
 
 Evidence:
-- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: chore-dashboard; base 94fcb8ee2cc03063c40f1afa8e8c383067e01272; HEAD 0e206fa0742e22a5def49947b8315f88516ba721; task commits fb26692, ed0cc54, 89ced0d, 0e206fa, as supplied by the parent and matching `git log 94fcb8e..HEAD`.
-- Source/test snapshot identifier (including uncommitted inputs): HEAD 0e206fa plus uncommitted `tests/test_board_limits.py` (blob ac38deff5e7d199e24300b9ba5a88dc730edeeef, +30 lines). Production blobs at HEAD (unmodified): `board.py` 6c6b534171bb2bde5394ce8e1725a8228fcc0329, `dashboard/server.py` 5531655aafca9f868e14aa0950bf11e781932967, `dashboard/web/src/app/app.ts` 9f24cbe09f8e10e28fce926f3d55f54c59902bab. `reviews/chore-dashboard/review.md` was also modified in the working tree, not by this helper. It is not a test input.
-- Exact included files; renamed/deleted/excluded files and reasons: scope would be `board.py`, `dashboard/server.py`, `dashboard/web/src/app/{agents,app,board,store}.ts`. Excluded: `dashboard/web/src/styles.css` (no executable behavior under test) and `.taskcheck` (config). None were measured.
+- Task id, immutable base, measured HEAD, and task-owned commits/file-scope source: chore-dashboard;
+  merge base `eff83699eff33c0eb0ce6865d050c7704a864a70`; `origin/main` `83b9f3b7e75b1579116a1fb8249d7a83cef88703`;
+  HEAD `dd6c2c3e5600dbfad15ad50f42db15ef1cd5e3c1`. Task commits are listed under Scope. Scope source is
+  the parent's diff command.
+- Source/test snapshot identifier (including uncommitted inputs): HEAD `dd6c2c3`. `git diff --quiet HEAD
+  -- tests board.py dashboard` reports no uncommitted changes. Blobs: `board.py` b7e549c8,
+  `dashboard/server.py` 4940cac9, `tests/test_board_limits.py` ac38deff, `.taskcheck` a26e720d,
+  `dashboard/app/main-AGAXBZRZ.js` 0a74e7cf. `reviews/chore-dashboard/review.md` is modified in the
+  working tree, but not by this helper, and it is not a test input.
+- Exact included files; renamed/deleted/excluded files and reasons: `board.py`, `dashboard/server.py`,
+  `dashboard/web/src/app/{agents,app,board,store}.ts`. Excluded: `dashboard/web/src/styles.css` (styling
+  only), `dashboard/app/*` (generated build output), `.taskcheck` (configuration). None were measured.
 - Provider/version, command, working directory, and test selection: none available.
-- Run start/completion time and exit status: N/A (no coverage run). The final `.taskcheck` run on 2026-12-07 after the last test edit had exit 0 and no output.
+- Run start/completion time and exit status: no coverage run. The test runs on 2026-12-08 passed
+  (`.taskcheck` with no output; unittest OK), and `npm run build` completed at 2026-12-08T06:24:50Z.
 - Generated report paths and report hashes/run identifier: none.
-- Evidence outputs are fresh and inputs stayed unchanged: N/A for coverage. Test results are for the snapshot above.
-- Final run after latest test additions and production fixes: yes for tests (`.taskcheck` on HEAD 0e206fa with the new tests); no for coverage (unavailable).
+- Evidence outputs are fresh and inputs stayed unchanged: N/A for coverage. The test and build results
+  are for the snapshot above.
+- Final run after latest test additions and production fixes: yes for tests and the build (HEAD
+  `dd6c2c3`); no for coverage (unavailable).
 
 | Changed file | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
@@ -119,19 +141,21 @@ Evidence:
 
 | File and uncovered lines/branch locations | Required behavior or risk | Action/test added or reason left uncovered |
 |---|---|---|
-| `board.py` `limit_rows`, `limits_html`, `is_chore`, `render` (incl. required-only `critical_path`) | AC1, AC3, CR-2 | Reading the code, every new branch is exercised by the LimitRows/BoardHtml tests. A coverage tool has not confirmed this. |
-| `dashboard/server.py:120` `snapshot()` required-only `critical_path` | AC3, CR-2 | Covered by the new `test_dashboard_snapshot_chain_counts_required_only` |
-| `dashboard/web/src/app/*.ts` (limitRows, LimitsView, counts, ranked, chores section, hero stat, CR-3 headline/hero wording) | AC2, AC3, CR-3 | Untested: no Angular test framework is configured and npm is not available here |
+| `board.py` `limit_rows`, `limits_html`, `is_chore`, `render` (including the required-only `critical_path`) | AC1, AC3, CR-2 | Reading the code, every new branch is exercised by the 21 tests. A coverage tool has not confirmed this. |
+| `dashboard/server.py` `snapshot()` required-only `critical_path` | AC3, CR-2 | `test_dashboard_snapshot_chain_counts_required_only` |
+| `dashboard/web/src/app/*.ts` (limitRows, LimitsView, counts, ranked, chores section, hero stat, CR-3 wording) | AC2, AC3, CR-3 | No unit tests: no JS test framework is configured, and adding one is out of scope. Type-checked by `npm run build`. Behavior was seen in the parent's headless Firefox screenshots. The overdue-reset text ("reset, new numbers unknown") and the 90% red level appear in neither screenshot, so they are unverified on the Angular side. |
 
 ## Unable to test
 
-- Angular changes (agents.ts `limitRows`/`LimitsView`, store.ts `counts`/`ranked`/`isChore`, board.ts chores section, app.ts hero stat and the CR-3 headline and hero label): no test framework is configured, and nothing can be compiled or run without npm. The CR-3 change has not been type-checked. Follow-up needed: `npm run build` (which also type-checks) and a browser check by the parent. Adding Angular test infrastructure would be a separate task.
-- AC2's "`npm run build` output committed in dashboard/app": not done at HEAD 0e206fa (CR-1 is open). The parent must complete it before the criterion can be verified.
-- Coverage: no permitted tool (see Coverage).
+- Angular logic has no automated tests (no runner, and adding one is out of scope). Partial evidence: a
+  clean compile and two screenshots. A window whose reset time has passed and a bar at 90% or more were
+  not shown in the screenshots. Follow-up, if wanted: a chore to add Angular unit tests for `limitRows`
+  and `counts`.
+- Coverage: no configured or installed tool.
 
 ## Summary
 
-Tests added and all validation passed for board.html and the dashboard server snapshot (AC1, AC3,
-CR-2). No production defects were found. Meaningful task behavior remains untested and needs follow-up:
-the Angular side (AC2, the Angular part of AC3, and the CR-3 wording) is untested and not type-checked,
-and its build output is not committed. Coverage could not be measured.
+Tests and task-scoped coverage are sufficient; no production defects were found. All 21 board/limits
+tests and `.taskcheck` pass on HEAD `dd6c2c3`. The Angular source compiles, and the build reproduces the
+committed `dashboard/app` byte for byte. Coverage could not be measured because no tool is configured or
+installed, and the Angular side is checked only by the compile and the screenshots.
