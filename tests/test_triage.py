@@ -25,6 +25,18 @@ def tp(*a):
 show = tp("show", tid)
 if "silent" in show:
     sys.exit(0)  # a session that records nothing
+if "slow" in show:  # a session that hangs: the runner's --timeout stops it
+    import time
+    time.sleep(60)
+if "dirty" in show:  # a session that leaves a local commit, a stray edit and an untracked file in the clone
+    open("junk-committed.txt", "w").write("x\n")
+    subprocess.run(["git", "add", "junk-committed.txt"], capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "stray local commit"], capture_output=True)
+    open("junk-untracked.txt", "w").write("y\n")
+    open("tasks.py", "a").write("\n# stray edit\n")
+    head = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.strip()
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(f"dirty head: {head}\n")
 if "try-accept" in show:  # an agent that oversteps: tasks.py must refuse
     with open(os.environ["FAKE_LOG"], "a") as f:
         f.write("accept said: " + tp("accept", tid).strip() + "\n")
@@ -149,7 +161,7 @@ class Prompt(unittest.TestCase):
 class Runner(Inbox):
     """`agents.py triage --once` over a seeded inbox, with the fake agent."""
 
-    def run_triage(self):
+    def run_triage(self, timeout=60):
         fake = self.tmp / "fake_agent.py"
         fake.write_text(textwrap.dedent(FAKE_AGENT))
         self.flog = self.tmp / "fake.log"
@@ -157,7 +169,51 @@ class Runner(Inbox):
         del env["TASKS_ROOT"]
         cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(fake))}"
         return sh(self.w, sys.executable, str(SRC / "agents.py"), "triage", "--once", "--model", "",
-                  "--cmd", cmd, "--clone", str(self.tmp / "triage"), "--timeout", "60", env=env)
+                  "--cmd", cmd, "--clone", str(self.tmp / "triage"), "--timeout", str(timeout), env=env)
+
+    def test_session_timeout_is_stopped_and_other_items_continue(self):
+        self.propose("hang", "slow item", "--signature", "H")
+        self.propose("ok", "Null pointer", "--signature", "O")
+        out = self.run_triage(timeout=3).stdout
+        self.assertIn("hang: session timed out after 3s", out)
+        self.assertIn("hang: no proposal recorded", out)
+        self.assertEqual(field(self.remote_task("ok"), "proposal"), "accept kind=bug prio=2")
+        self.assertEqual(field(self.remote_task("hang"), "proposal"), "")
+        self.assertIn("1 proposal(s) recorded, 1 without", out)
+
+    def test_session_leftovers_are_discarded_and_never_pushed(self):
+        self.propose("mess", "dirty item", "--signature", "M")
+        out = self.run_triage().stdout
+        clone = self.tmp / "triage"
+        self.assertIn("dirty head: stray local commit", self.flog.read_text())  # the mess was really made
+        self.assertEqual(field(self.remote_task("mess"), "proposal"), "accept kind=bug prio=2", out)
+        self.assertEqual(sh(clone, "git", "status", "--porcelain").stdout, "")
+        self.assertEqual(sh(clone, "git", "rev-parse", "HEAD").stdout, sh(clone, "git", "rev-parse", "@{u}").stdout)
+        self.assertFalse((clone / "junk-committed.txt").exists())
+        self.assertFalse((clone / "junk-untracked.txt").exists())
+        self.assertNotIn("stray edit", (clone / "tasks.py").read_text())
+        log = sh(self.tmp, "git", "--git-dir=remote.git", "log", "--format=%s", "main").stdout
+        self.assertNotIn("stray local commit", log)
+
+    def test_second_run_reuses_the_clone_and_only_triages_new_items(self):
+        self.propose("first", "Null pointer", "--signature", "F")
+        self.run_triage()
+        self.propose("second", "Another null pointer", "--signature", "S")
+        self.flog.unlink()
+        out = self.run_triage().stdout
+        self.assertEqual([l.split()[0] for l in self.flog.read_text().splitlines()], ["second"], out)
+        self.assertIn("pass done: 1 proposal(s) recorded", out)
+
+    def test_no_origin_remote_refuses_to_start(self):
+        lone = self.tmp / "lone"
+        sh(self.tmp, "git", "init", "-q", "-b", "main", "lone")
+        env = self.env()
+        del env["TASKS_ROOT"]
+        p = sh(lone, sys.executable, str(SRC / "agents.py"), "triage", "--once", "--cmd", "true",
+               "--clone", str(self.tmp / "never"), env=env, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no 'origin' remote", p.stderr)
+        self.assertFalse((self.tmp / "never").exists())
 
     def test_seeded_inbox_gets_one_proposal_per_item_urgent_first(self):
         self.propose("dup", "Login fails, same as base", "--signature", "D")
@@ -196,6 +252,81 @@ class Runner(Inbox):
         out = self.run_triage().stdout
         self.assertFalse(self.flog.exists(), out)
         self.assertIn("pass done: 0 proposal(s)", out)
+
+
+class UrgentAndQueueUnits(unittest.TestCase):
+    """tasks.is_urgent / tasks.triage_queue on plain dicts (no board needed)."""
+
+    def setUp(self):
+        import tasks
+        self.tasks = tasks
+
+    def test_is_urgent_only_for_a_leading_urgent_word(self):
+        urgent = ["URGENT: CVE-2 in libbar", "urgent: lowercase too", "  URGENT leading spaces", "Urgent"]
+        not_urgent = ["Fix the URGENT thing later", "URGENTLY wanted feature", "", "Null pointer in parser"]
+        for title in urgent:
+            self.assertTrue(self.tasks.is_urgent({"title": title}), title)
+        for title in not_urgent:
+            self.assertFalse(self.tasks.is_urgent({"title": title}), title)
+
+    def item(self, tid, title="Thing", status=None, proposal="", occurrences=1):
+        return tid, {"id": tid, "title": title, "status": status or self.tasks.INBOX,
+                     "proposal": proposal, "occurrences": occurrences}
+
+    def test_queue_order_and_filter(self):
+        ts = dict([
+            self.item("b", occurrences=3),
+            self.item("a", occurrences=3),  # ties on occurrences: by id
+            self.item("c", occurrences=5),
+            self.item("u2", "URGENT: second", occurrences=1),
+            self.item("u1", "URGENT: first", occurrences=1),
+            self.item("u9", "URGENT: seen most", occurrences=9),
+            self.item("blank", proposal="   \n", occurrences=1),  # whitespace-only proposal: still waiting
+            self.item("done", proposal="close noise", occurrences=99),
+            self.item("todo", "URGENT: on the plan", status="todo", occurrences=99),
+        ])
+        self.assertEqual([t["id"] for t in self.tasks.triage_queue(ts)],
+                         ["u9", "u1", "u2", "c", "a", "b", "blank"])
+
+    def test_queue_empty(self):
+        self.assertEqual(self.tasks.triage_queue({}), [])
+
+
+class GuardEdges(Inbox):
+    def setUp(self):
+        super().setUp()
+        self.propose("x", "Something", "--signature", "S1")
+        self.tp("triage", "x", "accept", "--kind", "bug", "--prio", "2")
+
+    def test_whitespace_only_variable_is_no_session(self):
+        out = self.tp("accept", "x", TASK_AGENT_SESSION="  ").stdout
+        self.assertEqual(field(self.remote_task("x"), "status"), "todo", out)
+
+    def test_refusal_names_the_session_and_points_to_triage(self):
+        p = self.tp("accept", "x", check=False, TASK_AGENT_SESSION="agent-7")
+        self.assertIn("TASK_AGENT_SESSION=agent-7", p.stderr)
+        self.assertIn("python tasks.py triage <id>", p.stderr)
+
+    def test_refusal_comes_before_argument_checks(self):
+        # even a call that would fail anyway (unknown id, merge into itself, empty reason) says REFUSED
+        for cmd in (["accept", "no-such"], ["merge", "x", "x"], ["close", "x", "--reason", " "]):
+            p = self.tp(*cmd, check=False, TASK_AGENT_SESSION="triage")
+            self.assertNotEqual(p.returncode, 0, cmd)
+            self.assertIn("REFUSED", p.stderr, cmd)
+
+    def test_inbox_and_queue_still_work_in_agent_session(self):
+        self.propose("y", "Other", "--signature", "S2")
+        self.assertEqual(self.tp("inbox", "--queue", TASK_AGENT_SESSION="triage").stdout.split(), ["y"])
+        self.assertIn("inbox (2)", self.tp("inbox", TASK_AGENT_SESSION="triage").stdout)
+
+
+class RunnerQueueHelper(unittest.TestCase):
+    def test_unreadable_board_gives_none(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TASK")}
+        env.update(TASKS_ROOT=str(d))
+        self.assertIsNone(agents.triage_queue(d, env))  # not a git repo: --pull can't sync
 
 
 if __name__ == "__main__":
