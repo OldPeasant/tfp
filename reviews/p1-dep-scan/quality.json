@@ -1,0 +1,27 @@
+{
+  "task_id": "p1-dep-scan",
+  "reviewed_revision": "a4bcef2abed1fe63326710c58ff3ab63a57cb82e",
+  "base_commit": "a78039ba72ed3107badb1d557e7666a59ee901fe",
+  "helpers": {
+    "test-writer": {"result": "completed (3 rounds): first round found TW-1..TW-4 (fixed); final round 63 tests OK, added push-only GitLab rule check; coverage not measured (coverage module not installed, subprocess-heavy code)", "report": "reviews/p1-dep-scan/tests.md"},
+    "code-reviewer": {"result": "completed (3 rounds): final round at 4fc7731 0 P0/P1/P2, 1 P3 (CR-1 test gap) resolved by the test added in a4bcef2", "report": "reviews/p1-dep-scan/review.md"},
+    "fixer": {"result": "completed (2 rounds): fixed CR-1..CR-3, TW-1..TW-4, then second-review CR-1 (P2)", "report": "reviews/p1-dep-scan/fixes.md"}
+  },
+  "fixes_required": true,
+  "findings": [
+    {"id": "CR-1 (review 1)", "severity": "P1", "disposition": "fixed in 57e6e4f: GitLab job skips pipelines from its own commits (no self-trigger loop)"},
+    {"id": "CR-2 (review 1) / TW-1 / TW-2", "severity": "P2", "disposition": "fixed in 57e6e4f: free_id() gives unique ids (hash/numbered suffix) for colliding slugs and ids taken by old items"},
+    {"id": "CR-3 (review 1)", "severity": "P3", "disposition": "fixed in 57e6e4f: --dry-run does not sync/pull"},
+    {"id": "TW-3", "severity": "low", "disposition": "fixed in 57e6e4f: malformed Vulnerabilities entries skipped"},
+    {"id": "TW-4", "severity": "low", "disposition": "fixed in 57e6e4f: non-UTF-8 report exits with a clear message"},
+    {"id": "CR-1 (review 2)", "severity": "P2", "disposition": "fixed in 4fc7731: skip rule limited to $CI_PIPELINE_SOURCE == \"push\", schedules/manual runs still scan"},
+    {"id": "CR-1 (review 3)", "severity": "P3", "disposition": "fixed in a4bcef2: test asserts the push-only restriction (test-only change)"},
+    {"id": "AC5 test beds", "severity": "info", "disposition": "not verifiable here (tba-ci/tbb-ci unreachable); skipped with reason, assumption recorded; verified with a real Trivy 0.77.0 report instead"}
+  ],
+  "validation": [
+    {"command": "python3 -I tests/test_scan.py", "result": "63 tests OK"},
+    {"command": "python3 -I tests/test_inbox.py (helpers)", "result": "81 OK, 1 skipped"},
+    {"command": "python .scan-demo/run.py (real Trivy 0.77.0 fs report: lodash 4.17.15, minimist 1.2.0, requests 2.19.0; throwaway board with bare remote)", "result": "13 findings; run1 cap 5 -> 5 proposed, 8 listed over cap; run2 -> 5 new, 5 seen, 3 over; run3 -> 3 new; run4 -> 0 new, 13 already on board; critical minimist item titled URGENT: [bug]"},
+    {"command": ".taskcheck", "result": "run by tasks.py done on the merged result (direct invocation blocked by the sandbox permission system)"}
+  ]
+}
