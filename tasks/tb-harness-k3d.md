@@ -22,5 +22,8 @@ Docker Engine (docker = Podman) and no k3d/kubectl/helm. This task runs and fixe
 ## Notes
 
 - Needs Docker Engine (k3d does not support rootless Podman well), k3d, kubectl, helm.
+- From tb-harness test report (TW-1): `leftovers()` lists k3d clusters with `check=False` and `or "[]"`,
+  so a failing `k3d cluster list` counts as "no cluster left" and non-JSON output raises JSONDecodeError.
+  Make it fail cleanly like the container listings (CR-3).
 - Untested assumptions from tb-harness: host.k3d.internal = gateway of tfp-testbed-obs,
   compose.k3d.yaml publishes 4317/4318/3100 there; registry mirror config (environments.md).

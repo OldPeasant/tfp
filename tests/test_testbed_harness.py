@@ -256,6 +256,55 @@ class SafeMembers(unittest.TestCase):
                     self.assertRaisesRegex(tb.Fail, "unsafe entry"):
                 tb.safe_members(t, self.dest)
 
+    def test_safe_link_targets_next_to_symlinks_are_still_accepted(self):
+        # CR-4 must not reject ordinary repos: only intermediate components that are links count
+        cases = {
+            "link to a link": [("src", "dir", None), ("d", "sym", "src"), ("e", "sym", "d")],
+            "dotdot through a real directory": [("src", "dir", None), ("src/x", "file", None),
+                                                ("d", "sym", "."), ("f", "sym", "src/../src/x")],
+            "dot prefix": [("src", "dir", None), ("src/x", "file", None), ("d", "sym", "."),
+                           ("g", "sym", "./src/x")],
+            "sibling via dotdot in a subdirectory": [("s", "dir", None), ("s/x", "file", None),
+                                                     ("d", "sym", "s"), ("s/y", "sym", "../s/x")],
+            "hardlink next to a symlink": [("src", "dir", None), ("src/x", "file", None),
+                                           ("d", "sym", "src"), ("h", "hard", "src/x")],
+        }
+        for case, entries in cases.items():
+            with self.subTest(case=case), self.tar(*entries) as t:
+                self.assertEqual(len(tb.safe_members(t, self.dest)), len(entries))
+
+    @unittest.skipUnless(hasattr(tarfile, "data_filter"), "needs tarfile.data_filter")
+    def test_fallback_rejects_everything_the_data_filter_rejects(self):
+        # the fallback stands in for extractall(filter="data"): it may be stricter, never laxer
+        cases = {
+            "symlink target through a symlink": [("d", "sym", "."), ("e", "sym", "d/..")],
+            "symlink target through a nested symlink": [("s", "dir", None), ("s/d", "sym", "."),
+                                                        ("s/e", "sym", "d/../..")],
+            "hardlink target through a symlink": [("d", "sym", "."), ("x", "file", None),
+                                                  ("h", "hard", "d/../x")],
+            "link defined before the link it passes through": [("a", "sym", "b/.."),
+                                                               ("b", "sym", ".")],
+            "symlink out": [("l", "sym", "../outside")],
+        }
+        for case, entries in cases.items():
+            with self.subTest(case=case):
+                stdlib_dest = Path(tempfile.mkdtemp(prefix="tb-tar-std-"))
+                self.addCleanup(shutil.rmtree, stdlib_dest, True)
+                with self.tar(*entries) as t:
+                    try:
+                        t.extractall(stdlib_dest, filter="data")
+                        stdlib_rejects = False
+                    except tarfile.FilterError:
+                        stdlib_rejects = True
+                with self.tar(*entries) as t:
+                    try:
+                        tb.safe_members(t, self.dest)
+                        fallback_rejects = False
+                    except tb.Fail:
+                        fallback_rejects = True
+                if stdlib_rejects:
+                    self.assertTrue(fallback_rejects, "fallback accepts what filter='data' rejects")
+
 
 # ---------------------------------------------------------------- deploy settings and faults
 
@@ -1076,6 +1125,36 @@ class Up(unittest.TestCase):
         self.assertEqual(deploy.call_count, 3)
         for call in deploy.call_args_list:
             self.assertEqual(call.kwargs.get("faults"), {}, call)
+
+    def test_up_compose_deploys_run_without_the_shells_fault_variables(self):
+        # CR-2 end to end through the real deploy(): the compose process never sees FAULT_*
+        runs = []
+
+        def fake_run(cmd, **kw):
+            runs.append(([str(c) for c in cmd], kw))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.dict(os.environ, {"FAULT_ERROR_RATE": "0.5", "FAULT_LATENCY_MS": "300"}), \
+                mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"]), \
+                mock.patch.object(tb, "cluster_exists", return_value=False), \
+                mock.patch.object(tb, "obs_up"), \
+                mock.patch.object(tb, "latest_main", return_value="3f9c2a1b7d4e"), \
+                mock.patch.object(tb, "resolve_commit", return_value="3f9c2a1b7d4e" + "1" * 28), \
+                mock.patch.object(tb, "checkout", return_value=Path("/nonexistent/src")), \
+                mock.patch.object(tb, "require_deploy_files"), \
+                mock.patch.object(tb, "ensure_images"), \
+                mock.patch.object(tb, "network_gateway", return_value="10.89.0.1"), \
+                mock.patch.object(tb, "compose_supports_wait", return_value=False), \
+                mock.patch.object(tb, "wait_serving"), \
+                mock.patch.object(tb, "run", side_effect=fake_run), \
+                mock.patch.object(tb, "status", return_value=0), quiet() as out:
+            tb.up(["b"], no_deploy=False)
+        self.assertEqual([c[c.index("-p") + 1] for c, _ in runs],
+                         ["tfp-testbed-b-dev", "tfp-testbed-b-qa", "tfp-testbed-b-prod"])
+        for cmd, kw in runs:
+            self.assertFalse([k for k in kw["env"] if k.startswith("FAULT_")], cmd)
+            self.assertEqual(kw["env"]["APP_VERSION"], "3f9c2a1b7d4e")
+        self.assertNotIn("FAULT_", out.getvalue())
 
     def test_up_without_a_main_build_reports_the_project(self):
         with mock.patch.object(tb, "compose_cmd", return_value=["docker", "compose"]), \
