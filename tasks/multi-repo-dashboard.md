@@ -30,10 +30,11 @@ who is doing what.
       place what waits for them.
 - [ ] Tests in `dashboard/test_dashboard.py` cover several repos, one failing repo, and the
       unchanged single-repo mode. `npm run build` output committed in `dashboard/app`.
-- [ ] Evidence: run against TFP, `tfp-testbed-compose` and `tfp-testbed-k8s` on this machine
+- [x] Evidence: run against TFP, `tfp-testbed-compose` and `tfp-testbed-k8s` on this machine
       (`python3 dashboard/server.py --repo ~/work/tfp --repo ~/work/tfp-testbed-compose --repo
       ~/work/tfp-testbed-k8s`), with agents running in at least two of them; describe what the
       overview showed.
+  - verified (2026-12-08 10:23+0100 by dell26/agent-3): python3 dashboard/server.py --repo ~/work/tfp --repo ~/work/tfp-testbed-compose --repo ~/work/tfp-testbed-k8s --port 18800 --no-browser (8765-8767 were in use by the human's dashboards), page captured with firefox --headless --screenshot -> while loading, each repo card showed 'Starting: reading its board'; then the headline read '3 repos, 6 agents running. 4 need you.' with 31/40 required done. tfp 18/26 (3 in progress, 3 to do, 2 on hold, 1 ready, chores 1/2, 3 agents), tfp-testbed-compose 7/7 (1 agent), tfp-testbed-k8s 6/7 (1 on hold, 2 agents). Waiting for you listed board-edit-hint-tmp, tb-harness-k3d, tb-verify (tfp) and tba-ci (k8s) with their hold reasons. Agents in all repos listed 7 agents, qualified by repo (agent-1 and agent-2 appear in several repos): tfp agent-1/2/3 working on p1-priorities/p1-dep-scan/multi-repo-dashboard, compose agent-2 working and agent-1 'not running', k8s agent-1/2 waiting ('waiting for a human: tba-ci on hold'), each with last activity, doing line and 7d usage window. Each repo card links to its full board on ports 18801-18803
 
 ## Notes
 
