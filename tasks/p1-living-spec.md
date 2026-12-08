@@ -14,8 +14,9 @@ lease_until: 2026-12-08T08:07:43Z
 SPEC.md describes the product as it is now. Decisions are recorded as ADRs.
 
 ## Acceptance criteria
-- [ ] Project templates get `docs/adr/` with an ADR template, and SPEC.md guidance ("describes the
+- [x] Project templates get `docs/adr/` with an ADR template, and SPEC.md guidance ("describes the
       current product; change it in the task that changes the behaviour").
+  - verified (2026-12-08 08:47+0100 by dell26/agent-1): templates/adr/{0000-template.md,README.md} added (copied to docs/adr by README step 2 and SETUP.md C); SETUP.md C gives SPEC.md the header 'Describes the current product. Change it in the task that changes the behaviour'; python3 -I tests/test_kinds.py test_living_spec_criteria_and_adr_template checks template sections and statuses -> 25 tests OK
 - [ ] `feature`, `bug` and `infra` templates get the standard criterion "SPEC.md / ADR updated, or
       not affected (say why)".
 - [ ] `proposal` items produce an ADR draft. Accepting the proposal marks the ADR accepted.
