@@ -6,6 +6,7 @@
   python agents.py logs 2             # tail agent-2's log
   python agents.py stop              # now: ends the sessions (their tasks stay claimed)
   python agents.py stop --finish     # gently: no new tasks, finish the current ones, then exit
+  python agents.py triage [--once]   # triage runner: a proposal for each new inbox item (a human confirms)
 
 Each agent loops: pull -> (resume own in_progress task | claim best ready task) -> work -> done,
 one fresh agent session per task, until every task is done. Needs an 'origin' remote.
@@ -118,6 +119,8 @@ a task should take, so do NOT continue implementing in this session. Instead:
      needed, the check fails for reasons outside this task): `python tasks.py hold {id} "<what a human
      must decide or do>"`. Taking longer than planned is not a reason to hold.
 If you choose nothing, the task is released for another agent with a generic note."""
+AGENT_SESSION = "TASK_AGENT_SESSION"  # set in every agent session: tasks.py accept/merge/close refuse (tasks.AGENT_SESSION)
+TRIAGE_ROLE = "templates/claude-agents/triage.md"  # the triage agent's prompt; a project's .claude/agents/triage.md wins
 REVIEW_EXTEND = ('   - Nearly done (one more session will finish it): '
                  '`python tasks.py extend {id} --note "<what is left>"`\n')
 PUSH_FAIL_SESSIONS = 3  # sessions in a row whose `done` fails with the same push error: then blocked
@@ -596,6 +599,7 @@ def cmd_run(a):
     clone = Path(a.clone)
     hb = clone.parent / f"{a.name}.hb"  # heartbeats commit here, never in the agent's working tree
     os.environ.update(TASKS_ROOT=str(clone), TASK_OWNER=a.owner, TASK_LEASE=str(a.lease))
+    os.environ[AGENT_SESSION] = a.name  # tasks.py accept/merge/close refuse in agent sessions: a human confirms
     # git has no network timeout: a stalled HTTPS fetch would block heartbeats and sessions forever
     os.environ.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
     os.environ.setdefault("GIT_HTTP_LOW_SPEED_TIME", "60")
@@ -1074,6 +1078,95 @@ def cmd_run(a):
                  f"(rate limit or error?): {one_line(tail, 80)}; retrying")
 
 
+# ---------- triage runner (D13): proposals for inbox items, a human confirms them ----------
+def triage_prompt(clone, name, tid):
+    """The triage role's prompt for one item: the project's .claude/agents/triage.md if it has one, else the
+    template next to this agents.py; without its front matter, {name} and {id} filled in."""
+    own = clone / ".claude" / "agents" / "triage.md"
+    text = (own if own.is_file() else HERE / TRIAGE_ROLE).read_text(encoding="utf-8")
+    m = re.match(r"---\n.*?\n---\n", text, re.S)
+    return text[m.end():].strip().replace("{name}", name).replace("{id}", tid) if m else \
+        text.strip().replace("{name}", name).replace("{id}", tid)
+
+
+def triage_queue(clone, env):
+    """Inbox items without a proposal, urgent first (tasks.py inbox --pull --queue). None: the board can't be read."""
+    p = sh(sys.executable, str(HERE / "tasks.py"), "inbox", "--pull", "--queue", cwd=clone, env=env)
+    if p.returncode:
+        return None
+    return [x.strip() for x in p.stdout.splitlines() if x.strip()]
+
+
+def cmd_triage(a):
+    """Triage runner: one role, one prompt. Clones origin to <repo>-agents/triage (once), then in a loop: for
+    each inbox item without a proposal, urgent first, one agent session that records a proposal with
+    `tasks.py triage`. It never accepts, merges or closes (tasks.py refuses inside agent sessions)."""
+    root = repo_root()
+    base = base_dir(root)
+    clone = Path(a.clone) if a.clone else base / "triage"
+    name, owner = "triage", f"{host(a)}/triage"
+    if not clone.exists():
+        origin = sh("git", "remote", "get-url", "origin", cwd=root).stdout.strip()
+        if not origin:
+            sys.exit("no 'origin' remote: the triage runner shares the board through it. Push the repo first.")
+        branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=root).stdout.strip()
+        p = sh("git", "clone", "-q", "-b", branch, origin, str(clone))
+        if p.returncode:
+            sys.exit(p.stderr)
+    sh("git", "config", "user.name", owner, cwd=clone)
+    sh("git", "config", "user.email", f"{name}@agents.local", cwd=clone)
+    cmd = a.cmd or os.environ.get("AGENT_CMD") or (YOLO_CMD if a.yolo else default_cmd(clone))
+    env = {k: v for k, v in os.environ.items() if k not in ("TASK_LEASE", "TASK_AVOID")}
+    env.update(TASKS_ROOT=str(clone), TASK_OWNER=owner, **{AGENT_SESSION: name})
+    if not WINDOWS and not shutil.which("python"):  # the prompt says `python tasks.py`
+        shim = clone.parent / "bin"
+        shim.mkdir(exist_ok=True)
+        if not (shim / "python").exists():
+            (shim / "python").symlink_to(sys.executable)
+        env["PATH"] = f"{shim}{os.pathsep}{env.get('PATH', '')}"
+    log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+    log(f"triage runner up as {owner} in {clone}; cmd: {cmd}" + (f"; model {a.model}" if a.model else ""))
+    while True:
+        queue = triage_queue(clone, env)
+        if queue is None:
+            log("could not read the inbox (offline?)")
+            queue = []
+        tried, done = set(), 0
+        while queue:
+            tid = queue[0]
+            if tid in tried:  # its session left no proposal: next pass
+                queue = [q for q in queue if q not in tried]
+                continue
+            tried.add(tid)
+            log(f"triaging {tid} ({len(queue)} waiting)")
+            p = subprocess.Popen(agent_argv(cmd, triage_prompt(clone, name, tid), a.model), cwd=clone, env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 text=True, encoding="utf-8", errors="replace", **detached())
+            try:
+                out, _ = p.communicate(timeout=a.timeout)
+            except subprocess.TimeoutExpired:
+                kill_tree(p.pid)
+                out, _ = p.communicate()
+                log(f"{tid}: session timed out after {a.timeout}s")
+            said = [l for l in (out or "").splitlines() if "PROPOSED for " in l or "REFUSED" in l]
+            for line in said[-3:]:
+                log(f"{tid}: {one_line(line, 300)}")
+            # the session may have left edits or commits in the clone: the runner's clone only follows origin
+            sh("git", "fetch", "-q", "origin", cwd=clone)
+            sh("git", "reset", "-q", "--hard", "@{u}", cwd=clone)
+            sh("git", "clean", "-qfd", cwd=clone)
+            queue = triage_queue(clone, env) or []
+            if tid in queue:
+                log(f"{tid}: no proposal recorded; retried on the next pass")
+            else:
+                done += 1
+            queue = [q for q in queue if q not in tried]
+        log(f"pass done: {done} proposal(s) recorded" + (f", {len(tried) - done} without" if len(tried) > done else ""))
+        if a.once:
+            return
+        time.sleep(a.interval)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="c", required=True)
@@ -1109,6 +1202,17 @@ def main():
     s.add_argument("--avoid", type=int, default=300); s.add_argument("--blocked-retry", type=int, default=1800)
     s.add_argument("--models", default=DEFAULT_MODELS); s.add_argument("--model-map", default="")
     s.set_defaults(f=cmd_run)
+    s = sp.add_parser("triage", help="triage runner: proposes accept/merge/close for each inbox item without a "
+                      "proposal, urgent first (a human confirms: tasks.py inbox)")
+    s.add_argument("--once", action="store_true", help="one pass over the inbox, then exit")
+    s.add_argument("--interval", type=int, default=600, help="seconds between passes (default 600)")
+    s.add_argument("--cmd"); s.add_argument("--yolo", action="store_true")
+    s.add_argument("--model", default="sonnet", help="model of the triage sessions (default sonnet; '' = the "
+                   "command's default)")
+    s.add_argument("--timeout", type=int, default=900, help="seconds per item before its session is stopped")
+    s.add_argument("--host", help="name for this machine in the owner name (default: $AGENT_HOST or hostname)")
+    s.add_argument("--clone", help="the runner's own clone (default <repo>-agents/triage)")
+    s.set_defaults(f=cmd_triage)
     a = p.parse_args(); a.f(a)
 
 

@@ -2272,6 +2272,32 @@ def seen_again(m, sig, source, proposed_as):
     print(f"DUPLICATE: signature {sig} is {m['id']} ({state}). Recorded occurrence {count[-1]}; no new item.")
 
 
+# Agent sessions (agents.py: the task runners and the triage runner) carry this variable. accept, merge and close
+# refuse to run with it: a human confirms the triage agent's proposals (D13). A guard against mistakes, not
+# security: an agent could unset it (real enforcement: the sandbox, phase 2, and roles, phase 3).
+AGENT_SESSION = "TASK_AGENT_SESSION"
+URGENT_RE = re.compile(r"\s*URGENT\b", re.I)  # scan.py marks critical findings `URGENT: ...` (D26)
+
+
+def human_only(cmd):
+    who = os.environ.get(AGENT_SESSION, "").strip()
+    if who:
+        sys.exit(f"REFUSED: `{cmd}` is for a human, and this runs inside an agent session ({AGENT_SESSION}={who}). "
+                 f"Agents only propose: python tasks.py triage <id> accept|merge|close ...")
+
+
+def is_urgent(t):
+    """An inbox item to triage before the others: its title starts with URGENT (critical advisories)."""
+    return bool(URGENT_RE.match(t["title"]))
+
+
+def triage_queue(ts):
+    """Inbox items without a triage proposal, in the order to triage them: urgent first, then the most often
+    seen, then by id."""
+    return sorted((t for t in ts.values() if t["status"] == INBOX and not t["proposal"].strip()),
+                  key=lambda t: (not is_urgent(t), -t["occurrences"], t["id"]))
+
+
 def inbox_guard(tid):
     def guard(t):
         if t["status"] != INBOX:
@@ -2316,13 +2342,17 @@ def cmd_inbox(a):
     if a.pull:
         sync()
     ts = analyze(load())
+    if a.queue:  # for the triage runner (agents.py triage): the ids waiting for a proposal, urgent first
+        for t in triage_queue(ts):
+            print(t["id"])
+        return
     items = sorted((t for t in ts.values() if t["status"] == INBOX), key=lambda t: (-t["occurrences"], t["id"]))
     print(f"inbox ({len(items)})" + (": nothing waits for a human" if not items else ""))
     for t in items:
         p = parse_proposal(t["proposal"])
         triage = re.findall(r"^- TRIAGE \((.+?) by ([^)]+)\): (.*)$", t["body"], re.M)
         last = f" (last {t['last_seen']})" if t["last_seen"] else ""  # the latest duplicate (seen_again)
-        print(f"\n{t['id']}  [{t['kind']}]  seen {max(t['occurrences'], 1)}x{last}  {t['title']}")
+        print(f"\n{t['id']}  [{t['kind']}]{'  URGENT' if is_urgent(t) else ''}  seen {max(t['occurrences'], 1)}x{last}  {t['title']}")
         if t["source"]:
             print(f"  source:    {t['source']}")
         if t["signatures"]:
@@ -2351,6 +2381,7 @@ def cmd_inbox(a):
 def cmd_accept(a):
     """A human puts an inbox item on the plan (todo), with the triage proposal's kind/prio/deps unless
     overridden here."""
+    human_only("accept")
     ts = analyze(load())
     if a.id not in ts:
         sys.exit(f"no such task: {a.id}")
@@ -2374,6 +2405,7 @@ def cmd_accept(a):
 def cmd_merge(a):
     """A human merges an inbox item into another item: it closes (dropped, `merged_into`), and the other
     one takes over its signatures and occurrences, so dedup finds the other one from now on."""
+    human_only("merge")
     if a.id == a.into:
         sys.exit("can't merge an item into itself")
     stamp = time.strftime(LEASE_FMT, time.gmtime())
@@ -2408,6 +2440,7 @@ def cmd_merge(a):
 def cmd_close(a):
     """A human closes an inbox item with a reason (no action needed). The reason stays on the item, and a
     signature seen again within TASK_DEDUP_DAYS counts there instead of opening a new item."""
+    human_only("close")
     reason = one_line(a.reason)
     if not reason:
         sys.exit("--reason is empty: say why no action is needed")
@@ -2743,6 +2776,7 @@ def main():
     s.set_defaults(f=cmd_triage)
     s = sp.add_parser("inbox", help="items waiting for a human, with their triage proposals")
     s.add_argument("--all", action="store_true", help="also closed items and their reasons")
+    s.add_argument("--queue", action="store_true", help="only the ids still waiting for a triage proposal, urgent first")
     s.add_argument("--pull", action="store_true"); s.set_defaults(f=cmd_inbox)
     s = sp.add_parser("accept", help="(human) put an inbox item on the plan as todo, as proposed unless overridden")
     s.add_argument("id"); s.add_argument("--kind"); s.add_argument("--prio", type=int)
