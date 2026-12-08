@@ -21,8 +21,9 @@ agents their own settings file that Claude Code doesn't load by itself.
 - [x] Agents' `git push` is a hard `deny` again in that file (today it is `ask`, see Notes).
       `.claude/settings.json` no longer carries agent rules (or is removed if nothing else is in it).
   - verified (2026-12-08 07:32+0100 by dell26/agent-3): json of .claude/agent-settings.json -> permissions.deny=['Bash(git push:*)'], no ask; .claude/settings.json removed (git ls-files .claude -> agent-settings.json + agents/); TfpOwnSettings tests pass
-- [ ] Projects set up before this change keep working: if only `.claude/settings.json` exists,
+- [x] Projects set up before this change keep working: if only `.claude/settings.json` exists,
       `agents.py` uses it and prints a one-line hint to rename it.
+  - verified (2026-12-08 07:32+0100 by dell26/agent-3): python3 -I tests/test_agent_settings.py -> legacy tests OK: only .claude/settings.json -> cmd has --settings .claude/settings.json, one-line hint 'git mv .claude/settings.json .claude/agent-settings.json', printed once per start
 - [ ] SETUP.md step 5 and README describe the new file; the sentence "It also applies to Claude in
       your own clone: from now on you push, Claude commits" is replaced by what is true now.
 - [ ] Test: the command `agents.py` builds uses `agent-settings.json` when present, falls back to
