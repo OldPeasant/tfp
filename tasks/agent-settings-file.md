@@ -38,3 +38,4 @@ agents their own settings file that Claude Code doesn't load by itself.
 - In Claude Code a `deny` rule wins over any `allow` at any settings level, which is why a human's
   local or user settings can't lift the agents' `deny` today.
 - ASSUMPTION (2026-12-08 07:27+0100 by dell26/agent-3): Removed TFP's own .claude/settings.json entirely (it held only agent rules); --yolo and --cmd/AGENT_CMD are unchanged and don't need the settings file, only the default command checks for it
+- ASSUMPTION (2026-12-08 07:27+0100 by dell26/agent-3): Added tests/test_agent_settings.py to .taskcheck (not in touches) so the check runs it; testbed/README.md and testbed/project/README.md still say .claude/settings.json, left for the testbed owners (legacy fallback keeps them working)
