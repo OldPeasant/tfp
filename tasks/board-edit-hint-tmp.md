@@ -17,7 +17,8 @@ match AGENTS.md/README (p1-board-docs): a scratch file outside the repo, e.g. `/
 ## Acceptance criteria
 - [x] `BOARD_EDIT` uses `/tmp/<id>.md` instead of `t.md`; tests asserting the hint text updated if any.
   - verified (2026-12-08 10:07+0100 by dell26/agent-2): tasks.py:934 BOARD_EDIT now 'show <id> > /tmp/<id>.md ... taskedit.py <id> < /tmp/<id>.md'; new asserts in test_drop_hint_points_at_the_board_not_at_a_tasks_folder + new test for stray_tasks refusal; python3 -I tests/test_board_branch.py -> 51 OK
-- [ ] Behaviour unchanged: the existing tests pass without changes to what they assert.
+- [x] Behaviour unchanged: the existing tests pass without changes to what they assert.
+  - verified (2026-12-08 10:07+0100 by dell26/agent-2): git diff 657d05a..HEAD tests/: only added assertions/test, none changed; python3 -m unittest of all 16 .taskcheck modules -> 370 tests OK
 - [ ] A bug a new test reveals is filed as its own task (`tasks.py new`), not fixed here.
 
 ## Notes
