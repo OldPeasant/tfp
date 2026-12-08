@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "task": "multi-repo-dashboard",
-  "reviewed_revision": "fc445693ff3b4dd8a5c3c71a8c845a30df7f86de",
+  "reviewed_revision": "fc44569f1e171ca0327b5cf564d58eb5428ffcea",
   "helpers": {
     "test-writer":   {"status": "completed", "report": "reviews/multi-repo-dashboard/tests.md", "rounds": 4},
     "code-reviewer": {"status": "completed", "report": "reviews/multi-repo-dashboard/review.md", "rounds": 4},
