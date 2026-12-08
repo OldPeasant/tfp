@@ -20,7 +20,7 @@ Triage exactly one item: `{id}`.
 1. Read it: `python tasks.py show {id}` (title, kind, source, signature, occurrences, body).
 2. Read the context it needs. Be quick: about five minutes per item.
    - The board: `python tasks.py list` and `python tasks.py inbox --all` (open, done and closed items
-     with their reasons). Look for an item about the same problem: same advisory or package, same
+     with their reasons); read any other item with `python tasks.py show <task-id>`. Look for an item about the same problem: same advisory or package, same
      symptom, same root cause, same requested change.
    - `SPEC.md` and `docs/adr/` if they exist: what the product is meant to do, what was decided.
    - Recent history: `git log --oneline -30`, and `git log --oneline -S <word>` or `grep -rn` for the
