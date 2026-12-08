@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "task": "agent-settings-file",
-  "reviewed_revision": "6677dca43e94024e83e3432de6389c32bd7e9910",
+  "reviewed_revision": "08cb1450ec9d4330b67aef4a294fb25e574478b5",
   "helpers": {
     "test-writer":   {"status": "completed", "report": "reviews/agent-settings-file/tests.md"},
     "code-reviewer": {"status": "completed", "report": "reviews/agent-settings-file/review.md"},
