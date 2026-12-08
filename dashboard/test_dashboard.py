@@ -346,6 +346,20 @@ class Summary(unittest.TestCase):
         self.assertEqual(self.S.repo_names(["/a/x", "/a/x", "/a/x"]), ["a/x", "a/x (2)", "a/x (3)"])
         self.assertEqual(self.S.repo_names(["/1/b/x", "/2/b/x", "/c/y"]), ["b/x", "b/x (2)", "y"])
 
+    def test_repo_names_suffix_never_takes_another_repos_name(self):
+        # 'p/x (2)' is a real repo's name here: the second '/p/x' must skip it
+        roots = ["/p/x", "/p/x", "/p/x (2)", "/z/x (2)"]
+        names = self.S.repo_names(roots)
+        self.assertEqual(names, ["p/x", "p/x (3)", "p/x (2)", "z/x (2)"])
+        self.assertEqual(len(set(names)), len(roots))
+        self.assertEqual(self.S.repo_names(["/a/x"]), ["x"])  # a single repo: just its folder name
+
+    def test_a_hold_reason_wins_over_dropped_dependencies(self):
+        st = dict(board=dict(tasks=[dict(id="k", title="K", status="todo", state="hold", hold="ask legal",
+                                         orphaned=["gone"], kind="chore")]))
+        self.assertEqual([(h["id"], h["reason"], h["kind"]) for h in self.S.summarize(st, 1000)["holds"]],
+                         [("k", "ask legal", "chore")])
+
 
 class Combined(unittest.TestCase):
     """`server.py --repo A --repo B --repo C`: one overview, a full dashboard per repo, one broken repo."""
@@ -603,6 +617,38 @@ class RepoChild(unittest.TestCase):
         finally:
             fake.close() if fake.srv.socket.fileno() != -1 else None
 
+    def test_a_dead_child_no_longer_counts_its_agents_as_running_until_it_answers_again(self):
+        st = board_state()
+        st["local"] = dict(agents=[dict(name="agent-2", owner="lap/agent-2", alive=True,
+                                        status=dict(state="working", task="b", doing="npm test", updated=999))])
+        fake = FakeChild(st)
+        try:
+            r = self.repo("import time; time.sleep(60)", port=fake.port, name="alpha")
+            r.RESTART_AFTER = 3600
+            r.poll()
+            s = r.summary(1000)
+            self.assertEqual((s["ok"], s["agents_live"]), (True, 2))
+            self.assertEqual(sorted(a["owner"] for a in self.S.overview([r], 1000)["agents"]),
+                             ["lap/agent-1", "lap/agent-2"])
+            r.proc.kill()
+            r.proc.wait(10)
+            r.poll()
+            ov = self.S.overview([r], 1000)
+            s = ov["repos"][0]
+            self.assertEqual((s["ok"], s["starting"], s["agents_live"], s["holds"], s["total"]), (False, False, 0, [], 0))
+            self.assertIn("stopped (exit", s["error"])
+            self.assertEqual(ov["agents"], [])
+            r.poll()  # still before RESTART_AFTER: stays down, no stale board comes back
+            self.assertIsNone(r.state)
+            r.RESTART_AFTER = 0
+            r.poll()  # restarted; the (fake) child answers on the next poll
+            self.assertEqual(len(r.starts), 2)
+            r.poll()
+            s = r.summary(1000)
+            self.assertEqual((s["ok"], s["error"], s["agents_live"]), (True, None, 2))
+        finally:
+            fake.close()
+
     def test_children_get_no_terminal_and_no_ssh_prompts(self):
         from unittest import mock
         seen = []
@@ -616,6 +662,9 @@ class RepoChild(unittest.TestCase):
                  ({"GIT_SSH_COMMAND": "ssh -o BatchMode=no"}, "ssh -o BatchMode=no"), ({"GIT_SSH": "/bin/myssh"}, None),
                  ({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.sshCommand", "GIT_CONFIG_VALUE_0": "ssh -p 2222"},
                   "ssh -p 2222 -o BatchMode=yes")]  # core.sshCommand is kept, not overridden
+        cases += [({"GIT_SSH": "/bin/myssh", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.sshCommand",
+                    "GIT_CONFIG_VALUE_0": "ssh -p 2222"}, "ssh -p 2222 -o BatchMode=yes"),  # git prefers core.sshCommand
+                  ({"GIT_SSH_COMMAND": "ssh -obatchmode=yes"}, "ssh -obatchmode=yes")]  # any spelling: not added twice
         for extra, want in cases:
             env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_SSH", "GIT_CONFIG"))}
             env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")  # no ssh command of the user's own
@@ -763,6 +812,27 @@ class AgentRows(unittest.TestCase):
         a3 = ag["lap/agent-3"]  # the old run's pushed 'stopped' (stale too) is not this run's state
         self.assertEqual((a3["state"], a3["alive"], a3["here"]), ("starting", True, True))
         self.assertEqual(self.S.summarize(st, 1000)["agents_live"], 3)  # limited and starting agents are running
+
+    def test_a_restarted_local_agent_is_starting_whatever_its_old_run_pushed(self):
+        st = dict(board=dict(offline_after=60, tasks=[dict(id="t", title="T", status="in_progress", owner="lap/agent-2")],
+                             agents=[dict(owner="lap/agent-1", state="working", task="t", updated=100),  # silent: offline
+                                     dict(owner="lap/agent-2", state="finished", task=None, updated=990),
+                                     dict(owner="lap/agent-3", state="stopped", updated=990),
+                                     dict(owner="lap/agent-4", state="working", task="t", updated=995)]),
+                  local=dict(agents=[
+                      dict(name="agent-1", owner="lap/agent-1", alive=True, status=None),
+                      dict(name="agent-2", owner="lap/agent-2", alive=True, status=dict(doing="git fetch", updated=1000)),
+                      dict(name="agent-3", owner="lap/agent-3", alive=True, status=dict(state="working", task="t")),
+                      dict(name="agent-4", owner="lap/agent-4", alive=False, status=None),  # pushed 'working', not running
+                  ]))
+        ag = {a["owner"]: a for a in self.S.repo_agents(st, 1000)}
+        self.assertEqual((ag["lap/agent-1"]["state"], ag["lap/agent-1"]["alive"]), ("starting", True))
+        a2 = ag["lap/agent-2"]  # a status without a state: still starting, but its activity is shown
+        self.assertEqual((a2["state"], a2["alive"], a2["doing"], a2["at"], a2["task"]), ("starting", True, "git fetch", 1000, "t"))
+        self.assertEqual(ag["lap/agent-3"]["state"], "working")  # its own status wins over the pushed 'stopped'
+        a4 = ag["lap/agent-4"]
+        self.assertEqual((a4["state"], a4["alive"], a4["doing"]), ("stopped", False, None))
+        self.assertEqual(self.S.summarize(st, 1000)["agents_live"], 3)
 
     def test_overview_without_repos_state(self):
         r = self.S.Repo("/fict/empty", 1, 20)

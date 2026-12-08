@@ -4,31 +4,34 @@ Date: 2026-12-08
 
 Task: multi-repo-dashboard - Combined dashboard: one view of the boards and agents of several repos
 
-Scope: `git diff 5ca59c9..HEAD -- dashboard/ ':!dashboard/app'` (dashboard/app is the built Angular output; checked only that it contains the new overview code)
+Scope: second pass over the final code. `git diff 7c33850..HEAD -- dashboard/ ':!dashboard/app'`. For `dashboard/app` (the built Angular output) I only checked that `index.html` references the new bundle and that the bundle contains the port-based track keys. I also checked whether CR-1..CR-5 from the first review are resolved (fix commit `cfc2da6`, see `reviews/multi-repo-dashboard/fixes.md`).
+
+Reviewed revision: cfc2da6d42700952aeb10a4014ba0efed044d609
 
 Requirements:
-- Task acceptance criteria and notes/assumptions (`python tasks.py show multi-repo-dashboard`)
-- AGENTS.md (no SPEC.md, docs/ARCHITECTURE.md or docs/QUALITY.md in this repository)
-- dashboard/README.md and the existing conventions in dashboard/server.py and dashboard/web
-- Parent instructions (design: one child server.py per repo, overview at /api/overview, `tfp-mode=overview` meta)
+- Task acceptance criteria, notes and assumptions (`python tasks.py show multi-repo-dashboard`)
+- AGENTS.md (this repository has no SPEC.md, docs/ARCHITECTURE.md or docs/QUALITY.md)
+- dashboard/README.md, and the existing conventions in dashboard/server.py, agents.py (`detached()`) and dashboard/web
+- Parent instructions: check the CR-1..CR-5 fixes, especially the GIT_SSH_COMMAND / core.sshCommand handling, `start_new_session` and child termination, and the dead-child state
 
 Git range:
 - Branch: main
-- HEAD: f2720f70829014664a4753e88f3e2f1af046c78f
-- Base/start: 5ca59c9b3726b50b1f3d9a6d25465e30f0f9c986
-- Commits reviewed: 3 code commits (9e11f72, e94e9e0, f2720f7; rebased versions of f150006, f97587b, 0c229a7 with identical dashboard/ content) plus a2f2ac8 (tasks/ only, verify record)
-- Uncommitted changes: none in dashboard/ (only untracked `.scratch/`)
+- HEAD: cfc2da6d42700952aeb10a4014ba0efed044d609
+- Base/start: 7c338500b0b07c867b97c8a9160e680765fadd6c (`git merge-base HEAD origin/main`)
+- Commits reviewed: 5 (9aa4c5b, 791dd73, d976c4a, 2c57ab3, cfc2da6)
+- Uncommitted changes: `dashboard/test_dashboard.py` has 70 added lines that are not committed (probably the test-writer working at the same time). They are not part of this review. Untracked `.scratch/`.
 
-Summary: 0 P0, 0 P1, 1 P2, 4 P3
+Summary: 0 P0, 0 P1, 1 P2, 1 P3
 
-Verified as correct (no finding):
-- Single-repo mode: `--repo` given once or not at all follows the old path; the only change is `a.repo[0]` and the optional `tfp-mode` meta, which is only emitted when `srv.repos` is set.
-- Security: the overview server keeps the Host check and token check (`authed`) for every /api call and POST; it has no `/api/action`, no `/api/state` and only a token-checked `/api/refresh` that forwards to children. Child tokens are random per repo, passed only via the child environment, and never returned by /api/overview. Temp logs come from `mkstemp` (0600) and are unlinked on restart and stop.
-- Isolation: each repo polls on its own thread with a 15 s timeout; a child that dies is reported with the tail of its log and restarted after 30 s; a broken repo does not affect the others (covered by the `Combined` test).
-- Shutdown on Ctrl-C and SIGTERM: `serve_forever` ends (KeyboardInterrupt, or SystemExit from the SIGTERM handler), and `atexit` runs `stop_all`, which terminates the children and removes their logs.
-- The summary numbers match the single board's header rules (required work only, no inbox, no dropped; `ready` counts `todo` only).
+Status of the first review's findings:
+- CR-1 (no test for child and log cleanup): resolved. `CombinedAgents.test_9_stopping_the_overview_stops_every_repo_dashboard` sends SIGTERM to a real overview, then asserts that every child port refuses connections and that the `tfp-dashboard-*` logs are removed. `RepoChild` covers the exit, the error tail, `RESTART_AFTER`, and the restart.
+- CR-2 (dead child shown as live): resolved for a child that exited. `Repo.poll` (server.py:500-507) clears `state` and sets `error`, so `summarize(None)` produces `ok=False`, no agents, `agents_live=0`, and a card marked broken. After the restart, the old exit reason stays visible until the new child answers (the `refused` branch at server.py:512-513 only skips overwriting the error while `state is None`), and then state and error are replaced together. This is correct. A child that keeps running but stops answering is still shown with its last board; see CR-2 below.
+- CR-3 (orphaned holds without a reason): resolved. The reason now falls back to "depends on dropped x, y", matching the single board, and a test covers it.
+- CR-4 (name collisions and track keys): resolved. `repo_names` adds " (2)", " (3)", ... until names are unique; I checked this against the duplicate-path and same-parent cases. `overview.ts` tracks rows by `port`, and the rebuilt bundle `main-SB64KNIY.js` is referenced by `dashboard/app/index.html` and contains the new keys.
+- CR-5 (ssh prompts): resolved. The precedence matches git's own order (GIT_SSH_COMMAND, then core.sshCommand, then GIT_SSH, then ssh). The env value is kept. Otherwise `core.sshCommand` read from that repo is kept, because the env variable would override it. Only `GIT_SSH` leaves `GIT_SSH_COMMAND` unset, which is correct, since `core.sshCommand` would win over `GIT_SSH` anyway and is handled above. `BatchMode` is not added twice. `start_new_session=True` removes the controlling terminal, so ssh cannot open `/dev/tty`. `stop()` still terminates and kills the child directly, which works for a session leader. Agents started from a child dashboard inherit `GIT_SSH_COMMAND` with `BatchMode=yes`. That is harmless: `agents.py` starts them detached in their own session already (`detached()`), and their clones only set `user.name`/`user.email`.
+- Fixer's extra change (a local live agent whose pushed status is from an old run): correct, and `AgentRows` covers it.
 
-Not reviewed as evidence: criteria #1-#6 have no `verify` record yet (only #7 is recorded). The parent worker still has to record them. I could not run the test suite in this session because the Bash command to run it was denied, so this review is based on reading the code only.
+Verification limits: the Bash commands I needed to run the test suite and a small SIGHUP experiment were denied in this session. CR-1 below therefore rests on reading the code and on standard POSIX session and signal behaviour, not on an executed reproduction.
 
 ## P0 Critical
 
@@ -40,43 +43,22 @@ None.
 
 ## P2 Medium
 
-- [ ] **CR-1 | No test covers child process and temp log cleanup on exit**
-    - File: `dashboard/test_dashboard.py:362` (`Combined.tearDownClass`), behaviour in `dashboard/server.py:470` and `dashboard/server.py:784-787`
-    - Category: Tests
-    - Problem: The `Combined` tests terminate the parent process but never check that the per-repo child servers have exited, that their ports are free again, or that the `tfp-dashboard-*.log` temp files were removed. The restart after a child exits (`RESTART_AFTER`) is also untested.
-    - Why it matters: Cleaning up child processes and log files is the main new resource-handling behaviour. It depends on a SIGTERM handler that calls `sys.exit` and on `atexit`, and a later change could easily break it. A regression would leave full action-capable dashboards running on ports +1, +2, ... and make the next combined start fail with "port taken" in every repo. The test suite would not notice.
-    - Suggested fix: In `tearDownClass` (or a dedicated test), read the child ports from the overview and the log paths, for example by listing `tempfile.gettempdir()` for `tfp-dashboard-*` before and after. After terminating the parent, assert that the child ports refuse connections and that no new log files remain, as the existing split test does with `split-spec-*`. Optionally, add a unit test for `Repo.poll` that uses a child which exits right away, to check the error text and the restart.
+- [ ] **CR-1 | Closing the terminal now leaves every per-repo dashboard running (regression from `start_new_session`)**
+    - File: `dashboard/server.py:472-473` (`start_new_session=True`), `dashboard/server.py:807-808` (only SIGTERM is handled in `main_combined`)
+    - Category: Correctness
+    - Problem: The CR-5 fix puts each child in its own session. `main_combined` handles Ctrl-C (KeyboardInterrupt, then `atexit` runs `stop_all`) and SIGTERM (`sys.exit`, then `atexit`). It does not handle SIGHUP. When the terminal or SSH session that runs `server.py --repo A --repo B ...` is closed, the shell sends SIGHUP to its jobs' process groups. The overview process dies from the default SIGHUP action, so neither Python cleanup nor `atexit` runs. Before this fix the children were in the same foreground process group and got the same SIGHUP. Now they are in other sessions, so they get nothing and keep running.
+    - Why it matters: Each orphaned child is a full dashboard that can run actions (start agents, verify, edit tasks) on 127.0.0.1:port+N, and its token is no longer known to anyone. Its temp log in `/tmp` also stays. The next combined start then fails in every repo with "port taken" (the new child exits, and the overview shows "its dashboard stopped"). This is exactly the leak that the cleanup test from the first review's CR-1 is meant to prevent, but it now happens through a path that the test does not cover.
+    - Suggested fix: Handle SIGHUP the same way as SIGTERM in `main_combined`, for example `for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None)): ... signal.signal(s, lambda *_: sys.exit(0))`, guarding for Windows, which has no SIGHUP. Optionally, let a child exit once its parent is gone (for example, a check on `os.getppid()` in the child's loop when it was started by an overview). Add a case to `test_9` (or a sibling test) that sends SIGHUP instead of SIGTERM and asserts that the child ports are free and the logs are removed.
 
 ## P3 Low
 
-- [ ] **CR-2 | Overview shows a dead child's last state as live data**
-    - File: `dashboard/server.py:488-499`, `dashboard/server.py:520-524`
+- [ ] **CR-2 | A child that runs but no longer answers keeps its last board and agents counted as live**
+    - File: `dashboard/server.py:510-514`
     - Category: Correctness
-    - Problem: When a child exits, `poll` sets `error` but keeps `self.state`. `summary` then still reports `ok=True`, `agents_live`, and local agents with `alive=True` (from the old pid check). The card gets an error banner but is not marked `broken`, `totals().broken` does not count it, and the "Agents in all repos" table and the "N agents running" headline still count those agents as running.
-    - Why it matters: After a child crash, the headline and the agents table can claim that agents are running based on data that is no longer updated. The only hint is the error banner on that repo's card.
-    - Suggested fix: When the child is not running (or `error` is set), either mark the repo's agents as unknown/stale and leave them out of `agents_live`, or include `polled_at` in the agents rows and the UI so that stale rows can be told apart.
-
-- [ ] **CR-3 | Orphaned tasks appear in "Waiting for you" without a reason**
-    - File: `dashboard/server.py:541-542`
-    - Category: Correctness
-    - Problem: `board.state_of` returns `hold` both for tasks with `hold` set and for tasks with dropped dependencies (`orphaned`). `summarize` only uses `t.get("hold", "")` as the reason, so orphaned tasks are listed with an empty "why". The single board (`board.ts:27`, `drawer.ts:54`) shows "depends on dropped ..." in this case.
-    - Why it matters: A human sees an item waiting for them with no explanation of what to do.
-    - Suggested fix: Use `t.get("hold") or "depends on dropped " + ", ".join(t.get("orphaned") or [])` as the reason, and add a summarize test case with an orphaned task.
-
-- [ ] **CR-4 | Repo names can collide; the UI tracks rows by name**
-    - File: `dashboard/server.py:611-614`, `dashboard/web/src/app/overview.ts:57`, `:74`, `:122`
-    - Category: Correctness
-    - Problem: `repo_names` only adds the parent folder name. `--repo /a/b/x --repo /c/b/x`, or the same clone given twice, still produce identical names. The overview's `@for` blocks use `track r.name`, `w.repo.name + w.id` and `a.repo + a.owner`, so the keys are duplicated (Angular reports NG0955 and may reuse the wrong DOM rows). The agents of both repos also show the same repo label.
-    - Why it matters: This is an edge case, but the duplicate names make the "qualified by repo" requirement ambiguous for such setups.
-    - Suggested fix: Track by `port`, which is unique per repo, and either reject duplicate resolved roots in `main_combined` or keep adding parent folders until the names are unique.
-
-- [ ] **CR-5 | `GIT_TERMINAL_PROMPT=0` does not stop ssh prompts in child fetches**
-    - File: `dashboard/server.py:463-466`
-    - Category: Integration
-    - Problem: The children inherit the parent's controlling terminal (no `start_new_session`). `GIT_TERMINAL_PROMPT=0` only affects git's own credential prompts. ssh still opens `/dev/tty` for passphrase or host-key prompts. A repo with an ssh remote that needs input then blocks its child in the first `board.refresh()`, which runs before `serve_forever`. That prompt appears, unlabelled, in the shared terminal, and the overview only shows "its dashboard does not answer: timed out" instead of the auth error.
-    - Why it matters: Criterion #4 expects a repo that fails to fetch because of auth to be shown with that error. With ssh, the cause is hidden and the shared terminal gets a prompt without saying which repo it belongs to.
-    - Suggested fix: Add `GIT_SSH_COMMAND` with `-o BatchMode=yes` when the user has not set it, or start the children with `start_new_session=True`, so that ssh fails fast and the child reports `could not fetch ...` through `fetch_error`.
+    - Problem: If `/api/state` fails while the child process is still alive (hung, or timing out under load), `poll` sets `error` but keeps `state`. `summary` then reports `ok=True`, the card is not marked broken, and local agents keep `alive=True` from the last answer. Both the headline "N agents running" and the combined agents table keep counting them. Remote agents do become `offline` over time, because `repo_agents` compares their `updated` with the overview's `now`. Local agents do not. The fixer intentionally left this case out of the CR-2 fix.
+    - Why it matters: This case is rarer than an exited child, but it gives the same symptom: live-looking agent counts based on data that is no longer updated, with only the error banner on that repo's card as a hint.
+    - Suggested fix: When `error` is set and `polled_at` is older than a threshold (for example, `OFFLINE_AFTER` or a few poll intervals), leave that repo's agents out of `agents_live` and mark them as not current in the agents rows. Alternatively, include `polled_at` in the rows so the UI can grey them out.
 
 ## Review conclusion
 
-Material issues found; fix before completing the task. There are no P0 or P1 findings, and the design, security boundaries and single-repo compatibility look sound. CR-1 (test gap for child and log cleanup) should be fixed. The P3 findings are optional improvements.
+Material issues found; fix before completing the task. CR-1 (P2) is a cleanup regression introduced by the CR-5 fix. It should be fixed and covered by a test. CR-2 (P3) is optional. CR-1..CR-5 of the first review are otherwise resolved correctly, and the GIT_SSH_COMMAND / core.sshCommand handling, the dead-child state and the single-repo mode show no new problems.
