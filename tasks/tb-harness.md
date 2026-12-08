@@ -1,11 +1,11 @@
 ---
 title: Local test bed harness (up/down/deploy/reset/load)
-status: in_progress
+status: done
 owner: dell26/agent-2
 deps: [tb-spec]
 touches: [testbed/bin,testbed/observability]
 prio: 2
-lease_until: 2026-12-08T07:22:08Z
+lease_until: 
 hold: 
 releases: 0
 extended: 
@@ -46,3 +46,4 @@ One command brings everything up or down on a developer machine, so every later 
 - unhold by Peter Gürtler: python/podman now allowed for agents (861e8b1). Project (a)/k3d: no Docker Engine here (docker = podman), k3d/kubectl/helm missing: finish with (b) only, record that as an assumption, file the k3d part as a new task
 - ASSUMPTION (2026-12-08 07:32+0100 by dell26/agent-2): Verified with project (b) only, on Podman 5.8 + podman-compose 1.6 (docker = podman-docker shim): no Docker Engine, k3d, kubectl or helm on this machine (as the unhold note says). The k3d path for (a) is unverified and moved to task tb-harness-k3d.
 - release by dell26/agent-2: handed off by dell26/agent-2: 3 failed sessions in a row: Error: Settings file not found: /home/eric/work/tfp-agents/agent-2/.claude/settings.json
+- done by dell26/agent-2: `for f in tests/test_agent_settings.py tests/test_board_branch.py tests/test_skip_touches.py tests/test_sync_merge.py tests/test_assumptions.py tests/test_done_gate.py tests/test_wip_backup.py tests/test_quality_gate.py tests/test_overbudget.py tests/test_chores.py tests/test_extras.py tests/test_chore_runner.py tests/test_board_limits.py; do python3 -I "$f" >/dev/null 2>&1 || { echo "FAIL $f"; python3 -I "$f" 2>&1 | tail -30; exit 1; }; done; bash tests/test_publish.sh >/dev/null 2>&1 || { echo "FAIL tests/test_publish.sh"; exit 1; }` passed in 267s on f470982b3; criteria verified 4/4
