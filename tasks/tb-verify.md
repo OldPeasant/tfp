@@ -8,7 +8,7 @@ quality: exempt
 quality_reason: checklist and verification run, no code
 prio: 2
 lease_until: 
-hold: VERIFY.md written and committed (criterion 1 verified). Criterion 2 (run phase 0b on both projects) cannot run yet: the demo repos have only setup files on main (tba-app, tba-deploy, tbb-app, tbb-depl
+hold: 
 releases: 0
 extended: 
 ---
