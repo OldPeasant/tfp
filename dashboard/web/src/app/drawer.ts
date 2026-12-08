@@ -74,6 +74,7 @@ interface Commit { at: number; who: string; commit: string; text: string }
               <span class="muted"> · {{ t.dependents }} open tasks wait on it in total</span>
             }
           </dd>
+          <dt>Kind</dt><dd>{{ t.kind || 'feature' }}</dd>
           <dt>Priority</dt><dd>{{ t.prio }} <span class="muted">{{ t.prio === 1 ? 'first among equals' : t.prio === 2 ? 'normal' : 'later' }}</span></dd>
           @if (time(t); as tm) {<dt>Time</dt><dd>{{ tm }}</dd>}
           @if (t.status === 'in_progress' && t.lease_end) {

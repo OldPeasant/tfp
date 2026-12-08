@@ -256,6 +256,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 .st{display:inline-block;padding:0 7px;border-radius:4px;font-size:12px}.s-todo{background:var(--todo)}.s-in_progress{background:var(--prog)}
 .s-done{background:var(--done)}.s-stale,.s-hold{background:var(--stale)}.s-dropped{color:var(--muted);text-decoration:line-through}
+.kind{font-size:11px;padding:0 6px;border-radius:4px;border:1px solid var(--line);color:var(--muted)}.k-incident,.k-bug{border-color:var(--bad);color:var(--bad)}
 .frozen{border-color:var(--warn);padding:10px 14px;margin-top:14px}.frozen code{font:12px var(--mono)}
 .assume li{list-style:none;padding:8px 14px;border-bottom:1px solid var(--line)}.assume ul{margin:0;padding:0}
 .assume li:last-child{border-bottom:0}.assume summary{cursor:pointer;padding:10px 14px}
@@ -393,7 +394,9 @@ def render(T, ts, feed, live, ref_label, now, refresh=None, sync=None, tries=Non
                  f'{t["takeovers"]} takeover{"s" * (t["takeovers"] > 1)}' if t.get("takeovers") else "",
                  f'{t["releases"]} release{"s" * (t["releases"] > 1)}' if t.get("releases") else ""]
         label = ("needs human" if st == "hold" else st.replace("_", " ")) + (" · ready" if t["ready"] and t["status"] == "todo" else "")
-        (chore_trs if is_chore(t) else trs).append(f'<tr><td><b>{e(t["id"])}</b><div class="sub">{e(t["title"])}</div></td>'
+        kind = t.get("kind") or "feature"  # features (the default) and chores (own table) need no label
+        kind = "" if kind in ("feature", "chore") else f' <span class="kind k-{e(kind)}">{e(kind)}</span>'
+        (chore_trs if is_chore(t) else trs).append(f'<tr><td><b>{e(t["id"])}</b>{kind}<div class="sub">{e(t["title"])}</div></td>'
                    f'<td><span class="st s-{st}">{e(label)}</span></td><td>{e(t["owner"]) if t["status"] != "todo" else ""}</td>'
                    f'<td class="num">{t["dependents"] or ""}</td><td>{deps}</td><td class="num">{time_}</td>'
                    f'<td class="sub">{", ".join(x for x in extra if x)}</td></tr>')

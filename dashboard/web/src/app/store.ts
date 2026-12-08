@@ -51,10 +51,14 @@ export interface Task {
   saved_attempts: SavedAttempt[];
   unblocks_direct: string[];
   has_wip: boolean;
-  /** 'chore': optional extra work (`tasks.py new --chore`), not counted in the required progress. */
+  /** Work item kind (one of KINDS; a file without one is a 'feature'). 'chore': optional extra work
+   *  (`tasks.py new --chore`), not counted in the required progress. */
   kind: string;
 }
 
+/** The phase 1 kinds, as `tasks.py` KINDS. */
+export const KINDS = ['feature', 'bug', 'chore', 'infra', 'incident', 'proposal', 'investigation'] as const;
+export const kindOf = (t: Pick<Task, 'kind'>) => t.kind || 'feature';
 export const isChore = (t: Pick<Task, 'kind'>) => t.kind === 'chore';
 
 /** One Claude usage window: share used (1 = 100%) and when it resets (epoch s). */

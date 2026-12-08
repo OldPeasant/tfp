@@ -1,6 +1,6 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { LiveAgent, Store, Task, isChore, openAssumptions } from './store';
+import { KINDS, LiveAgent, Store, Task, isChore, kindOf, openAssumptions } from './store';
 import { Ui } from './ui';
 import { AgoPipe, dur, plural } from './util';
 
@@ -12,6 +12,7 @@ import { AgoPipe, dur, plural } from './util';
     <button class="card" [attr.data-state]="t.state" [attr.data-h]="t.health" [class.next]="next()" [class.mine]="t.owner === store.me() && t.status === 'in_progress'" (click)="ui.open(t.id)">
       <span class="card-top">
         <span class="mono id">{{ t.id }}</span>
+        @if (kind() !== 'feature' && kind() !== 'chore') { <span class="tag kind" [attr.data-kind]="kind()" title="Kind of work item">{{ kind() }}</span> }
         @if (next()) { <span class="tag next">next up</span> }
         @if (t.owner === store.me() && t.status === 'in_progress') { <span class="tag mine">yours</span> }
         @if (t.stale) { <span class="tag bad">stale</span> }
@@ -45,6 +46,8 @@ export class TaskCard {
   task = input.required<Task>();
   next = input(false);
   live = input<LiveAgent | undefined>();
+  /** Features (the default) and chores (their own section) carry no kind tag. */
+  kind = computed(() => kindOf(this.task()));
   waitsFor = computed(() => {
     const by = this.store.byId();
     return this.task().deps.filter((d) => by.get(d)?.status !== 'done').join(', ');
@@ -65,6 +68,10 @@ interface Column { key: string; title: string; help: string; empty: string; task
   template: `
     <div class="toolbar">
       <input class="search" type="search" placeholder="Filter by id, title or owner" [ngModel]="q()" (ngModelChange)="q.set($event)" aria-label="Filter tasks" />
+      <select class="kind-filter" [ngModel]="kind()" (ngModelChange)="kind.set($event)" aria-label="Filter by kind">
+        <option value="">All kinds</option>
+        @for (k of kinds; track k) { <option [value]="k">{{ k }} ({{ kindCounts().get(k) ?? 0 }})</option> }
+      </select>
       <label class="toggle"><input type="checkbox" [ngModel]="onlyMine()" (ngModelChange)="onlyMine.set($event)" /> Only mine</label>
       <span class="grow"></span>
       <button class="btn" (click)="ui.act('new')">New task</button>
@@ -116,6 +123,14 @@ export class BoardView {
   ui = inject(Ui);
   readonly q = signal('');
   readonly onlyMine = signal(false);
+  /** '' = every kind. */
+  readonly kind = signal('');
+  readonly kinds = KINDS;
+  readonly kindCounts = computed(() => {
+    const m = new Map<string, number>();
+    for (const t of this.store.tasks()) if (t.state !== 'dropped') m.set(kindOf(t), (m.get(kindOf(t)) ?? 0) + 1);
+    return m;
+  });
 
   readonly live = computed(() => {
     const m = new Map<string, LiveAgent>();
@@ -129,7 +144,8 @@ export class BoardView {
     return this.store.tasks().filter(
       (t) =>
         (!q || `${t.id} ${t.title} ${t.owner}`.toLowerCase().includes(q)) &&
-        (!this.onlyMine() || t.owner === me),
+        (!this.onlyMine() || t.owner === me) &&
+        (!this.kind() || kindOf(t) === this.kind()),
     );
   });
 

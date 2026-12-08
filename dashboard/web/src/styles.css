@@ -298,6 +298,11 @@ textarea.mono, input.mono { font-family: var(--mono); font-size: 13.5px; }
 .tag.next { background: var(--clay); color: #fff; }
 .tag.mine { background: var(--signal); color: #fff; }
 .tag.bad { background: var(--bad); color: #fff; }
+.tag.kind { background: transparent; border: 1px solid var(--rule); color: var(--ink-2); font-weight: 500; }
+.tag.kind[data-kind='incident'], .tag.kind[data-kind='bug'] { border-color: var(--bad); color: var(--bad); }
+:root[data-theme='dark'] .tag.kind { color: var(--ink-2); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .tag.kind { color: var(--ink-2); } }
+.kind-filter { width: auto; background: var(--card); }
 :root[data-theme='dark'] .tag { color: #10141c; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .tag { color: #10141c; } }
 .doing {
