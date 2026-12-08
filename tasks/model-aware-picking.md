@@ -46,8 +46,9 @@ Per-task model (runner)
 
 Picking (`ranked()` gets the agent's models; `next`/`claim` without id read them from `AGENT_MODELS`,
 which the runner sets; a human without it is treated as having every model, i.e. today's behaviour)
-- [ ] An agent only sees tasks it can run well: difficulty <= the difficulty of its strongest model + 1
+- [x] An agent only sees tasks it can run well: difficulty <= the difficulty of its strongest model + 1
       (Sonnet-only can do up to 3, so nothing stalls when Opus is missing; Haiku-only up to 2).
+  - verified (2026-12-08 09:45+0100 by dell26/agent-2): python3 -I tests/test_model_picking.py -> 77 OK; Difficulty.test_weak_agents_only_see_what_they_can_do pass
 - [ ] Strong models avoid easy tasks: an agent whose weakest model is level k (e.g. `--models fable` -> 4)
       takes tasks with difficulty >= k; if none is ready, k-1; never lower. Among those it prefers the highest
       difficulty, then the usual `(-dependents, prio, id)`.
