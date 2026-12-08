@@ -5,6 +5,7 @@ owner: dell26/agent-2
 deps: [chore-tier]
 prio: 2
 lease_until: 2026-12-08T08:37:52Z
+extended: dell26/agent-2
 ---
 ## Goal
 
@@ -74,3 +75,4 @@ Guidance and docs
   CLI name of the Fable model (`claude-fable-5-1`; check `claude --model` aliases).
 - Possible follow-up (not in this task): use the `rate_limit_event` numbers from `chore-tier` to step down to a
   cheaper model when an account is over pace.
+- extended by dell26/agent-2: Implementation, CR-1..CR-3 fixes, re-review (0 findings) and CR-2/CR-3 regression tests are committed (80211ed); tests/test_model_picking.py: 77 OK. Left: refresh reviews/model-aware-picking/tests.md for the re-run tests (test-writer), run full .taskcheck, record verify for all 17 criteria, write quality.json, then done.
