@@ -1,0 +1,1 @@
+{"owner": "dell26/agent-1", "state": "waiting", "task": null, "doing": "waiting for a human: tb-harness-k3d, tb-verify on hold", "doing_at": 1797110446, "updated": 1797110446, "limits": {"seven_day": {"utilization": 0.13, "resetsAt": 1797235200}, "at": 1796732582}, "models": ["haiku", "sonnet", "opus"], "error": null}
