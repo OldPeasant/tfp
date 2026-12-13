@@ -1,10 +1,12 @@
 ---
 title: Chore tier: optional tests/refactors on an extras branch
-status: in_progress
-owner: dell26/agent-2
+status: todo
+owner: 
 deps: []
 prio: 2
-lease_until: 2026-12-13T12:05:36Z
+lease_until: 
+releases: 0
+extended: 
 ---
 ## Goal
 
@@ -78,3 +80,4 @@ Agent guidance
   Other agent CLIs (`--cmd`) may not emit it: treat that as "no numbers".
 - Open for humans: whether `extras` should also be published to the original repos, and whether refactors
   should be allowed at all or only tests to begin with.
+- release by dell26/agent-2: handed off by dell26/agent-2: 3 failed sessions in a row: Error: Settings file not found: /home/eric/work/tfp-agents/agent-2/.claude/agent-settings.j…
