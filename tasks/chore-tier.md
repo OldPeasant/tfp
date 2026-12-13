@@ -1,10 +1,10 @@
 ---
 title: Chore tier: optional tests/refactors on an extras branch
-status: todo
-owner: 
+status: in_progress
+owner: dell26/agent-1
 deps: []
 prio: 2
-lease_until: 
+lease_until: 2026-12-13T17:01:11Z
 releases: 0
 extended: 
 ---
