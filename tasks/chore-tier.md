@@ -1,10 +1,10 @@
 ---
 title: Chore tier: optional tests/refactors on an extras branch
-status: in_progress
-owner: dell26/agent-1
+status: todo
+owner: 
 deps: []
 prio: 2
-lease_until: 2026-12-13T17:50:12Z
+lease_until: 
 releases: 0
 extended: 
 ---
@@ -123,3 +123,4 @@ Agent guidance
 - release by dell26/agent-2: handed off by dell26/agent-2: 3 failed sessions in a row: Error: Settings file not found: /home/eric/work/tfp-agents/agent-2/.claude/agent-settings.j…
 - release by dell26/agent-1: handed off by dell26/agent-1: 3 failed sessions in a row: Error: Settings file not found: /home/eric/work/tfp-agents/agent-1/.claude/agent-settings.j…
 - release by dell26/agent-2: handed off by dell26/agent-2: 3 failed sessions in a row: Error: Settings file not found: /home/eric/work/tfp-agents/agent-2/.claude/agent-settings.j…
+- release by dell26/agent-1: handed off by dell26/agent-1: 3 failed sessions in a row: Error: Settings file not found: /home/eric/work/tfp-agents/agent-1/.claude/agent-settings.j…
